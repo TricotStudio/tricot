@@ -6,10 +6,10 @@ import type { LensInput, Located } from './inputs';
 import type { People } from './people';
 import type { Pins } from './pins';
 import type { BoardRepository } from './repository';
-import { guardArchived, limited, optional, randomId, required } from './validate';
+import { guardArchived, LIMITS, limited, optional, randomId, required } from './validate';
 import { boardCardKindNamed, boardCardKinds, cardOf, cardsOfKind } from '../cards';
 import { clip, listNames, samePerson } from '../format';
-import { agentsIn, boardAgents } from '../mentions';
+import { agentsIn, boardAgents, boardPeople } from '../mentions';
 import { refKinds } from '../refKinds';
 import { agentOnFile, onFiles } from '../fileThread';
 import { requestCardsHeight, requestTitle } from '../requests';
@@ -18,7 +18,7 @@ import { onBoardNow } from '../whoAnswers';
 import { blocksWords, selectionBlocks, selectionGroup, selectionPage, threadCards } from '../threadSelection';
 import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWork } from '../threads';
 import { inConversation, STATUS_WORDS, verdictMessage, type ReviewVerdict } from '../roles';
-import { type Actor, type Block, type Board, type Group, type MessageLens, type ScratchPage, type Thread, type ThreadDoor, type ThreadLens, type ThreadMessage, type ThreadRef, type ThreadStatus, boardKey } from '../types';
+import { type Actor, type Block, type Board, type Group, type MessageLens, type SaidAs, type ScratchPage, type Thread, type ThreadDoor, type ThreadLens, type ThreadMessage, type ThreadRef, type ThreadStatus, boardKey } from '../types';
 
 // How a thread starts besides its message and lens: as the board's General
 // thread, or from a tab's chat bar (its door), over a Sketchbook page
@@ -51,6 +51,33 @@ export interface Routed {
   started: boolean; // `to` is new
   moved: boolean; // the message moved to `to`, and `from`, which held nothing else, is gone
 }
+
+// One agent's word to another in a thread an agent owns, marked as how it was
+// said (core/agentTalk.ts): its owner's tell or ask to the coordinator, or the
+// coordinator's steer to its owner. `for`: the agent it is said to. `files`: a
+// tell's, the files the work it tells of touches.
+export interface Marked {
+  said: SaidAs;
+  for: string;
+  files?: string[];
+}
+
+// What a message in a thread is besides its text (postToThread): a
+// coordinator's word that it sent a message on (`routed`), a person's message
+// a coordinator moved here from the thread it was asked in (`movedFrom`), or
+// one agent's word to another, marked (`marked`).
+export interface PostedAs {
+  routed?: { sent: NonNullable<ThreadMessage['sent']>; summary: string };
+  movedFrom?: string;
+  marked?: Marked;
+}
+
+// A marked message by what it is called, and what its event says its agent did.
+const SAID_WORDS: Record<SaidAs, { a: string; did: string }> = {
+  tell: { a: 'a tell', did: 'told' },
+  ask: { a: 'an ask', did: 'asked' },
+  steer: { a: 'a steer', did: 'steered' },
+};
 
 // Whether a thread holds nothing but the person's message sent on, as one the chat bar starts does until it is
 // answered: none of its own blocks, cards or other messages, and no owner but the coordinator sending it on.
@@ -267,14 +294,16 @@ export class Threads {
   // it there: only their verdict sets it back (reviewThread).
   // `routed`: a coordinator's word that it sent a message on.
   // `movedFrom`: a person's message a coordinator moved here, from the thread it was asked in.
-  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, routed?: { sent: NonNullable<ThreadMessage['sent']>; summary: string }, movedFrom?: string): Thread {
+  // `marked`: one agent's word to another (postMarked), which @-mentions that agent first.
+  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked }: PostedAs = {}): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
     const own = actor.kind === 'human' ? this.messageLensOf(thread.lens, messageLens) : undefined;
     const named = refs.map((raw) => this.threadRefOf(board, raw));
     const now = new Date().toISOString();
-    const { mentions, skill } = this.people.requestIn(board, text, actor);
+    const { mentions: written, skill } = this.people.requestIn(board, text, actor);
+    const mentions = marked ? [marked.for, ...written.filter((name) => !samePerson(name, marked.for))] : written;
     const via = this.people.viaSkill(thread.messages, actor);
     const held = this.people.heldIn(board, thread.messages, actor, mentions);
     const mine = (p: { by: Actor }) => p.by.kind === actor.kind && samePerson(p.by.name, actor.name);
@@ -314,13 +343,67 @@ export class Threads {
       ...(held ? { held } : {}),
       ...(routed && { sent: routed.sent }),
       ...(movedFrom && { movedFrom }),
+      ...(marked && { said: marked.said }),
+      ...(marked?.files?.length && { files: marked.files }),
     };
     thread.messages.push(message);
     thread.updatedAt = now;
     if (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done')) thread.status = 'working';
-    const summary = routed?.summary ?? `replied in thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}: "${clip(text, 200)}"`;
+    const replied = marked ? `${SAID_WORDS[marked.said].did} ${marked.for} in` : 'replied in';
+    const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}: "${clip(text, 200)}"`;
     this.repo.record(board, actor, routed ? 'thread_routed' : 'thread_replied', summary, { item: thread.id }, { at: now, mentions, commentId: message.id, held: Boolean(held) });
+    if (marked && held) this.heldForPeople(board, thread, actor, held);
     return thread;
+  }
+
+  // One agent's word to another in a thread an agent owns, marked as how it
+  // was said (core/agentTalk.ts): its owner's tell or ask to the coordinator,
+  // or the coordinator's steer to its owner, kept in the thread. It @-mentions
+  // the agent it is for first, so it is for that agent and wakes it
+  // (delivery.ts meantFor), and the loop guard counts it; past the guard's
+  // limit it is held, wakes no one, and the work waits on people until a
+  // person writes there (heldForPeople).
+  postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread {
+    if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
+    const { board, thread } = this.repo.getThread(threadId);
+    const said = SAID_WORDS[marked.said]?.a;
+    if (!said) throw new BoardError(`A marked message is a tell, an ask or a steer, not "${clip(String(marked.said), 20)}".`);
+    if (!thread.owner) throw new BoardError(`Thread "${clip(thread.title, 60)}" has no owner: ${said} is said in a thread an agent owns.`);
+    const to = limited(required(marked.for, 'The agent it is for'), LIMITS.name, 'The agent it is for');
+    if (samePerson(to, actor.name)) throw new BoardError(`Say ${said} to another agent, not to yourself.`);
+    if (boardPeople(board).some((name) => samePerson(name, to))) throw new BoardError(`${to} is a person, and ${said} is said to an agent: write to people in the thread with an @-mention.`);
+    // Its owner tells or asks; the coordinator steers its owner.
+    const steer = marked.said === 'steer';
+    if (!samePerson(steer ? to : actor.name, thread.owner)) {
+      throw new BoardError(`Thread "${clip(thread.title, 60)}" is ${thread.owner}'s: ${steer ? 'a steer there is for its owner' : `only its owner makes ${said} there`}.`);
+    }
+    const files = this.toldFiles(marked);
+    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: marked.said, for: to, ...(files && { files }) } });
+  }
+
+  // The files a tell names as touched: each trimmed and once, in the order
+  // given; none for an empty list. Only a tell names them.
+  private toldFiles(marked: Marked): string[] | undefined {
+    if (!marked.files?.length) return undefined;
+    if (marked.said !== 'tell') throw new BoardError(`Only a tell names the files it touches: leave them out of ${SAID_WORDS[marked.said].a}.`);
+    const files: string[] = [];
+    for (const raw of marked.files) {
+      const file = limited(required(raw, 'A file'), LIMITS.filePath, 'A file');
+      if (!files.includes(file)) files.push(file);
+    }
+    if (files.length > LIMITS.toldFiles) throw new BoardError(`A tell names at most ${LIMITS.toldFiles} files it touches.`);
+    return files;
+  }
+
+  // A marked message the loop guard held (core/agentTalk.ts): the work of its
+  // thread waits on people, as its status says, until a person's word there
+  // sets it back to work (postToThread) and lets the talk carry on. Work that
+  // waits on them already, for an answer or for their review, stays as it is.
+  private heldForPeople(board: Board, thread: Thread, actor: Actor, run: number): void {
+    if (!thread.status || thread.status === 'needs-you' || thread.status === 'in-review') return;
+    thread.status = 'needs-you';
+    const summary = `left the work of thread "${clip(thread.title, 60)}" ${STATUS_WORDS['needs-you']}: agents have gone back and forth there ${run} times`;
+    this.repo.record(board, actor, 'thread_status_changed', summary, { item: thread.id });
   }
 
   // A coordinator sends a person's message on (core/roles.ts): to a thread of
@@ -351,7 +434,7 @@ export class Threads {
       to = this.threadOn(target.threadId, board);
       if (to.id === from.id) throw new BoardError("That's the thread it was asked in: send it to another, or answer it here with reply_in_thread.");
       if (alone(from, messageId, actor)) {
-        this.postToThread(to.id, message.body, message.author, [], undefined, undefined, from.id);
+        this.postToThread(to.id, message.body, message.author, [], undefined, { movedFrom: from.id });
         board.threads = board.threads!.filter((t) => t !== from);
         this.repo.unindexThread(from.id);
         this.repo.record(board, actor, 'thread_routed', `moved ${message.author.name}'s message from thread "${clip(from.title, 60)}", which held nothing else, into thread "${clip(to.title, 60)}"`, { item: to.id });
@@ -366,7 +449,7 @@ export class Threads {
       started = true;
     }
     const summary = `sent ${message.author.name}'s message in thread "${clip(from.title, 60)}" on to thread "${clip(to.title, 60)}"`;
-    this.postToThread(from.id, `Sent to "${to.title}".`, actor, [], undefined, { sent: { threadId: to.id, messageId }, summary });
+    this.postToThread(from.id, `Sent to "${to.title}".`, actor, [], undefined, { routed: { sent: { threadId: to.id, messageId }, summary } });
     return { from, to, started, moved: false };
   }
 

@@ -12,6 +12,22 @@
 // held (Comment.held, ThreadMessage.held, BoardEvent.held): to the agents it
 // names it reads as news, not as asked of them, and it wakes no agent. The
 // page says so at the foot of the discussion until a person writes there.
+//
+// In a thread an agent owns, its owner and the coordinator also talk in marked
+// messages (ThreadMessage.said, store/threads.ts postMarked): the owner tells
+// the coordinator a finding (a tell, which keeps the files it touches) or asks
+// it a question (an ask), and the coordinator steers the owner (a steer). Each
+// is kept in the owner's thread and @-mentions the agent it is said to, first,
+// so it is for that agent (delivery.ts meantFor), wakes it, and counts towards
+// the guard as any agent-to-agent mention does. One the guard holds also
+// leaves the thread's work waiting on people (needs-you, with a
+// thread_status_changed event, as set_thread_status records): Home relays it
+// as a question to them (homeConversation.ts), and the person's next message
+// there ends the run and sets the work back to working, so the talk carries
+// on. Work already waiting on people, or in review, stays as it is. A plain
+// @-mention the guard holds in a thread still only holds that message: the
+// work's status does not move for it. Home reads past a marked message that
+// is not held: it is the agents' talk, never a reply to people.
 
 import { listNames, samePerson } from './format';
 import type { Actor } from './types';

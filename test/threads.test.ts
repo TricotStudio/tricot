@@ -179,6 +179,42 @@ describe('Threads over MCP and REST', () => {
     assert.equal(concernsAgent(reply, store.getBoard(boardId), work.owner!), true);
     assert.equal(concernsAgent(reply, store.getBoard(boardId), 'Codex'), false);
 
+    // Its owner tells the coordinator a finding or asks it a question, and the coordinator steers it (#18, #20;
+    // core/agentTalk.ts): each is kept in the owner's thread, marked, for the one agent it is said to, which it wakes,
+    // and counts towards the loop guard (#22). The fifth in a row is held: it wakes no one and the work waits on Sam,
+    // whose word sets it back to work and lets the talk carry on.
+    const ownerAgent: Actor = { kind: 'agent', name: work.owner! };
+    const router: Actor = { kind: 'agent', name: 'Router' };
+    const mark = (by: Actor, body: string, said: 'tell' | 'ask' | 'steer', files?: string[]) =>
+      store.postMarked(work.id, body, by, { said, for: by === router ? work.owner! : 'Router', ...(files && { files }) }).messages.at(-1)!;
+    const wakesRouter = (since: number) => {
+      const wakes = new Presence(() => {});
+      const due = heldBy(store, wakes, store.getBoard(boardId), 'terminal-one', [{ name: 'Router', asleep: true, at: Date.now(), since }], []).agents[0]?.due;
+      wakes.close();
+      return due;
+    };
+    const beforeTell = store.getBoard(boardId).seq;
+    const told = mark(ownerAgent, 'The button sits under a fixed footer.', 'tell', ['src/footer.css', ' src/signin.tsx ', 'src/footer.css']);
+    assert.deepEqual([told.said, told.mentions, told.files, told.held], ['tell', ['Router'], ['src/footer.css', 'src/signin.tsx'], undefined], 'a tell is for the coordinator, and keeps the files it touches');
+    assert.deepEqual([concernsAgent(latest(), store.getBoard(boardId), 'Router'), concernsAgent(latest(), store.getBoard(boardId), 'Codex'), latest().summary], [true, false, 'told Router in thread "Sign-in on mobile": "The button sits under a fixed footer."']);
+    assert.equal(wakesRouter(beforeTell), latest().seq, 'it wakes the coordinator');
+    assert.throws(() => store.postMarked(work.id, 'Over to you.', router, { said: 'tell', for: 'Codex' }), /only its owner makes a tell there/);
+    assert.throws(() => store.postMarked(work.id, 'Which footer?', ownerAgent, { said: 'ask', for: 'Router', files: ['src/footer.css'] }), /Only a tell names the files it touches/);
+    const steered = mark(router, 'Check small phones first.', 'steer');
+    assert.deepEqual([steered.said, steered.mentions, concernsAgent(latest(), store.getBoard(boardId), work.owner!)], ['steer', [work.owner], true], 'a steer is for the owner');
+    mark(ownerAgent, 'Is the footer meant to stay fixed?', 'ask');
+    mark(router, 'Yes: it holds the checkout total.', 'steer');
+    const beforeHeld = store.getBoard(boardId).seq;
+    const held = mark(ownerAgent, 'Then the button moves above it.', 'tell');
+    assert.equal(held.held, 5, 'the fifth message between agents in a row since Sam wrote is held');
+    const heldEvents = store.eventsSince(boardId, beforeHeld);
+    assert.deepEqual(heldEvents.map((e) => [e.type, Boolean(e.held)]), [['thread_replied', true], ['thread_status_changed', false]]);
+    assert.equal(store.getThread(work.id).thread.status, 'needs-you', 'the work waits on Sam');
+    assert.deepEqual([concernsAgent(heldEvents[0], store.getBoard(boardId), 'Router'), wakesRouter(beforeHeld)], [false, undefined], 'and wakes no one');
+    await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: 'Fine by me, go on.' });
+    assert.equal(store.getThread(work.id).thread.status, 'working', "Sam's word sets it back to work");
+    assert.equal(mark(ownerAgent, 'Moved it above the footer.', 'tell').held, undefined, 'and lets the talk carry on');
+
     await said(owner, 'set_thread_status', { status: 'needs-you', summary: 'Which tablets?' });
     assert.equal(store.getThread(work.id).thread.status, 'needs-you');
 
@@ -955,6 +991,15 @@ describe("Home's conversation", () => {
       assert.deepEqual(relays(), [], "another agent's message is never a reply, and the owner's before it is no longer the thread's latest word");
       const newer = await say('The migration is written.', owner);
       assert.deepEqual(words(relays()), [['reply', newer.id, 2, false, 'Claude replied']], "the owner's newer word is the one card, its earlier ones counted, the other agent's not");
+      // What its owner tells or asks the coordinator, and the coordinator's steer, are their talk, which stays in the
+      // thread (core/agentTalk.ts): none is a reply, nor moves the owner's latest word to Sam down.
+      const mark = async (body: string, by: Actor, said: 'tell' | 'ask' | 'steer') => {
+        await tick();
+        return store.postMarked(work.id, body, by, { said, for: by === router ? owner.name : router.name }).messages.at(-1)!;
+      };
+      await mark('The migration touches the search index.', owner, 'tell');
+      await mark('Keep the old index until the flag is on.', router, 'steer');
+      assert.deepEqual(words(relays()), [['reply', newer.id, 2, false, 'Claude replied']], 'the tell and the steer are not relayed, nor counted');
 
       assert.deepEqual(relays(new Set(), [{ body: 'Ship it behind a flag.' }]).map((r) => r.answer), [{ by: 'Sam', body: 'Ship it behind a flag.' }], 'what the viewer is sending answers it at once');
       await say('Ship it behind a flag.', sam);
@@ -965,6 +1010,15 @@ describe("Home's conversation", () => {
         'a person writing in the thread after it answers it: it folds, its thread at work still',
       );
       assert.deepEqual(lines(100).slice(1), ['    You answered: “Ship it behind a flag.”'], 'and the terminal folds it as an answered question');
+
+      // One the loop guard holds leaves the work waiting on Sam, and is relayed as its question until he writes.
+      for (const [body, by, said] of [['Which flag?', owner, 'ask'], ['search_tags.', router, 'steer'], ['It is in.', owner, 'tell'], ['Try it on staff.', router, 'steer']] as const) await mark(body, by, said);
+      const held = await mark('Staff alone, or everyone after a week?', owner, 'ask');
+      assert.deepEqual([held.held, store.getThread(work.id).thread.status], [5, 'needs-you']);
+      assert.deepEqual(words(relays()), [['question', held.id, undefined, true, 'Claude asks you']], 'held, it is the question that waits on Sam');
+      await say('Staff alone for now.', sam);
+      assert.equal(store.getThread(work.id).thread.status, 'working');
+      assert.deepEqual(relays(new Set([held.id])).map((r) => [r.kind, r.key, r.needsYou, r.answer?.by]), [['question', held.id, false, 'Sam']], 'his word answers it');
 
       const question = await say('Flag on for everyone, or for staff first?', owner);
       store.setThreadStatus(work.id, 'needs-you', owner);

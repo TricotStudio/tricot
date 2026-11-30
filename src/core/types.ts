@@ -440,7 +440,15 @@ export interface ThreadMessage {
   held?: number; // an agent's mention of another agent that the loop guard holds (Comment.held)
   sent?: { threadId: string; messageId: string }; // a coordinator's word that it sent this thread's message (messageId) on to another thread
   movedFrom?: string; // a person's message a coordinator moved here from the thread it was asked in, which held nothing else and is gone
+  said?: SaidAs; // marked as said by one agent to another in the owner's thread (core/agentTalk.ts): for the agent it @-mentions first
+  files?: string[]; // a tell's: the files the work it tells of touches
 }
+
+// How a marked message was said between agents in the thread an agent owns
+// (core/agentTalk.ts): its owner tells the coordinator a finding or asks it a
+// question, and the coordinator steers the owner. Kept in the thread, for the
+// one agent it is said to, and counted by the loop guard.
+export type SaidAs = 'tell' | 'ask' | 'steer';
 
 // A card a thread's message led to: a card of a registered kind (a decision, a task: a part adds them), a
 // block, or a comment on one of those cards (`on`).

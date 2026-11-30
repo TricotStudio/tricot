@@ -32,6 +32,12 @@
 //   question, a review or done, which then says it once; answered once a
 //   person writes in the thread after it. A question its thread moved on from,
 //   not remembered, is no longer asked: it is the owner's latest word too.
+//   What its owner and the coordinator say to each other there, marked (a
+//   tell, an ask or a steer, ThreadMessage.said, core/agentTalk.ts), is their
+//   talk, which stays in the thread: Home reads past it, so it is never a
+//   question, a review's summary, a Done line or a reply, nor moves the reply
+//   down; but one the loop guard held leaves the work waiting on the person,
+//   and is relayed as its question as any is.
 //   The agent's latest word in a pairing the viewer had on a piece (a block of
 //   the board context or a Sketchbook page, a file in Files), a reply of the
 //   same family with no thread: one per pin paired on, read in homePairing.ts.
@@ -300,13 +306,14 @@ export interface Relay<C extends CardRelay = CardRelay> {
 
 // The reviews in a thread, by the id of the agent's message each is: the latest agent message before a person's
 // verdict, with that verdict; and, while the thread waits for review, its latest agent message (the summary its agent
-// wrote as it set it so), with none yet. A verdict a person already gave that message stands, as their words say.
+// wrote as it set it so), with none yet. A verdict a person already gave that message stands, as their words say. What
+// the agents say to each other, marked (core/agentTalk.ts), is never a review's summary.
 export function reviewsIn(thread: Pick<Thread, 'status' | 'messages'>): Map<string, Verdict | null> {
   const reviews = new Map<string, Verdict | null>();
   let latest: ThreadMessage | undefined;
   for (const message of thread.messages) {
     if (message.author.kind === 'agent') {
-      latest = message;
+      if (!message.said) latest = message;
       continue;
     }
     const given = latest && !reviews.has(latest.id) ? verdictOf(message.body) : undefined;
@@ -324,7 +331,10 @@ export function reviewsIn(thread: Pick<Thread, 'status' | 'messages'>): Map<stri
 // reply at once (a reply leaves a review waiting: only a verdict answers it).
 export function threadRelays(thread: Thread, name: string, tone: StrandTone, asked: ReadonlySet<string>, sending: readonly { body: string }[] = []): Relay<never>[] {
   const relays: Relay<never>[] = [];
-  const last = thread.messages.findLast((m) => m.author.kind === 'agent');
+  // What the agents say to each other, marked (a tell, an ask or a steer), stays in the thread, and Home reads past it:
+  // but one the loop guard held, which leaves the work waiting on the person (core/agentTalk.ts).
+  const heard = (m: ThreadMessage) => !m.said || Boolean(m.held);
+  const last = thread.messages.findLast((m) => m.author.kind === 'agent' && heard(m));
   const title = shownTitle(thread);
   const reviews = reviewsIn(thread);
   const base = (message: ThreadMessage) => ({ key: message.id, at: message.at, title, thread, by: message.author.name, tone, body: message.body });
@@ -337,11 +347,11 @@ export function threadRelays(thread: Thread, name: string, tone: StrandTone, ask
   // A pairing session's one Done line is its latest message: its agent's summary, or Tricot's when its agent didn't.
   const paired = pairingThread(thread);
   // What was asked in it is never its Done line: one set done with no word after its request has none.
-  const latest = thread.messages.at(-1);
+  const latest = thread.messages.findLast(heard);
   const doneOn = thread.status === 'done' ? (paired ? (latest !== thread.messages[0] ? latest : undefined) : last) : undefined;
   if (doneOn && paired && doneOn.author.kind !== 'agent') relays.push({ ...base(doneOn), by: thread.owner, kind: 'done', needsYou: false });
   thread.messages.forEach((message, i) => {
-    if (message.author.kind !== 'agent') return;
+    if (message.author.kind !== 'agent' || !heard(message)) return;
     if (message === doneOn) {
       relays.push({ ...base(message), kind: 'done', needsYou: false });
       return;
@@ -358,9 +368,9 @@ export function threadRelays(thread: Thread, name: string, tone: StrandTone, ask
     relays.push({ ...base(message), kind: 'question', ...(answer && { answer }), needsYou: !answer });
   });
   // Its latest word, when its owner said it and none of the above relays it: never the coordinator's brief, nor another
-  // agent's word. The owner's words before it stay in the thread, counted.
+  // agent's word, nor what the owner told or asked the coordinator. The owner's words before it stay in the thread, counted.
   const owner = thread.owner;
-  const ownWord = (m: ThreadMessage) => m.author.kind === 'agent' && Boolean(owner) && samePerson(m.author.name, owner!);
+  const ownWord = (m: ThreadMessage) => m.author.kind === 'agent' && !m.said && Boolean(owner) && samePerson(m.author.name, owner!);
   if (thread.status !== 'done' && last && ownWord(last) && !relays.some((r) => r.key === last.id)) {
     const i = thread.messages.indexOf(last);
     const relayed = new Set(relays.map((r) => r.key));

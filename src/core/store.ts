@@ -22,7 +22,7 @@ import { ScratchPad } from './store/scratchPad';
 import { Skills } from './store/skills';
 import { composeParts, partsOf, type CanvasCard, type CoreModules, type StorePart } from './store/storePart';
 import { Sync } from './store/sync';
-import { Threads, type RouteTarget, type Routed, type ThreadStart } from './store/threads';
+import { Threads, type Marked, type RouteTarget, type Routed, type ThreadStart } from './store/threads';
 import { useBlockKinds } from './blocks/registry';
 import { useBoardCards } from './cards';
 import { useCardReading } from './cardReading';
@@ -291,6 +291,8 @@ export class Store {
   askInGeneral(boardId: string, text: string, actor: Actor): Thread { return this.threads.askInGeneral(boardId, text, actor); }
   setThreadLens(threadId: string, lens: LensInput | null, actor: Actor): Thread { return this.threads.setThreadLens(threadId, lens, actor); }
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens); }
+  // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer to its owner (core/agentTalk.ts).
+  postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread { return this.threads.postMarked(threadId, body, actor, marked); }
   threadOn(threadId: string, board: Board): Thread { return this.threads.threadOn(threadId, board); }
   addThreadWork(threadId: string, ref: ThreadRef, actor: Actor): void { return this.threads.addThreadWork(threadId, ref, actor); }
   threadGroup(threadId: string, actor: Actor): Group | undefined { return this.threads.threadGroup(threadId, actor); }

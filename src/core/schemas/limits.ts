@@ -24,6 +24,8 @@ export const LIMITS = {
   standing: 1_500, // the status: short enough to read at a glance, long enough to stand in for the decisions
   comment: 10_000,
   message: 10_000, // in a thread
+  toldFiles: 50, // the files an agent's tell in a thread names as touched
+  filePath: 500, // one of them
   request: 500, // an ask on the board context
   lensName: 24,
   lensBrief: 300,

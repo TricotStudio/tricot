@@ -1,5 +1,5 @@
 {
-  "dataVersion": 21,
+  "dataVersion": 22,
   "blockKinds": ["note","table","image","diagram","link","diff","code","chart","scene","site","shape","drawing"],
   "enums": {
     "Actor.kind": ["agent","human"],
@@ -12,6 +12,7 @@
     "Link.weight": ["medium","thick"],
     "PinAnchor.kind": ["arrow","block","box","cells","doc","line","node","point","site","spot","text"],
     "RequestKind": [],
+    "SaidAs": ["ask","steer","tell"],
     "Status": ["decided","deferred","exploring","open","provisional","retired"],
     "ThreadDoor": ["canvas","threads"],
     "ThreadRef.kind": ["block","comment"],

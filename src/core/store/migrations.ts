@@ -322,6 +322,17 @@ export const MIGRATIONS: Migration[] = [
     name: 'threads in review',
     up() {},
   },
+  {
+    // 22: a message in a thread an agent owns may be marked as said by one
+    // agent to another (ThreadMessage.said: its owner's tell or ask to the
+    // coordinator, or the coordinator's steer to its owner, core/agentTalk.ts),
+    // and a tell may name the files it touches (`files`). Nothing here
+    // changes: this version is so that a Tricot before it refuses a file that
+    // may hold such messages, rather than open it and read them as words to
+    // people.
+    name: 'marked thread messages',
+    up() {},
+  },
 ];
 
 type Row = { board: string; owner: string; kind: string; id: string; body: string };
