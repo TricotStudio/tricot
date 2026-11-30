@@ -22,7 +22,7 @@
 // Pure, and safe for the page: it reads nothing but the board it is given.
 
 import { samePerson } from './format';
-import { pairingThread } from './roles';
+import { threadRoleOf } from './roles';
 import type { Actor, Board, Thread } from './types';
 
 type Threads = Pick<Board, 'threads'>;
@@ -47,9 +47,10 @@ function sentOnTo(board: Threads): Map<string, string[]> {
   return by;
 }
 
-// A thread's parent, from the agents that sent a message on to it.
+// A thread's parent, from the agents that sent a message on to it; the person who started it where the role whose
+// thread it is has a person for a parent (roles.ts ROLE_KINDS `parent`), as a pairing session's.
 function parentFrom(thread: Placed, senders: readonly string[] | undefined): Parent | undefined {
-  if (pairingThread(thread)) return { kind: 'person', name: thread.startedBy.name };
+  if (threadRoleOf(thread)?.parent === 'person') return { kind: 'person', name: thread.startedBy.name };
   if (senders?.length) return { kind: 'agent', name: senders[0] };
   return thread.startedBy.kind === 'agent' ? { kind: 'agent', name: thread.startedBy.name } : undefined;
 }

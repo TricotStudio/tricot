@@ -24,7 +24,7 @@ import { EventEmitter } from 'node:events';
 import type { AgentRule } from '../core/agentRules';
 import { presenceRank, type PresenceState } from '../core/delivery';
 import type { CardKindName } from '../core/pins';
-import type { HeldLaunch, SessionRole } from '../core/roles';
+import { handsOut, policyOf, type HeldLaunch, type SessionRole } from '../core/roles';
 import { coordinatorsOf } from '../core/whoAnswers';
 import { Leads } from './leads';
 import { Listeners } from './listeners';
@@ -221,14 +221,16 @@ export class Presence {
       const known = [...agents.keys()].some((name) => name.toLowerCase() === record.name.toLowerCase());
       if (!known && record.asleep) agents.set(record.name, { lastSeen: record.at, waiting: 0, stoppedWaiting: 0 });
     }
-    const coordinates = (name: string) => this.sessions.get(name.toLowerCase())?.role?.kind === 'coordinator' || this.leads.holds(boardId, name);
+    // Its address gave it a role that coordinates (core/roles.ts ROLE_KINDS mayRoute), or its name took the role here.
+    const coordinates = (name: string) => Boolean(policyOf(this.sessions.get(name.toLowerCase())?.role)?.mayRoute) || this.leads.holds(boardId, name);
     return [...agents]
       .filter(([name, e]) => e.waiting > 0 || now - e.lastSeen < PRESENT_MS || this.stateOf(e, now, boardId, name) === 'asleep')
       .map(([name, e]): AgentPresence => {
         const state = this.stateOf(e, now, boardId, name);
         const session = this.sessions.get(name.toLowerCase());
         const record = this.sleepers.held(boardId, name);
-        const starts = session?.role?.kind === 'coordinator' && record ? session.tool : undefined;
+        // A coordinator that hands work out to owners its terminal starts (core/roles.ts handsOut), held by that terminal.
+        const starts = handsOut(policyOf(session?.role)) && record ? session!.tool : undefined;
         const holds = starts ? this.heldBack.get(boardId)?.get(record!.holder) : undefined;
         return {
           name,

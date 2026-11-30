@@ -17,7 +17,9 @@ import { TALK_KINDS } from '../src/core/talkKinds';
 import { answeringCoordinator, maySay, whoAnswers } from '../src/core/whoAnswers';
 import { doorNote } from '../src/core/doors';
 import type { Told } from '../src/core/words';
-import { askedOwner, CLOSE_AFTER_DELETE_MS, LEAD_WORDS, launchesOn, launchRole, launchRoom, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, roleOf, roleUrl } from '../src/core/roles';
+import { askedOwner, CLOSE_AFTER_DELETE_MS, handsOut, LEAD_WORDS, launchesOn, launchRole, launchRoom, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, ROLE_KINDS, roleOf, roleUrl, type RoleKind } from '../src/core/roles';
+import { seatTools } from '../src/server/mcp/tools/roles';
+import type { ToolContext } from '../src/server/mcp/tools/context';
 import { PAIRING_IDLE_MS, type PairingSession } from '../src/core/pairing';
 import { DONE_WAIT_MS, PAIRING_LEAVE_MS, PairingSessions } from '../src/server/pairing';
 import { Leads, leadsFile, RESUME_MS } from '../src/server/leads';
@@ -664,9 +666,9 @@ describe('Threads over MCP and REST', () => {
     assert.match(message, /pins on any of its blocks or files: act on a small one yourself, right away; hand a big one .*to a background agent of your own, so nothing queues\..*reply on each request's pin yourself.*Keep to that page\./s);
     assert.ok(message.endsWith(' Run your scouts on haiku.'), 'told what its background agents run on, as an orchestrator is');
     assert.deepEqual(roleOf(Object.fromEntries(new URL(roleUrl('http://127.0.0.1/mcp?agent=A', role)).searchParams)), role);
-    const builds = Array.from({ length: 3 }, () => ({ kind: 'claude', pairing: false }));
+    const builds = Array.from({ length: 3 }, () => ({ kind: 'claude', role: 'orchestrator' as const }));
     assert.deepEqual(
-      [launchRoom(launch, builds, 3), launchRoom({ agent: 'claude' }, builds, 3), launchRoom(launch, Array.from({ length: PAIRINGS_AT_ONCE }, () => ({ kind: 'claude', pairing: true })), 3)],
+      [launchRoom(launch, builds, 3), launchRoom({ agent: 'claude' }, builds, 3), launchRoom(launch, Array.from({ length: PAIRINGS_AT_ONCE }, () => ({ kind: 'claude', role: 'pairing' as const })), 3)],
       [true, false, false],
       'three builds at work hold back a fourth, never a pairing; as many pairings as run at once hold one back',
     );
@@ -993,6 +995,31 @@ describe('The model of each role', () => {
     assert.equal(atOnce({ 'claude:coordinator': { orchestrators: 5 } }, 'claude'), 5);
     assert.equal(atOnce({}, 'claude'), 3);
     assert.deepEqual([cleanRule({ orchestrators: 9 }), cleanRule({ orchestrators: 2.5 }), cleanRule({ orchestrators: null })], [{}, {}, {}]);
+  });
+
+  // A role is a policy in one table (core/roles.ts ROLE_KINDS), and a session's tools follow from where it sits
+  // (server/mcp/tools/roles.ts seatTools): owning a thread gives set_thread_status, an agent for its thread's parent
+  // tell_coordinator and ask_coordinator, routing route_to_thread, and handing work out to owners of its own steer_thread.
+  // The lead has the rules of both a coordinator and an owner: it routes, owns what it routes, and so steers no one.
+  it("gives each role the tools its policy calls for, from where its session sits", () => {
+    const toolsOf = (role: RoleKind) => seatTools({} as ToolContext, { role, thread: 'th_1', leads: () => true });
+    const names = (role: RoleKind) => toolsOf(role).map((tool) => tool.name);
+    assert.deepEqual(Object.fromEntries(Object.values<RoleKind>(ROLE_KINDS).map((role) => [role.kind, names(role)])), {
+      coordinator: ['route_to_thread', 'steer_thread'],
+      orchestrator: ['set_thread_status', 'tell_coordinator', 'ask_coordinator'],
+      pairing: ['set_thread_status'],
+      lead: ['route_to_thread', 'set_thread_status'],
+    });
+    for (const role of Object.values<RoleKind>(ROLE_KINDS)) {
+      const has = (tool: string) => names(role).includes(tool);
+      const given = [has('set_thread_status'), has('tell_coordinator') && has('ask_coordinator'), has('route_to_thread'), has('steer_thread')];
+      assert.deepEqual(given, [role.ownsThread !== undefined, role.parent === 'agent', role.mayRoute, handsOut(role)], `${role.kind}'s tools follow from its policy`);
+    }
+    // One tool each, the lead's variant its data: it names the thread it owns, and no agent to start.
+    const args = (role: RoleKind, tool: string) => Object.keys(toolsOf(role).find((t) => t.name === tool)!.schema!);
+    assert.deepEqual(args(ROLE_KINDS.lead, 'set_thread_status'), ['thread_id', 'status', 'summary']);
+    assert.deepEqual(args(ROLE_KINDS.orchestrator, 'set_thread_status'), ['status', 'summary']);
+    assert.deepEqual([args(ROLE_KINDS.coordinator, 'route_to_thread').at(-1), args(ROLE_KINDS.lead, 'route_to_thread').at(-1)], ['agent', 'brief']);
   });
 
   // The registry's resume trait (core/agents/agent.ts): Claude Code's session for a thread's owner is named by the

@@ -55,7 +55,7 @@
 import type { WakeTraits } from '../../core/agents/agent';
 import { samePerson } from '../../core/format';
 import { DEFAULT_AT_ONCE } from '../../core/agentRules';
-import { launchRoom, type HeldLaunch, type Launch, type OwnerNow } from '../../core/roles';
+import { launchedAs, launchRoom, type HeldLaunch, type Launch, type OwnerNow, type RoleName } from '../../core/roles';
 import type { ThreadStatus } from '../../core/types';
 import type { Answers } from './answers';
 import { InputRouter, ARM_MS, type HostAction, type SwitchKey } from './keys';
@@ -245,7 +245,7 @@ export function startHost(options: HostOptions): Host {
   const launching = new Map<string, string>(); // owners of threads being made to start: thread id -> agent kind
   const ownerStatus = new Map<string, ThreadStatus>(); // where each orchestrator's thread stands, as the board last said, by name lower-cased
   const launched = new Map<string, number>(); // when each thread's owner was last started here, by thread id
-  const pairings = new Set<string>(); // the threads whose owners are pairing sessions of their own (core/roles.ts), by id
+  const roles = new Map<string, RoleName>(); // the role each thread's owner is started as, an orchestrator or a pairing session of its own (core/roles.ts), by thread id
   const wakes = new Wakes({
     ...options.wakeTiming,
     ...(options.wakes && { link: options.wakes }),
@@ -679,10 +679,11 @@ export function startHost(options: HostOptions): Host {
   // commits that work once the person approves it.
   //
   // A pairing session of its own (core/roles.ts) starts the same way, counted
-  // apart (launchRoom): a long build never holds one back, and a person pairing
-  // waits for it. One held back, as many being at work as run at once or the
-  // tabs full, is said with the terminal's next view (wake.ts holdBack), and the
-  // page tells the person why where they wait.
+  // apart (launchRoom: each role counts its own): a long build never holds one
+  // back, and a person pairing waits for it. One held back whose parent is the
+  // person waiting (ROLE_KINDS `parent`), as many being at work as run at once
+  // or the tabs full, is said with the terminal's next view (wake.ts holdBack),
+  // and the page tells the person why where they wait.
   //
   // An owner a word waits for in its thread (a person's reply, whatever its
   // thread's status: Launch.asked) starts first, past those at once, though
@@ -693,18 +694,22 @@ export function startHost(options: HostOptions): Host {
     const atWork = (a: Agent) => a.thread !== undefined && a.state !== 'ended' && !a.closing && (ownerStatus.get(a.name.toLowerCase()) ?? 'working') === 'working';
     const running = (wanted: string) => launching.has(wanted) || list.some((l) => l.thread === wanted && agents.some((a) => a.state !== 'ended' && samePerson(a.name, l.name)));
     const held: HeldLaunch[] = [];
-    for (const wanted of list) if (wanted.pairing) pairings.add(wanted.thread);
+    // A person waits for the owner of a thread they are the parent of: one held back says so where they wait.
+    const waitedFor = (wanted: Launch) => launchedAs(wanted).parent === 'person';
+    for (const wanted of list) roles.set(wanted.thread, launchedAs(wanted).kind);
+    // One it heard of in no list reads as a launch that says nothing more would.
+    const roleOf = (thread: string): RoleName => roles.get(thread) ?? launchedAs({}).kind;
     const order = [...list.filter((l) => l.asked), ...list.filter((l) => !l.asked)];
     for (const [at, wanted] of order.entries()) {
       if (running(wanted.thread)) continue;
-      const busy = [...agents.filter(atWork).map((a) => ({ kind: a.id ?? '', pairing: pairings.has(a.thread!) })), ...[...launching].map(([thread, kind]) => ({ kind, pairing: pairings.has(thread) }))];
+      const busy = [...agents.filter(atWork).map((a) => ({ kind: a.id ?? '', role: roleOf(a.thread!) })), ...[...launching].map(([thread, kind]) => ({ kind, role: roleOf(thread) }))];
       if (!wanted.asked && !launchRoom(wanted, busy, setup.orchestrators?.(wanted.agent) ?? DEFAULT_AT_ONCE)) {
-        if (wanted.pairing) held.push({ thread: wanted.thread, why: 'busy' });
+        if (waitedFor(wanted)) held.push({ thread: wanted.thread, why: 'busy' });
         continue;
       }
       if (now() - (launched.get(wanted.thread) ?? -Infinity) < RELAUNCH_MS) continue;
       if (agents.length + adding.size + launching.size >= MAX_AGENTS && !makeRoom()) {
-        held.push(...order.slice(at).filter((l) => l.pairing && !running(l.thread)).map((l): HeldLaunch => ({ thread: l.thread, why: 'full' })));
+        held.push(...order.slice(at).filter((l) => waitedFor(l) && !running(l.thread)).map((l): HeldLaunch => ({ thread: l.thread, why: 'full' })));
         break;
       }
       launched.set(wanted.thread, now());

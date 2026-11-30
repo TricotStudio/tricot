@@ -67,13 +67,101 @@
 //   waiting on them (web/threads/workStrip.tsx).
 //
 // Nothing here is a part's: threads are the core's, so Canvas has the roles too.
+import type { RuleRole } from './agentRules';
 import { samePerson } from './format';
 import type { Actor, Board, Thread, ThreadStatus } from './types';
 import { parentOf } from './lineage';
 import { mayWait } from './talkKinds';
 import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
 
-export type SessionRole = { kind: 'coordinator' } | { kind: 'orchestrator' | 'pairing'; thread: string };
+// ---- each role's policy ------------------------------------------------------------------
+//
+// What each role above is, in one table: a role is policy, and what a session can do follows from where it sits (its
+// role, and the thread its address names), by one map of capabilities (server/mcp/tools/roles.ts seatTools). Every
+// place that asks a policy question of a role (is it the board's coordinator, does it hand work out, what does it start
+// on, how many run at once, what does it read first) asks it here and never compares its name; only what is said on
+// the wire, as a session's address and a launch's `pairing`, names one. A role's own words (its guide, its line, its
+// tools' descriptions) are where its tools are. A plain table, not a registry a part fills: safe for the page.
+export interface RoleKind {
+  kind: string;
+  // Whether a session's address names it (`role=<kind>`, roleUrl): the lead's never does, as an agent connected on its
+  // own takes it by listening on a board.
+  addressed: boolean;
+  // The threads whose work it owns and says where it stands: the one its address names (`its`), or each it sends work on
+  // to itself (`routed`). None: it owns no work, as a coordinator owns only the chat bar's quick questions.
+  ownsThread?: 'its' | 'routed';
+  // Who its thread's parent is (lineage.ts): the agent that sent it its work, which it tells and asks and which steers
+  // it, or the person it pairs with, who waits for it.
+  parent?: 'agent' | 'person';
+  // Whether it is a board's coordinator: the chat bar's threads come to it, and it sends their work on.
+  mayRoute: boolean;
+  // The rule it starts on, where Tricot's terminal starts it (agentRules.ts roleRule).
+  ruleRole?: RuleRole;
+  // How many sessions of it of one agent kind a terminal runs at work at once (launchRoom), given its coordinator's
+  // rule (`orchestrators`, agentRules.ts atOnce).
+  atOnce?(orchestrators: number): number;
+  // The first thing a session of it that Tricot's terminal starts for a thread reads; or, carrying on its earlier
+  // session there (`resumed`), what it reads in its place.
+  brief?(launch: Launch, resumed: boolean): string;
+  // Whether a thread is one a session of it owns, by the thread's shape, for a role nothing stored marks (pairingThread).
+  isThread?(thread: ThreadShape): boolean;
+}
+
+export const ROLE_KINDS = {
+  // Answers the chat bar and hands each piece of work on to a thread an orchestrator of its own owns, doing none itself.
+  coordinator: { kind: 'coordinator', addressed: true, mayRoute: true, ruleRole: 'coordinator' },
+  // Owns one thread's work, which its coordinator sent it, and does it through subagents of its own.
+  orchestrator: {
+    kind: 'orchestrator',
+    addressed: true,
+    ownsThread: 'its',
+    parent: 'agent',
+    mayRoute: false,
+    ruleRole: 'orchestrator',
+    atOnce: (orchestrators: number) => orchestrators,
+    brief: (launch: Launch, resumed: boolean) => (resumed ? resumedMessage(launch) : orchestratorMessage(launch)),
+  },
+  // Owns one person's pairing on one page, run apart from the orchestrators: on their rule, PAIRINGS_AT_ONCE of it.
+  pairing: {
+    kind: 'pairing',
+    addressed: true,
+    ownsThread: 'its',
+    parent: 'person',
+    mayRoute: false,
+    ruleRole: 'orchestrator',
+    atOnce: () => PAIRINGS_AT_ONCE,
+    // A pairing launch always says who pairs, and where (launchedAs).
+    brief: (launch: Launch, resumed: boolean) => (resumed ? resumedMessage(launch) : pairingMessage({ ...launch, pairing: launch.pairing! })),
+    isThread: (thread: ThreadShape) => pairingThread(thread),
+  },
+  // An agent connected on its own, the coordinator of each board it listens on (server/leads.ts): it routes the chat
+  // bar's work as a coordinator does, and owns each thread it sends work on to, as it has no terminal to start owners in.
+  lead: { kind: 'lead', addressed: false, ownsThread: 'routed', mayRoute: true },
+} as const satisfies Record<string, RoleKind>;
+
+type Roles = typeof ROLE_KINDS;
+export type RoleName = keyof Roles;
+// The roles a session's address names, and of those, the ones that own the thread it names besides.
+type AddressedRole = { [K in RoleName]: Roles[K]['addressed'] extends true ? K : never }[RoleName];
+type ThreadRole = { [K in AddressedRole]: Roles[K] extends { ownsThread: 'its' } ? K : never }[AddressedRole];
+
+// A session's role, as its address says it.
+export type SessionRole = { kind: Exclude<AddressedRole, ThreadRole> } | { kind: ThreadRole; thread: string };
+
+// A role's policy.
+export function policyOf(role: Pick<SessionRole, 'kind'>): RoleKind;
+export function policyOf(role: Pick<SessionRole, 'kind'> | undefined): RoleKind | undefined;
+export function policyOf(role: Pick<SessionRole, 'kind'> | undefined): RoleKind | undefined {
+  return role && ROLE_KINDS[role.kind];
+}
+
+// Whether a role hands work out: it sends the chat bar's work on to threads other agents own, which Tricot's terminal
+// starts for it and which it steers, as a coordinator does. The lead routes too, but owns what it routes.
+export const handsOut = (role: RoleKind | undefined): boolean => Boolean(role?.mayRoute && role.ownsThread !== 'routed');
+
+// The role whose session owns a thread, where the thread's shape says so (`isThread`): a pairing session's. None for
+// any other thread, whose owner's own session says its role.
+export const threadRoleOf = (thread: ThreadShape): RoleKind | undefined => Object.values<RoleKind>(ROLE_KINDS).find((role) => role.isThread?.(thread));
 
 export const ROLE_PARAM = 'role';
 export const THREAD_PARAM = 'thread';
@@ -84,31 +172,36 @@ export function roleUrl(url: string, role: SessionRole): string {
   const at = url.indexOf('?');
   const base = at < 0 ? url : url.slice(0, at);
   const kept = at < 0 ? [] : url.slice(at + 1).split('&').filter((pair) => pair && ![ROLE_PARAM, THREAD_PARAM].includes(pair.split('=')[0]));
-  const said = [`${ROLE_PARAM}=${role.kind}`, ...(role.kind !== 'coordinator' ? [`${THREAD_PARAM}=${encodeURIComponent(role.thread)}`] : [])];
+  const thread = ownedThreadOf(role);
+  const said = [`${ROLE_PARAM}=${role.kind}`, ...(thread !== undefined ? [`${THREAD_PARAM}=${encodeURIComponent(thread)}`] : [])];
   return `${base}?${[...kept, ...said].join('&')}`;
 }
 
 // The role an MCP address's query gives its session: none for one it doesn't
 // name, or an orchestrator's or a pairing session's without a thread.
 export function roleOf(query: Record<string, unknown>): SessionRole | undefined {
-  const role = query[ROLE_PARAM];
-  if (role === 'coordinator') return { kind: 'coordinator' };
+  const named = query[ROLE_PARAM];
+  const role: RoleKind | undefined = typeof named === 'string' && Object.hasOwn(ROLE_KINDS, named) ? ROLE_KINDS[named as RoleName] : undefined;
+  if (!role?.addressed) return undefined;
+  if (role.ownsThread !== 'its') return { kind: role.kind } as SessionRole;
   const thread = query[THREAD_PARAM];
-  if ((role === 'orchestrator' || role === 'pairing') && typeof thread === 'string' && THREAD_ID.test(thread)) return { kind: role, thread };
-  return undefined;
+  return typeof thread === 'string' && THREAD_ID.test(thread) ? ({ kind: role.kind, thread } as SessionRole) : undefined;
 }
 
-// The thread a session owns, as its role says: an orchestrator's or a pairing session's.
-export const ownedThreadOf = (role: SessionRole | undefined): string | undefined => (role && role.kind !== 'coordinator' ? role.thread : undefined);
+// The thread a session owns, as its role says: the one its address names, an orchestrator's or a pairing session's.
+export const ownedThreadOf = (role: SessionRole | undefined): string | undefined => (role && policyOf(role).ownsThread === 'its' ? (role as { thread: string }).thread : undefined);
 
 // What every pairing session's name holds, between its agent's and its page's.
 const PAIRING_MARK = ' · Pair ';
+
+// What tells a thread's role by its shape (pairingThread).
+type ThreadShape = Pick<Thread, 'owner' | 'status' | 'startedBy' | 'blockIds' | 'launch'>;
 
 // Whether a thread is a pairing session's (above): an agent owns its work, a person started it, it is about a page and
 // no block of it, Tricot's terminal starts its owner, and its owner is named as pairing names one (`pairingName`). A
 // coordinator's threads are started by the coordinator, one a person starts from a chat bar has no status, and one of
 // older data that came to have both (a quick question its coordinator marked, before that was refused) has no `launch`.
-export const pairingThread = (thread: Pick<Thread, 'owner' | 'status' | 'startedBy' | 'blockIds' | 'launch'>): boolean =>
+export const pairingThread = (thread: ThreadShape): boolean =>
   Boolean(thread.owner?.includes(PAIRING_MARK) && thread.launch && thread.status && thread.startedBy.kind === 'human' && !thread.blockIds?.length);
 
 // A person's pairing sessions on a page (`pageId`: a Sketchbook page's, the Files canvas's, or none for the board
@@ -240,13 +333,19 @@ export interface HeldLaunch {
   why: 'busy' | 'full';
 }
 
-// Whether a terminal has room to start an owner now, as those it runs at work stand (their agent kind, and whether each
-// is a pairing session): an orchestrator while fewer than its coordinator's at once (`orchestrators`) of its kind are at
-// work, a pairing session while fewer than PAIRINGS_AT_ONCE of its kind are, each counting its own alone.
-export function launchRoom(launch: Pick<Launch, 'agent' | 'pairing'>, atWork: readonly { kind: string; pairing: boolean }[], orchestrators: number): boolean {
-  const alike = atWork.filter((a) => a.kind === launch.agent && a.pairing === Boolean(launch.pairing)).length;
-  return alike < (launch.pairing ? PAIRINGS_AT_ONCE : orchestrators);
+// Whether a terminal has room to start an owner now, as those it runs at work stand (their agent kind, and the role each
+// was started as): while fewer of its role and kind are at work than its role runs at once (ROLE_KINDS atOnce), given
+// its coordinator's rule (`orchestrators`): an orchestrator while fewer than that are, a pairing session while fewer
+// than PAIRINGS_AT_ONCE are, each role counting its own alone.
+export function launchRoom(launch: Pick<Launch, 'agent' | 'pairing'>, atWork: readonly { kind: string; role: RoleName }[], orchestrators: number): boolean {
+  const role = launchedAs(launch);
+  const alike = atWork.filter((a) => a.kind === launch.agent && a.role === role.kind).length;
+  return alike < role.atOnce(orchestrators);
 }
+
+// The role a launch starts its owner as, as the board says it on the wire to the terminal: one with `pairing`, which
+// older terminals read, a pairing session; any other, an orchestrator.
+export const launchedAs = (launch: Pick<Launch, 'pairing'>): Roles['pairing' | 'orchestrator'] => (launch.pairing ? ROLE_KINDS.pairing : ROLE_KINDS.orchestrator);
 
 // A thread whose owner Tricot's terminal starts, as the board tells it (server/wakes.ts): an orchestrator, or a pairing
 // session (`pairing`: who pairs, and the page they pair on, none for the board context). `asked`: a word there waits
@@ -352,9 +451,9 @@ export function resumedMessage(launch: Pick<Launch, 'thread' | 'title' | 'pairin
 // reads, with what its background agents run on (`subagents`, as the person's rule says), for an orchestrator and a
 // pairing session alike. One carrying on its earlier session (`resumed`) reads resumedMessage in place of its brief.
 export function launchRole(launch: Launch, subagents?: string, resumed = false): { role: SessionRole; message: string } {
-  const told = (message: string) => (subagents ? `${message} ${subagents}` : message);
-  if (launch.pairing) return { role: { kind: 'pairing', thread: launch.thread }, message: told(resumed ? resumedMessage(launch) : pairingMessage({ ...launch, pairing: launch.pairing })) };
-  return { role: { kind: 'orchestrator', thread: launch.thread }, message: told(resumed ? resumedMessage(launch) : orchestratorMessage(launch)) };
+  const role = launchedAs(launch);
+  const message = role.brief(launch, resumed);
+  return { role: { kind: role.kind, thread: launch.thread }, message: subagents ? `${message} ${subagents}` : message };
 }
 
 // The first thing a coordinator Tricot starts reads, after its board: get_board's Open work is where the work it handed

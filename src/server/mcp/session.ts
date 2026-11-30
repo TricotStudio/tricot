@@ -75,7 +75,8 @@ export interface Connection {
   // As it sleeps by `tricot listen` on a board: takes the coordinator's role there (core/roles.ts), and says whether it
   // took it now, to be told so. None for a session that has a role, or that Tricot's terminal wakes.
   lead?(boardKey: string, extra: Extra): Promise<boolean>;
-  // The thread its session owns, an orchestrator's (core/roles.ts): its updates carry what is for it (ownersRead).
+  // The thread its session owns under an agent for a parent, an orchestrator's (core/roles.ts ROLE_KINDS `parent`): its
+  // updates carry what is for it (ownersRead), and its parent's steers open its calls' results (steers.ts).
   owns?: string;
 }
 

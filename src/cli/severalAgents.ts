@@ -48,7 +48,7 @@ import path from 'node:path';
 import { atOnce, DEFAULT_AT_ONCE, roleRule, stripWords, subagentWords, type AgentRule } from '../core/agentRules';
 import { agentUrl } from '../core/connect';
 import { listNames } from '../core/format';
-import { coordinatorMessage, launchRole, roleUrl, type Launch, type SessionRole } from '../core/roles';
+import { coordinatorMessage, launchedAs, launchRole, ROLE_KINDS, roleUrl, type Launch, type SessionRole } from '../core/roles';
 import { firstMessage, wakeUrl } from '../core/sessions';
 import { isWindows } from '../platform/os';
 import { home } from '../platform/paths';
@@ -134,6 +134,9 @@ export async function severalAgents(a: AgentEnv, ids: string[], passthrough: str
   const holder = randomUUID();
   // Its first message: one Tricot wakes is told to end its turn when idle, the others to listen; the coordinator, its role.
   const messageFor = (id: string, coordinates = false) => (coordinates ? coordinatorMessage(board.id) : firstMessage(board.id, Boolean(AGENTS[id].wakes)));
+  // What an agent Tricot wakes here starts as (core/roles.ts ROLE_KINDS): the board's coordinator, its role on its address,
+  // on its role's rule.
+  const { coordinator } = ROLE_KINDS;
   // Asked before any agent's folder is made: it waits on the board for a few
   // seconds, and a Ctrl+C then must have nothing of ours to leave behind.
   const actor = await personOn(lock.url, a.dataDir, board.id);
@@ -178,8 +181,8 @@ export async function severalAgents(a: AgentEnv, ids: string[], passthrough: str
       const agent = AGENTS[id];
       const say = (line: string) => ctx.out(several && !line.startsWith(agent.name) ? `${agent.name}: ${line[0].toLowerCase()}${line.slice(1)}` : line);
       // The coordinator starts on its role's rule, over the agent's own (core/agentRules.ts roleRule).
-      const role = coordinates(id) ? { role: { kind: 'coordinator' } as const, message: messageFor(id, true) } : undefined;
-      const rule = ruleForRun(agent, role ? roleRule(rules, id, 'coordinator') : rules[id], chosen[id], say);
+      const role = coordinates(id) ? { role: { kind: coordinator.kind }, message: messageFor(id, true) } : undefined;
+      const rule = ruleForRun(agent, role ? roleRule(rules, id, coordinator.ruleRole) : rules[id], chosen[id], say);
       const startsOn = startsOnLine(agent, rule);
       if (startsOn) ctx.out(startsOn);
       hosted.push(hostedAgent(id, names[at], commands[at], several ? [] : passthrough, rule, say, role));
@@ -220,8 +223,8 @@ export async function severalAgents(a: AgentEnv, ids: string[], passthrough: str
       try {
         // One added here coordinates too, as those named did, when Tricot wakes it.
         const set = 'rules' in now ? now.rules : {};
-        const role = coordinates(id) ? { role: { kind: 'coordinator' } as const, message: messageFor(id, true) } : undefined;
-        return hostedAgent(id, agent.boardName, command, [], ruleForRun(agent, role ? roleRule(set, id, 'coordinator') : set[id], undefined), () => {}, role);
+        const role = coordinates(id) ? { role: { kind: coordinator.kind }, message: messageFor(id, true) } : undefined;
+        return hostedAgent(id, agent.boardName, command, [], ruleForRun(agent, role ? roleRule(set, id, coordinator.ruleRole) : set[id], undefined), () => {}, role);
       } catch (error) {
         return { problem: `${agent.name} didn't start: ${error instanceof Error ? error.message : error}` };
       }
@@ -243,10 +246,11 @@ export async function severalAgents(a: AgentEnv, ids: string[], passthrough: str
       const set = 'rules' in now ? now.rules : {};
       try {
         const carried = agent.resumes?.session({ thread: wanted.thread, folder }, { home: home(ctx.env, ctx.platform), env: ctx.env });
-        // On the orchestrators' rule, told what to run its scouts and workers on (core/agentRules.ts).
-        // As an orchestrator, or a pairing session of its own (core/roles.ts launchRole), which runs no subagents.
+        // On its role's rule (core/roles.ts ROLE_KINDS: the orchestrators' for both), told what to run its scouts and
+        // workers on (core/agentRules.ts). As an orchestrator, or a pairing session of its own (core/roles.ts launchRole),
+        // which runs no subagents.
         const role = launchRole(wanted, subagentWords(set, wanted.agent), carried?.resumed);
-        const owner = hostedAgent(wanted.agent, wanted.name, command, carried?.args ?? [], ruleForRun(agent, roleRule(set, wanted.agent, 'orchestrator'), undefined), () => {}, role);
+        const owner = hostedAgent(wanted.agent, wanted.name, command, carried?.args ?? [], ruleForRun(agent, roleRule(set, wanted.agent, launchedAs(wanted).ruleRole), undefined), () => {}, role);
         return carried?.resumed ? { ...owner, resumed: true } : owner;
       } catch (error) {
         return { problem: `${wanted.name} didn't start: ${error instanceof Error ? error.message : error}` };

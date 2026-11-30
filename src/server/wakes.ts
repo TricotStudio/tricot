@@ -9,7 +9,7 @@
 // exception: it is no longer due (dueFor).
 import { concernsAgent } from '../core/concerns';
 import { samePerson } from '../core/format';
-import { CLOSE_AFTER_DELETE_MS, launchesOn, ownedThreadOf, QUIET_CLOSE_MS, type Launch, type OwnerNow } from '../core/roles';
+import { CLOSE_AFTER_DELETE_MS, handsOut, launchesOn, ownedThreadOf, policyOf, QUIET_CLOSE_MS, type Launch, type OwnerNow } from '../core/roles';
 import type { Store } from '../core/store';
 import { nextCallAt } from '../core/talkKinds';
 import { boardKey, type Board } from '../core/types';
@@ -105,13 +105,13 @@ function ownersOf(presence: Presence, board: Board, held: Pick<HeldAgent, 'name'
   return { ...(owners.length && { owners }), ...(closes.length && { closes }), ...(quiet.length && { quiet }) };
 }
 
-// The owners this terminal starts (core/roles.ts): those of the agent kinds of the coordinators it holds, each kind from
-// its own coordinator's terminal; and one of a kind no coordinator on the board is, from the terminal holding the
-// coordinator seen last. So a thread's owner is started by one terminal, however many hold coordinators.
+// The owners this terminal starts (core/roles.ts): those of the agent kinds of the coordinators it holds that hand work
+// out (handsOut), each kind from its own coordinator's terminal; and one of a kind no coordinator on the board is, from
+// the terminal holding the coordinator seen last. So a thread's owner is started by one terminal, however many hold coordinators.
 function launchesFor(presence: Presence, board: Board, held: string[], answering: (name: string) => boolean): { launches?: Launch[] } {
   const kindOf = (name: string) => presence.sessionOf(name)?.tool;
-  const isCoordinator = (name: string) => presence.sessionOf(name)?.role?.kind === 'coordinator';
-  const mine = new Set(held.filter(isCoordinator).map(kindOf));
+  const handsOutHere = (name: string) => handsOut(policyOf(presence.sessionOf(name)?.role));
+  const mine = new Set(held.filter(handsOutHere).map(kindOf));
   if (!mine.size) return {};
   const coordinators = presence.coordinatorsOn(boardKey(board));
   const onBoard = new Set(coordinators.map(kindOf));

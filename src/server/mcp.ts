@@ -13,9 +13,9 @@ import { createSession, listensBy, type McpOptions } from './mcp/session';
 import { configOf, type Extra } from './mcp/tool';
 import { ToolGroups } from './mcp/toolGroups';
 import { allTools } from './mcp/tools';
-import { leadTools, roleGroup } from './mcp/tools/roles';
+import { roleGroup, seatTools } from './mcp/tools/roles';
 import { listenWait } from './mcp/tools/updates';
-import type { SessionRole } from '../core/roles';
+import { ownedThreadOf, policyOf, ROLE_KINDS, type SessionRole } from '../core/roles';
 
 export { MAX_INSTRUCTIONS } from './mcp/instructions';
 export type { McpOptions } from './mcp/session';
@@ -135,6 +135,9 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     }
     return took || listing;
   };
+  // The thread it owns under an agent for a parent (core/roles.ts ROLE_KINDS `parent`), an orchestrator's: its parent's
+  // steers open its calls' results, and its updates carry what is for it.
+  const owns = policyOf(role)?.parent === 'agent' ? ownedThreadOf(role) : undefined;
   const session = createSession(store, getActor, options, {
     clientName: () => client()?.name,
     clientVersion: () => client()?.version,
@@ -142,7 +145,7 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     woken,
     ...(listenAt && { listenAt }),
     ...(!role && !woken && { lead }),
-    ...(role?.kind === 'orchestrator' && { owns: role.thread }),
+    ...(owns && { owns }),
   });
   // Its connection closed: a listener of its is told its session is gone
   // (server/listeners.ts), a Codex Tricot wakes is let go of (codexWake.ts),
@@ -165,7 +168,8 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
   }
   if (!role && !woken) {
     const context = { store, getActor, options, session, blocks, words };
-    leading = leadTools(context, leadsOn).map((tool) => {
+    // The lead's seat (core/roles.ts ROLE_KINDS), held board by board: its tools follow from it as any role's do.
+    leading = seatTools(context, { role: ROLE_KINDS.lead, leads: leadsOn }).map((tool) => {
       const call = (args: Record<string, unknown>, extra: Extra) =>
         costs ? costs.measure(getActor().name, tool.name, args, () => session.handle(tool, args, extra)) : session.handle(tool, args, extra);
       const made = register(tool.name, configOf(tool), call) as { enable(): void; disable(): void; enabled: boolean };
