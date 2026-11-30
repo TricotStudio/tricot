@@ -6,6 +6,7 @@ import { orchestratorName, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from 
 import { BoardError } from '../../../core/store';
 import { fields } from '../../../core/schemas/fields';
 import { boardKey, type Thread, type ThreadStatus } from '../../../core/types';
+import { answeringCoordinator } from '../../../core/whoAnswers';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolGroup } from '../toolGroups';
 import type { ToolContext } from './context';
@@ -62,13 +63,13 @@ export function roleGroup(role: SessionRole): ToolGroup {
     : {
         id: 'orchestrator',
         tools: (context) => orchestratorTools(context, role.thread),
-        topics: { orchestrating: "owning a thread's work: planning it, running subagents, reporting, asking and saying it is done" },
+        topics: { orchestrating: "owning a thread's work: planning it, running subagents, reporting, asking, telling the coordinator and saying it is done" },
         after: 'start_thread',
         instructions: () => [
           {
             name: 'orchestrator',
             before: 'neutral',
-            text: `This session owns thread [thread id: ${role.thread}] and its work, over any role below: run it through your own subagents, report and ask there, and close it with set_thread_status. read_guide orchestrating says how.`,
+            text: `This session owns thread [thread id: ${role.thread}] and its work, over any role below: run it through your own subagents, report and ask people there, tell_coordinator findings other work needs and ask_coordinator what people needn't answer, and close it with set_thread_status. read_guide orchestrating says how.`,
           },
           ROLE_BOARD,
         ],
@@ -174,7 +175,30 @@ function coordinatorTools({ store, getActor, options }: ToolContext): Tool[] {
   ];
 }
 
-function orchestratorTools({ store, getActor }: ToolContext, thread: string): Tool[] {
+// What the owner is told once it told or asked its coordinator (core/agentTalk.ts): who heard it, or that no coordinator
+// is on the board, so it is kept and wakes no one; or that the loop guard held it, so the work waits on people.
+function markedWords(owned: Thread, said: 'tell' | 'ask', to: string | undefined): string {
+  const where = `thread "${clip(owned.title, 80)}"`;
+  const held = owned.messages.at(-1)?.held;
+  if (held) return `Kept in ${where}, but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people: carry on once a person writes there.`;
+  if (!to) {
+    const instead = said === 'ask' ? ' If the work waits on the answer, ask people there with reply_in_thread and set needs-you.' : '';
+    return `No coordinator is on the board, so it is kept in ${where} and wakes no one.${instead}`;
+  }
+  return said === 'ask'
+    ? `Asked ${to}, your coordinator, in ${where}: it hears it now. Carry on with what doesn't wait on the answer, which comes to you in your thread.`
+    : `Told ${to}, your coordinator, in ${where}: it hears it now, and nothing waits on a reply.`;
+}
+
+function orchestratorTools({ store, getActor, options }: ToolContext, thread: string): Tool[] {
+  // Tell or ask the thread's coordinator (core/agentTalk.ts), chosen as it is said: the one that routed the thread
+  // while it is on the board, else the one seen last; none with none on the board (core/whoAnswers.ts).
+  const toCoordinator = (said: 'tell' | 'ask', body: string, files?: string[]): string => {
+    const { board, thread: owned } = store.getThread(thread);
+    const to = answeringCoordinator(board, owned, options.presence?.list(boardKey(board)) ?? []);
+    const posted = store.postMarked(thread, body, getActor(), { said, ...(to && { for: to }), ...(files?.length && { files }) });
+    return markedWords(posted, said, to);
+  };
   return [
     defineTool({
       name: 'set_thread_status',
@@ -197,6 +221,41 @@ function orchestratorTools({ store, getActor }: ToolContext, thread: string): To
         const owned = store.setThreadStatus(thread, status, getActor(), summary);
         return text(statusSet(owned, status, true));
       },
+    }),
+    defineTool({
+      name: 'tell_coordinator',
+      title: 'Tell the coordinator',
+      description:
+        'Tell your coordinator a finding that matters beyond your thread (what other work depends on, a change of plan), with the files your work touches. Kept in your thread; it wakes the coordinator and asks for no reply.',
+      guide: {
+        topic: 'orchestrating',
+        text: [
+          "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files.",
+          'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the one that routed your thread, or, once it has been gone five minutes, the one seen last; your first message names it.',
+        ].join('\n'),
+      },
+      schema: {
+        body: fields.message.describe('The finding, in Markdown and a sentence or two'),
+        files: z.array(fields.toldFile).optional().describe('The files your work touches, as paths in the repository'),
+      },
+      handler: async ({ body, files }) => text(toCoordinator('tell', body, files)),
+    }),
+    defineTool({
+      name: 'ask_coordinator',
+      title: 'Ask the coordinator',
+      description:
+        "Ask your coordinator a question people needn't answer (a detail of the brief, what another thread settled). Kept in your thread; it returns at once, and the answer comes to you in your thread.",
+      guide: {
+        topic: 'orchestrating',
+        text: [
+          "Ask your coordinator what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
+          "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask people there if the work waits on it.",
+        ].join('\n'),
+      },
+      schema: {
+        body: fields.message.describe('The question, in Markdown and a sentence or two'),
+      },
+      handler: async ({ body }) => text(toCoordinator('ask', body)),
     }),
   ];
 }

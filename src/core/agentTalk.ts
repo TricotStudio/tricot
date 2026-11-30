@@ -28,11 +28,26 @@
 // @-mention the guard holds in a thread still only holds that message: the
 // work's status does not move for it. Home reads past a marked message that
 // is not held: it is the agents' talk, never a reply to people.
+//
+// The owner tells or asks with tell_coordinator and ask_coordinator
+// (server/mcp/tools/roles.ts), which find the coordinator it is said to
+// (whoAnswers.ts answeringCoordinator): the one that routed the thread while
+// it is still on the board, else the coordinator seen last. That one reads it
+// as told to it or asked of it, and every other agent as news (threads.ts
+// threadEventLine). With no coordinator on the board it is for no one: kept
+// in the thread, and waking no one.
 
 import { listNames, samePerson } from './format';
-import type { Actor } from './types';
+import type { Actor, SaidAs } from './types';
 
 export const AGENT_LOOP_LIMIT = 4;
+
+// A marked message by what it is called, and what the agent that said it did.
+export const SAID_WORDS: Record<SaidAs, { a: string; did: string }> = {
+  tell: { a: 'a tell', did: 'told' },
+  ask: { a: 'an ask', did: 'asked' },
+  steer: { a: 'a steer', did: 'steered' },
+};
 
 // A comment or thread message, as the guard reads it.
 export interface Talk {

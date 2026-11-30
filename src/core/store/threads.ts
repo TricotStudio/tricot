@@ -7,6 +7,7 @@ import type { People } from './people';
 import type { Pins } from './pins';
 import type { BoardRepository } from './repository';
 import { guardArchived, LIMITS, limited, optional, randomId, required } from './validate';
+import { SAID_WORDS } from '../agentTalk';
 import { boardCardKindNamed, boardCardKinds, cardOf, cardsOfKind } from '../cards';
 import { clip, listNames, samePerson } from '../format';
 import { agentsIn, boardAgents, boardPeople } from '../mentions';
@@ -54,11 +55,13 @@ export interface Routed {
 
 // One agent's word to another in a thread an agent owns, marked as how it was
 // said (core/agentTalk.ts): its owner's tell or ask to the coordinator, or the
-// coordinator's steer to its owner. `for`: the agent it is said to. `files`: a
-// tell's, the files the work it tells of touches.
+// coordinator's steer to its owner. `for`: the agent it is said to; none for
+// an owner's tell or ask with no coordinator on the board to hear it, which is
+// kept and wakes no one. `files`: a tell's, the files the work it tells of
+// touches.
 export interface Marked {
   said: SaidAs;
-  for: string;
+  for?: string;
   files?: string[];
 }
 
@@ -71,13 +74,6 @@ export interface PostedAs {
   movedFrom?: string;
   marked?: Marked;
 }
-
-// A marked message by what it is called, and what its event says its agent did.
-const SAID_WORDS: Record<SaidAs, { a: string; did: string }> = {
-  tell: { a: 'a tell', did: 'told' },
-  ask: { a: 'an ask', did: 'asked' },
-  steer: { a: 'a steer', did: 'steered' },
-};
 
 // Whether a thread holds nothing but the person's message sent on, as one the chat bar starts does until it is
 // answered: none of its own blocks, cards or other messages, and no owner but the coordinator sending it on.
@@ -303,7 +299,8 @@ export class Threads {
     const named = refs.map((raw) => this.threadRefOf(board, raw));
     const now = new Date().toISOString();
     const { mentions: written, skill } = this.people.requestIn(board, text, actor);
-    const mentions = marked ? [marked.for, ...written.filter((name) => !samePerson(name, marked.for))] : written;
+    const to = marked?.for;
+    const mentions = to ? [to, ...written.filter((name) => !samePerson(name, to))] : written;
     const via = this.people.viaSkill(thread.messages, actor);
     const held = this.people.heldIn(board, thread.messages, actor, mentions);
     const mine = (p: { by: Actor }) => p.by.kind === actor.kind && samePerson(p.by.name, actor.name);
@@ -349,8 +346,10 @@ export class Threads {
     thread.messages.push(message);
     thread.updatedAt = now;
     if (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done')) thread.status = 'working';
-    const replied = marked ? `${SAID_WORDS[marked.said].did} ${marked.for} in` : 'replied in';
-    const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}: "${clip(text, 200)}"`;
+    // A tell or an ask no coordinator is there to hear is left in the thread, for no one.
+    const replied = !marked ? 'replied in' : to ? `${SAID_WORDS[marked.said].did} ${to} in` : `left ${SAID_WORDS[marked.said].a} in`;
+    const unheard = marked && !to ? ', with no coordinator to hear it' : '';
+    const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}${unheard}: "${clip(text, 200)}"`;
     this.repo.record(board, actor, routed ? 'thread_routed' : 'thread_replied', summary, { item: thread.id }, { at: now, mentions, commentId: message.id, held: Boolean(held) });
     if (marked && held) this.heldForPeople(board, thread, actor, held);
     return thread;
@@ -362,23 +361,24 @@ export class Threads {
   // the agent it is for first, so it is for that agent and wakes it
   // (delivery.ts meantFor), and the loop guard counts it; past the guard's
   // limit it is held, wakes no one, and the work waits on people until a
-  // person writes there (heldForPeople).
+  // person writes there (heldForPeople). An owner's tell or ask for no one, as
+  // no coordinator is on the board, is kept there and wakes no one.
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread {
     if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
     const { board, thread } = this.repo.getThread(threadId);
     const said = SAID_WORDS[marked.said]?.a;
     if (!said) throw new BoardError(`A marked message is a tell, an ask or a steer, not "${clip(String(marked.said), 20)}".`);
     if (!thread.owner) throw new BoardError(`Thread "${clip(thread.title, 60)}" has no owner: ${said} is said in a thread an agent owns.`);
-    const to = limited(required(marked.for, 'The agent it is for'), LIMITS.name, 'The agent it is for');
-    if (samePerson(to, actor.name)) throw new BoardError(`Say ${said} to another agent, not to yourself.`);
-    if (boardPeople(board).some((name) => samePerson(name, to))) throw new BoardError(`${to} is a person, and ${said} is said to an agent: write to people in the thread with an @-mention.`);
-    // Its owner tells or asks; the coordinator steers its owner.
+    // Its owner tells or asks; the coordinator steers its owner, so a steer always names it.
     const steer = marked.said === 'steer';
-    if (!samePerson(steer ? to : actor.name, thread.owner)) {
+    const to = marked.for === undefined && !steer ? undefined : limited(required(marked.for, 'The agent it is for'), LIMITS.name, 'The agent it is for');
+    if (to && samePerson(to, actor.name)) throw new BoardError(`Say ${said} to another agent, not to yourself.`);
+    if (to && boardPeople(board).some((name) => samePerson(name, to))) throw new BoardError(`${to} is a person, and ${said} is said to an agent: write to people in the thread with an @-mention.`);
+    if (!samePerson(steer ? to! : actor.name, thread.owner)) {
       throw new BoardError(`Thread "${clip(thread.title, 60)}" is ${thread.owner}'s: ${steer ? 'a steer there is for its owner' : `only its owner makes ${said} there`}.`);
     }
     const files = this.toldFiles(marked);
-    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: marked.said, for: to, ...(files && { files }) } });
+    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: marked.said, ...(to && { for: to }), ...(files && { files }) } });
   }
 
   // The files a tell names as touched: each trimmed and once, in the order

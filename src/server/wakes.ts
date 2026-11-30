@@ -104,6 +104,6 @@ function launchesFor(presence: Presence, board: Board, held: string[], answering
   const coordinators = presence.coordinatorsOn(boardKey(board));
   const onBoard = new Set(coordinators.map(kindOf));
   const lastSeenIsMine = held.some((name) => coordinators[0] !== undefined && samePerson(name, coordinators[0]));
-  const launches = launchesOn(board, answering).filter((launch) => mine.has(launch.agent) || (!onBoard.has(launch.agent) && lastSeenIsMine));
+  const launches = launchesOn(board, answering, presence.list(boardKey(board))).filter((launch) => mine.has(launch.agent) || (!onBoard.has(launch.agent) && lastSeenIsMine));
   return launches.length ? { launches } : {};
 }

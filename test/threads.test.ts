@@ -11,7 +11,7 @@ import { batchWords, canvasBatches, canvasHoldings } from '../src/core/canvasBat
 import { GAP_MS } from '../src/core/agentActivity';
 import { askedOn, conversationWaitingOn, inConversation, threadGroups, threadsWaitingOn, waitsOnYou } from '../src/core/threadList';
 import { concernsAgent } from '../src/core/concerns';
-import { whoAnswers } from '../src/core/whoAnswers';
+import { answeringCoordinator, whoAnswers } from '../src/core/whoAnswers';
 import { doorNote } from '../src/core/doors';
 import type { Told } from '../src/core/words';
 import { CLOSE_AFTER_DELETE_MS, LEAD_WORDS, launchesOn, launchRole, launchRoom, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, roleOf, roleUrl } from '../src/core/roles';
@@ -164,6 +164,11 @@ describe('Threads over MCP and REST', () => {
     presence.seen(key, 'Cody');
     const holding = (holder: string, name: string) => heldBy(store, presence, store.getBoard(boardId), holder, [{ name, asleep: true, at: Date.now() }], []);
     assert.deepEqual(holding('terminal-one', 'Router').launches?.map((l) => l.name), [work.owner], "the Claude coordinator's terminal starts a Claude owner");
+    // Its first message names its coordinator: Router, which routed the thread, though Cody was seen since (#21).
+    const launched = holding('terminal-one', 'Router').launches![0];
+    assert.equal(launched.coordinator, 'Router');
+    assert.match(launchRole(launched).message, /end with set_thread_status\. Your coordinator is Router: tell it findings other work needs with tell_coordinator, and ask it what people needn't answer with ask_coordinator\.$/);
+    assert.match(launchRole(launched, undefined, true).message, /answer what is new there\. Your coordinator is Router\.$/);
     assert.equal(holding('terminal-two', 'Cody').launches, undefined, "the Codex coordinator's terminal leaves it alone");
     assert.equal(holding('terminal-three', 'Claude').launches, undefined, 'a terminal that holds no coordinator starts none');
     presence.close();
@@ -214,6 +219,29 @@ describe('Threads over MCP and REST', () => {
     await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: 'Fine by me, go on.' });
     assert.equal(store.getThread(work.id).thread.status, 'working', "Sam's word sets it back to work");
     assert.equal(mark(ownerAgent, 'Moved it above the footer.', 'tell').held, undefined, 'and lets the talk carry on');
+
+    // The owner's own tools (#18, #21, #26; core/agentTalk.ts): a tell or an ask goes to the coordinator that routed its
+    // thread, Router, though Cody was seen since, and wakes it. Router reads a tell as told to it, asking nothing, and an
+    // ask as asked of it; Cody reads both as news, never as asked of it. An ask returns at once (#25).
+    assert.match(owner.getInstructions() ?? '', /tell_coordinator findings other work needs and ask_coordinator what people needn't answer/, 'its role says when to tell and when to ask');
+    await said(second, 'get_board', { board_id: boardId });
+    const beforeTools = store.getBoard(boardId).seq;
+    assert.equal(await said(owner, 'tell_coordinator', { body: 'The footer is shared with checkout.', files: ['src/footer.css'] }), 'Told Router, your coordinator, in thread "Sign-in on mobile": it hears it now, and nothing waits on a reply.');
+    const toolTell = store.getThread(work.id).thread.messages.at(-1)!;
+    assert.deepEqual([toolTell.said, toolTell.mentions, toolTell.files], ['tell', ['Router'], ['src/footer.css']]);
+    assert.deepEqual([concernsAgent(latest(), store.getBoard(boardId), 'Router'), concernsAgent(latest(), store.getBoard(boardId), 'Cody'), wakesRouter(beforeTools)], [true, false, latest().seq], 'it wakes Router alone');
+    assert.match(await said(owner, 'ask_coordinator', { body: 'Does checkout ship this week?' }), /^Asked Router, your coordinator, in thread "Sign-in on mobile": it hears it now\. Carry on with what doesn't wait on the answer/);
+    assert.deepEqual([store.getThread(work.id).thread.messages.at(-1)!.said, concernsAgent(latest(), store.getBoard(boardId), 'Router')], ['ask', true]);
+    const routerReads = await said(coordinator, 'get_updates', { board_id: boardId, since: beforeTools });
+    assert.ok(routerReads.includes(`told you in thread "Sign-in on mobile" [thread id: ${work.id}]: "The footer is shared with checkout.". It touches src/footer.css. Nothing to answer`), routerReads);
+    assert.ok(routerReads.includes(`asked you in thread "Sign-in on mobile" [thread id: ${work.id}]: "Does checkout ship this week?". Reply with reply_in_thread(thread_id: ${work.id})`), routerReads);
+    const codyReads = await said(second, 'get_updates', { board_id: boardId, since: beforeTools });
+    assert.ok(codyReads.includes(`told Router in thread "Sign-in on mobile" [thread id: ${work.id}]: "The footer is shared with checkout.". It touches src/footer.css. News: it is for Router, not you.`), codyReads);
+    assert.ok(codyReads.includes(`asked Router in thread "Sign-in on mobile" [thread id: ${work.id}]: "Does checkout ship this week?". News: it is for Router, not you.`), codyReads);
+    assert.doesNotMatch(codyReads.split('\nCursor:')[0], /you in thread|Reply with/, 'nothing is asked of Cody');
+    const routerBoard = await said(coordinator, 'get_board', { board_id: boardId });
+    assert.ok(routerBoard.includes('asked you in thread "Sign-in on mobile"') && !routerBoard.includes('told you'), 'the ask waits on Router until it answers; the tell asks nothing');
+    await said(coordinator, 'reply_in_thread', { thread_id: work.id, body: 'It does: keep the total visible.' });
 
     await said(owner, 'set_thread_status', { status: 'needs-you', summary: 'Which tablets?' });
     assert.equal(store.getThread(work.id).thread.status, 'needs-you');
@@ -298,6 +326,48 @@ describe('Threads over MCP and REST', () => {
     assert.equal(owners(Date.now()).closes, undefined, 'not while its undo is still offered');
     assert.deepEqual(owners(Date.now() + CLOSE_AFTER_DELETE_MS).closes, [work.owner], 'closed once its undo is past');
     tending.close();
+  });
+
+  // Who hears what a thread's owner tells or asks its coordinator (#21; core/whoAnswers.ts answeringCoordinator): the
+  // coordinator that routed the thread while presence lists it, away or not; once it has been gone five minutes, the
+  // coordinator seen last; with none on the board, no one, and the owner's word is kept in its thread and wakes no one.
+  it("sends an owner's tell or ask to the coordinator that routed its thread, else the one seen last, else keeps it for no one", async () => {
+    const boardId = (await request('POST', '/boards', { actor: 'Sam', title: 'Kiosk' })).json.id as string;
+    const asked = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Make the kiosk idle screen.' })).json as Thread;
+    const { to: work } = store.routeToThread(asked.id, asked.messages[0].id, { kind: 'agent', name: 'Router' }, { title: 'Idle screen', owner: 'Claude · Idle screen', launch: 'claude' });
+    const board = () => store.getBoard(boardId);
+    const thread = () => store.getThread(work.id).thread;
+    const key = boardKey(board());
+
+    let now = Date.now();
+    const presence = new Presence(() => {}, () => now);
+    presence.started('Router', { tool: 'claude', role: { kind: 'coordinator' } });
+    presence.started('Cody', { tool: 'codex', role: { kind: 'coordinator' } });
+    presence.seen(key, 'Router');
+    now += 3 * 60_000;
+    presence.seen(key, 'Cody');
+    assert.equal(presence.list(key).find((a) => a.name === 'Router')?.state, 'away');
+    assert.equal(answeringCoordinator(board(), thread(), presence.list(key)), 'Router', 'the coordinator that routed it, though away and though Cody was seen since');
+    now += 60_000;
+    presence.seen(key, 'Cody');
+    now += 60_000; // Router was last heard from five minutes ago
+    assert.equal(answeringCoordinator(board(), thread(), presence.list(key)), 'Cody', 'once it has been gone five minutes, the coordinator seen last');
+    assert.equal(launchesOn(board(), () => false, presence.list(key))[0].coordinator, 'Cody', 'whom its owner is told of as it starts');
+    now += 10 * 60_000;
+    assert.equal(answeringCoordinator(board(), thread(), presence.list(key)), undefined, 'none with no coordinator on the board');
+    presence.close();
+
+    // The server's own presence has no coordinator on this board: the owner's ask is kept in its thread, for no one.
+    const owner = await server.connect(`agent=${encodeURIComponent(work.owner!)}&role=orchestrator&thread=${work.id}`);
+    const before = board().seq;
+    const result = (await owner.callTool({ name: 'ask_coordinator', arguments: { body: 'Should the idle screen dim?' } })) as ToolResult;
+    assert.equal(result.content[0].text, 'No coordinator is on the board, so it is kept in thread "Idle screen" and wakes no one. If the work waits on the answer, ask people there with reply_in_thread and set needs-you.');
+    const kept = thread().messages.at(-1)!;
+    assert.deepEqual([kept.said, kept.mentions, kept.body], ['ask', undefined, 'Should the idle screen dim?']);
+    const [event] = store.eventsSince(boardId, before);
+    assert.equal(event.summary, 'left an ask in thread "Idle screen", with no coordinator to hear it: "Should the idle screen dim?"');
+    for (const agent of ['Router', 'Cody', 'Codex']) assert.equal(concernsAgent(event, board(), agent), false, `it wakes no one: not ${agent}`);
+    assert.doesNotMatch(await callText('Codex', 'get_updates', { board_id: boardId, since: before }), /you in thread/, 'and asks no agent');
   });
   // core/roles.ts: a pairing session of its own, one for a page (a Sketchbook page, Files, or the board context). Pairing
   // as a new session names it after the page, none another holds; the person's request on any of its blocks, once kept,

@@ -19,7 +19,7 @@ import { deletedCard } from './deletedCards';
 import { deletedLately } from './deletions';
 import { doorNote, doorPlace } from './doors';
 import { clip, listNames, samePerson } from './format';
-import { heldWords } from './agentTalk';
+import { heldWords, SAID_WORDS } from './agentTalk';
 import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skillCalled, skillInstructionLines, waitingMention, withoutLeadingMentions } from './mentions';
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
@@ -29,7 +29,7 @@ import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
 import { refKinds } from './refKinds';
 import { LIMITS } from './schemas/limits';
-import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
+import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, SaidAs, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
 import type { Told } from './words';
 
 export const THREAD_TEXT_LIMIT = LIMITS.message;
@@ -389,11 +389,28 @@ export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind
 
 // Another agent's latest message in a thread that @-mentions this one and
 // waits on it: nothing from it there since, no 👍 or 👎 of its on it, and not
-// held by the loop guard (agentTalk.ts).
+// held by the loop guard (agentTalk.ts). A tell asks nothing: it is read once,
+// as told (threadEventLine).
 export function agentAsking(board: Board, thread: Thread, viewer: string): ThreadMessage | undefined {
-  const message = waitingMention(thread.messages, viewer);
+  const message = waitingMention(thread.messages.filter((m) => m.said !== 'tell' || samePerson(m.author.name, viewer)), viewer);
   if (!message || message.author.kind !== 'agent') return undefined;
   return agentsIn(board, message.mentions).some((a) => samePerson(a, viewer)) ? message : undefined;
+}
+
+// The files a tell names as touched (agentTalk.ts), after what it says: the first few, and how many more.
+function touched(message: ThreadMessage): string {
+  const files = message.files ?? [];
+  if (!files.length) return '';
+  const shown = files.slice(0, TOUCHED_SHOWN);
+  const more = files.length - shown.length;
+  return ` It touches ${more ? `${shown.join(', ')} and ${more} more` : listNames(shown)}.`;
+}
+const TOUCHED_SHOWN = 10;
+
+// What one agent told, asked or steered another in a thread (agentTalk.ts),
+// as an agent it is not for reads it: news, quoted, that asks nothing of it.
+function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMessage, saidAs: SaidAs, agents: string[]): string {
+  return `${lead} ${SAID_WORDS[saidAs].did} ${listNames(agents)} in ${named(thread)}: ${said(board, message)}.${touched(message)} News: it is for ${listNames(agents)}, not you.`;
 }
 
 // A thread's event as the agent reading its updates sees it: a message asked
@@ -401,6 +418,9 @@ export function agentAsking(board: Board, thread: Thread, viewer: string): Threa
 // and a new lens with its brief. None for the rest, which read as logged.
 // A message for it comes whole, with what its session (`shown`) needs to
 // answer it (answering.ts), and what a tag asks of it (`kind`: which agent it is).
+// What a thread's owner tells its coordinator reads as told to it, asking no
+// reply, and every agent it is not for reads a marked message as news
+// (agentTalk.ts).
 export function threadEventLine(event: BoardEvent, board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
   const thread = isThreadEvent(event) ? board.threads?.find((t) => t.id === event.itemId) : undefined;
   if (!thread) return undefined;
@@ -412,9 +432,11 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
   const message = thread.messages.find((m) => (event.commentId ? m.id === event.commentId : m.at === event.at && m.author.kind === event.actor.kind && m.author.name === event.actor.name));
   if (!message) return undefined;
   const address = addressedTo(messageAgents(board, thread, message), viewer);
-  if (address.to === 'others') return `${lead} asked ${listNames(address.agents)} in ${named(thread)}. Not for you; carry on.`;
-  if (address.to === 'you' && message.held) return `${lead} mentioned you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
+  const saidAs = message.said;
+  if (address.to === 'others') return saidAs ? newsLine(lead, board, thread, message, saidAs, address.agents) : `${lead} asked ${listNames(address.agents)} in ${named(thread)}. Not for you; carry on.`;
+  if (address.to === 'you' && message.held) return `${lead} ${saidAs ? SAID_WORDS[saidAs].did : 'mentioned'} you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
   const withContext = (line: string) => [line, ...context(board, thread, message, viewer, shown, told)].join('\n');
+  if (address.to === 'you' && saidAs === 'tell') return `${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`;
   if (address.to === 'you') return withContext(`${lead} ${askedYou(board, thread, message, viewer, shown, kind, told)}`);
   if (event.actor.kind !== 'human' || threadWaiting(board, thread)?.message !== message) return undefined;
   const wrote = event.type === 'thread_started' ? 'started' : 'wrote in';
