@@ -19,7 +19,7 @@ import { deletedCard } from './deletedCards';
 import { deletedLately } from './deletions';
 import { doorNote, doorPlace } from './doors';
 import { clip, listNames, samePerson } from './format';
-import { heldWords, SAID_WORDS } from './agentTalk';
+import { heldWords } from './agentTalk';
 import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skillCalled, skillInstructionLines, waitingMention, withoutLeadingMentions } from './mentions';
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
@@ -29,8 +29,9 @@ import { threadFile } from './fileThread';
 import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
 import { refKinds } from './refKinds';
+import { mayWait, stillAsks, talkOf, type TalkKind } from './talkKinds';
 import { LIMITS } from './schemas/limits';
-import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, SaidAs, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
+import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
 import type { Told } from './words';
 
 export const THREAD_TEXT_LIMIT = LIMITS.message;
@@ -390,10 +391,11 @@ export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind
 
 // Another agent's latest message in a thread that @-mentions this one and
 // waits on it: nothing from it there since, no 👍 or 👎 of its on it, and not
-// held by the loop guard (agentTalk.ts). A tell asks nothing: it is read once,
-// as told (threadEventLine).
+// held by the loop guard (agentTalk.ts). Of the agents' talk, a tell asks
+// nothing: it is read once, as told (threadEventLine); and an ask waits on no
+// one once answered, by the agent it was asked of or a person (talkKinds.ts).
 export function agentAsking(board: Board, thread: Thread, viewer: string): ThreadMessage | undefined {
-  const message = waitingMention(thread.messages.filter((m) => m.said !== 'tell' || samePerson(m.author.name, viewer)), viewer);
+  const message = waitingMention(thread.messages.filter((m, i) => samePerson(m.author.name, viewer) || mayWait(thread.messages, i)), viewer);
   if (!message || message.author.kind !== 'agent') return undefined;
   return agentsIn(board, message.mentions).some((a) => samePerson(a, viewer)) ? message : undefined;
 }
@@ -410,8 +412,8 @@ const TOUCHED_SHOWN = 10;
 
 // What one agent told, asked or steered another in a thread (agentTalk.ts),
 // as an agent it is not for reads it: news, quoted, that asks nothing of it.
-function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMessage, saidAs: SaidAs, agents: string[]): string {
-  return `${lead} ${SAID_WORDS[saidAs].did} ${listNames(agents)} in ${named(thread)}: ${said(board, message)}.${touched(message)} News: it is for ${listNames(agents)}, not you.`;
+function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMessage, kind: TalkKind, agents: string[]): string {
+  return `${lead} ${kind.words.did} ${listNames(agents)} in ${named(thread)}: ${said(board, message)}.${touched(message)} News: it is for ${listNames(agents)}, not you.`;
 }
 
 // A thread's event as the agent reading its updates sees it: a message asked
@@ -419,9 +421,9 @@ function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMes
 // and a new lens with its brief. None for the rest, which read as logged.
 // A message for it comes whole, with what its session (`shown`) needs to
 // answer it (answering.ts), and what a tag asks of it (`kind`: which agent it is).
-// What a thread's owner tells its coordinator reads as told to it, asking no
-// reply, and every agent it is not for reads a marked message as news
-// (agentTalk.ts).
+// The agents' talk that waits on no one (a tell, talkKinds.ts) reads as told
+// to the agent it is for, asking no reply, and every agent it is not for reads
+// a marked message as news (agentTalk.ts).
 export function threadEventLine(event: BoardEvent, board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
   const thread = isThreadEvent(event) ? board.threads?.find((t) => t.id === event.itemId) : undefined;
   if (!thread) return undefined;
@@ -433,11 +435,11 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
   const message = thread.messages.find((m) => (event.commentId ? m.id === event.commentId : m.at === event.at && m.author.kind === event.actor.kind && m.author.name === event.actor.name));
   if (!message) return undefined;
   const address = addressedTo(messageAgents(board, thread, message), viewer);
-  const saidAs = message.said;
-  if (address.to === 'others') return saidAs ? newsLine(lead, board, thread, message, saidAs, address.agents) : `${lead} asked ${listNames(address.agents)} in ${named(thread)}. Not for you; carry on.`;
-  if (address.to === 'you' && message.held) return `${lead} ${saidAs ? SAID_WORDS[saidAs].did : 'mentioned'} you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
+  const talk = talkOf(message);
+  if (address.to === 'others') return talk ? newsLine(lead, board, thread, message, talk, address.agents) : `${lead} asked ${listNames(address.agents)} in ${named(thread)}. Not for you; carry on.`;
+  if (address.to === 'you' && message.held) return `${lead} ${talk ? talk.words.did : 'mentioned'} you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
   const withContext = (line: string) => [line, ...context(board, thread, message, viewer, shown, told)].join('\n');
-  if (address.to === 'you' && saidAs === 'tell') return `${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`;
+  if (address.to === 'you' && talk && !talk.waits) return `${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`;
   if (address.to === 'you') return withContext(`${lead} ${askedYou(board, thread, message, viewer, shown, kind, told)}`);
   if (event.actor.kind !== 'human' || threadWaiting(board, thread)?.message !== message) return undefined;
   const wrote = event.type === 'thread_started' ? 'started' : 'wrote in';
@@ -512,44 +514,47 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 // done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done
 // whose parent is an agent (core/lineage.ts parentOf), so not a pairing session's, whose parent is the person pairing
 // and which no coordinator hands out or steers, with its owner and where its work stands, then what its owner and the
-// coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest tells
-// and steers. Only a coordinator's get_board says it (the part `open-work`, which its role's group gives,
-// server/mcp/tools/roles.ts).
+// coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest of the
+// rest, the tells and steers, each as its kind says (core/talkKinds.ts). Only a coordinator's get_board says it (the
+// part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
 
 // How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
 const OPEN_WORK_SAID = 4;
 // A tell's files are named while they are this short together, else counted.
 const SHORT_FILES = 100;
 
-// A thread's asks still open: those no steer, and no person's message, has followed since.
+// A thread's asks still open: those neither the agent each was asked of nor a person has answered since (talkKinds.ts).
 function openAsks(thread: Thread): ThreadMessage[] {
-  const answered = thread.messages.findLastIndex((message) => message.said === 'steer' || message.author.kind === 'human');
-  return thread.messages.slice(answered + 1).filter((message) => message.said === 'ask');
+  return thread.messages.filter((_, i) => stillAsks(thread.messages, i));
 }
 
-// One marked message, as the open work lists it: who said it to whom, what it says, and a tell's files.
-function markedLine(board: Board, message: ThreadMessage, viewer: string | undefined): string {
+// One marked message, as the open work lists it: who said it to whom, what it says, and the files it carries. One said
+// up to the coordinator names whom it was said to, one said down to the owner which coordinator said it; one that asks
+// is listed only while open.
+function markedLine(board: Board, message: ThreadMessage, kind: TalkKind, viewer: string | undefined): string {
   const you = (name: string) => (viewer && samePerson(name, viewer) ? 'you' : name);
-  const to = you(message.mentions?.[0] ?? 'the coordinator');
   const body = said(board, message, 140);
-  if (message.said === 'steer') return `${you(message.author.name)} steered: ${body}`;
-  if (message.said === 'ask') return `asked ${to} (open): ${body}`;
-  const files = message.files ?? [];
+  if (kind.direction === 'down') return `${you(message.author.name)} ${kind.words.did}: ${body}`;
+  const to = you(message.mentions?.[0] ?? 'the coordinator');
+  const files = kind.carries.files ? (message.files ?? []) : [];
   const list = files.join(', ');
   const touched = files.length ? ` (${list.length <= SHORT_FILES ? list : `${files.length} files`})` : '';
-  return `told ${to}: ${body}${touched}`;
+  return `${kind.words.did} ${to}${kind.asks ? ' (open)' : ''}: ${body}${touched}`;
 }
 
 // A thread of the open work: its line, its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
 function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined): string[] {
-  const marked = thread.messages.filter((message) => message.said);
-  const asked = asks.slice(-OPEN_WORK_SAID);
-  const talk = marked.filter((message) => message.said !== 'ask');
+  const marked = thread.messages.flatMap((message) => {
+    const kind = talkOf(message);
+    return kind ? [{ message, kind }] : [];
+  });
+  const asked = marked.filter(({ message }) => asks.includes(message)).slice(-OPEN_WORK_SAID);
+  const talk = marked.filter(({ kind }) => !kind.asks);
   const latest = talk.slice(Math.max(0, talk.length - (OPEN_WORK_SAID - asked.length)));
   const more = marked.length - asked.length - latest.length;
   return [
     `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}`,
-    ...[...asked, ...latest].map((message) => `  - ${markedLine(board, message, viewer)}`),
+    ...[...asked, ...latest].map(({ message, kind }) => `  - ${markedLine(board, message, kind, viewer)}`),
     ...(more > 0 ? [`  - (${more} more said there: get_thread)`] : []),
   ];
 }

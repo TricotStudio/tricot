@@ -1042,7 +1042,7 @@ export function MessageRow(props: {
         </div>
         <div className="thread-prose">
           <CommentText comment={message} />
-          {mark && message.files?.length ? <ToldFiles files={message.files} /> : null}
+          {mark?.kind.carries.files && message.files?.length ? <ToldFiles files={message.files} /> : null}
         </div>
         {rest}
       </div>
@@ -1077,15 +1077,15 @@ function MessageLensChip({ lens, thread }: { lens: MessageLens; thread: Thread }
   );
 }
 
-// What a marked message is, beside its author (core/agentTalk.ts saidMark): "Told Claude", "Asked Claude", "Steered
-// Claude · Diagrams", quiet, a long name cut short. Once the loop guard held it, that it waits for the person, with
-// the needs-you square, as its thread's work does, until someone writes there.
+// What a marked message is, beside its author (core/agentTalk.ts saidMark), in its kind's words (core/talkKinds.ts):
+// "Told Claude", "Asked Claude", "Steered Claude · Diagrams", quiet, a long name cut short. Once the loop guard held it,
+// that it waits for the person, with the needs-you square, as its thread's work does, until someone writes there.
 function SaidMarkChip({ mark, by }: { mark: SaidMark; by: string }) {
-  const did = { tell: `${by} told ${mark.to} what it found`, ask: `${by} asked ${mark.to} a question`, steer: `${by} steered ${mark.to}'s work` }[mark.said];
+  const { words } = mark.kind;
   return (
     <>
-      <span className="said-as" title={`${did}: the agents' talk to each other, kept here for you to read.`}>
-        {mark.verb} {mark.to}
+      <span className="said-as" title={`${words.what(by, mark.to)}: the agents' talk to each other, kept here for you to read.`}>
+        {words.verb} {mark.to}
       </span>
       {mark.waits && (
         <span className="said-held" title="The agents have gone back and forth here, so this waits for a person: the work needs you until someone writes in this thread.">

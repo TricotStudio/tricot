@@ -6,6 +6,7 @@ import { orchestratorName, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from 
 import { parentOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
 import { fields } from '../../../core/schemas/fields';
+import { TALK_KINDS, type TalkKind } from '../../../core/talkKinds';
 import { openWorkDigest } from '../../../core/threads';
 import { boardKey, type Actor, type Thread, type ThreadStatus } from '../../../core/types';
 import { answeringCoordinator } from '../../../core/whoAnswers';
@@ -188,29 +189,29 @@ function coordinatorTools({ store, getActor, options }: ToolContext): Tool[] {
 }
 
 // What the owner is told once it told or asked its coordinator (core/agentTalk.ts): who heard it, or that no coordinator
-// is on the board, so it is kept and wakes no one; or that the loop guard held it, so the work waits on people.
-function markedWords(owned: Thread, said: 'tell' | 'ask', to: string | undefined): string {
+// is on the board, so it is kept and wakes no one; or that the loop guard held it, so the work waits on people. One that
+// asks a question (core/talkKinds.ts) says what to do meanwhile; one that asks nothing, that nothing waits on it.
+function markedWords(owned: Thread, kind: TalkKind, to: string | undefined): string {
   const where = `thread "${clip(owned.title, 80)}"`;
   const held = owned.messages.at(-1)?.held;
   if (held) return `Kept in ${where}, but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people: carry on once a person writes there.`;
   if (!to) {
-    const instead = said === 'ask' ? ' If the work waits on the answer, ask people there with reply_in_thread and set needs-you.' : '';
+    const instead = kind.asks ? ' If the work waits on the answer, ask people there with reply_in_thread and set needs-you.' : '';
     return `No coordinator is on the board, so it is kept in ${where} and wakes no one.${instead}`;
   }
-  return said === 'ask'
-    ? `Asked ${to}, your coordinator, in ${where}: it hears it now. Carry on with what doesn't wait on the answer, which comes to you in your thread.`
-    : `Told ${to}, your coordinator, in ${where}: it hears it now, and nothing waits on a reply.`;
+  const heard = `${kind.words.verb} ${to}, your coordinator, in ${where}: it hears it now`;
+  return kind.asks ? `${heard}. Carry on with what doesn't wait on the answer, which comes to you in your thread.` : `${heard}, and nothing waits on a reply.`;
 }
 
 function orchestratorTools({ store, getActor, options }: ToolContext, thread: string): Tool[] {
   // Tell or ask the thread's coordinator (core/agentTalk.ts), chosen as it is said: its parent, the agent that sent it
   // its work (core/lineage.ts), while that is on the board, else the coordinator seen last; none with none on the board
   // (core/whoAnswers.ts).
-  const toCoordinator = (said: 'tell' | 'ask', body: string, files?: string[]): string => {
+  const toCoordinator = (kind: TalkKind, body: string, files?: string[]): string => {
     const { board, thread: owned } = store.getThread(thread);
     const to = answeringCoordinator(board, owned, options.presence?.list(boardKey(board)) ?? []);
-    const posted = store.postMarked(thread, body, getActor(), { said, ...(to && { for: to }), ...(files?.length && { files }) });
-    return markedWords(posted, said, to);
+    const posted = store.postMarked(thread, body, getActor(), { said: kind.key, ...(to && { for: to }), ...(files?.length && { files }) });
+    return markedWords(posted, kind, to);
   };
   return [
     defineTool({
@@ -250,7 +251,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
         body: fields.message.describe('The finding, in Markdown and a sentence or two'),
         files: z.array(fields.toldFile).optional().describe('The files your work touches, as paths in the repository'),
       },
-      handler: async ({ body, files }) => text(toCoordinator('tell', body, files)),
+      handler: async ({ body, files }) => text(toCoordinator(TALK_KINDS.tell, body, files)),
     }),
     defineTool({
       name: 'ask_coordinator',
@@ -267,7 +268,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
       schema: {
         body: fields.message.describe('The question, in Markdown and a sentence or two'),
       },
-      handler: async ({ body }) => text(toCoordinator('ask', body)),
+      handler: async ({ body }) => text(toCoordinator(TALK_KINDS.ask, body)),
     }),
   ];
 }

@@ -75,12 +75,12 @@ export function threadChat(thread: Thread): ChatItem[] {
   });
 }
 
-// What an agent said to another in a thread, marked (core/agentTalk.ts saidMark), as the head of its message says it:
-// "told Claude · 3 files", "steered Claude · Diagrams", and "waits for you" while the loop guard holds it, until a
-// person writes after it (`answered`).
+// What an agent said to another in a thread, marked (core/agentTalk.ts saidMark), as the head of its message says it in
+// its kind's words (core/talkKinds.ts): "told Claude · 3 files", "steered Claude · Diagrams", and "waits for you" while
+// the loop guard holds it, until a person writes after it (`answered`).
 function saidWords(message: ThreadMessage, answered: boolean): string | undefined {
   const mark = message.author.kind === 'agent' ? saidMark(message, answered) : undefined;
   if (!mark) return undefined;
-  const files = message.files?.length ?? 0;
-  return [`${mark.verb.toLowerCase()} ${mark.to}`, files && `${files} file${files === 1 ? '' : 's'}`, mark.waits && 'waits for you'].filter(Boolean).join(' · ');
+  const files = mark.kind.carries.files ? (message.files?.length ?? 0) : 0;
+  return [`${mark.kind.words.did} ${mark.to}`, files && `${files} file${files === 1 ? '' : 's'}`, mark.waits && 'waits for you'].filter(Boolean).join(' · ');
 }

@@ -67,6 +67,7 @@ import { samePerson } from './format';
 import { pairingWords, type PairedOn } from './homePairing';
 import { withoutLeadingMentions } from './mentions';
 import { inConversation, pairingThread, verdictOf, type ReviewVerdict } from './roles';
+import { talkOf } from './talkKinds';
 import { shownTitle } from './threads';
 import type { Actor, Board, Thread, ThreadMessage } from './types';
 
@@ -307,13 +308,13 @@ export interface Relay<C extends CardRelay = CardRelay> {
 // The reviews in a thread, by the id of the agent's message each is: the latest agent message before a person's
 // verdict, with that verdict; and, while the thread waits for review, its latest agent message (the summary its agent
 // wrote as it set it so), with none yet. A verdict a person already gave that message stands, as their words say. What
-// the agents say to each other, marked (core/agentTalk.ts), is never a review's summary.
+// the agents say to each other, marked as a kind of their talk (core/talkKinds.ts), is never a review's summary.
 export function reviewsIn(thread: Pick<Thread, 'status' | 'messages'>): Map<string, Verdict | null> {
   const reviews = new Map<string, Verdict | null>();
   let latest: ThreadMessage | undefined;
   for (const message of thread.messages) {
     if (message.author.kind === 'agent') {
-      if (!message.said) latest = message;
+      if (!talkOf(message)) latest = message;
       continue;
     }
     const given = latest && !reviews.has(latest.id) ? verdictOf(message.body) : undefined;
@@ -331,9 +332,10 @@ export function reviewsIn(thread: Pick<Thread, 'status' | 'messages'>): Map<stri
 // reply at once (a reply leaves a review waiting: only a verdict answers it).
 export function threadRelays(thread: Thread, name: string, tone: StrandTone, asked: ReadonlySet<string>, sending: readonly { body: string }[] = []): Relay<never>[] {
   const relays: Relay<never>[] = [];
-  // What the agents say to each other, marked (a tell, an ask or a steer), stays in the thread, and Home reads past it:
-  // but one the loop guard held, which leaves the work waiting on the person (core/agentTalk.ts).
-  const heard = (m: ThreadMessage) => !m.said || Boolean(m.held);
+  // What the agents say to each other, marked as a kind of their talk (a tell, an ask or a steer, core/talkKinds.ts),
+  // stays in the thread, and Home reads past it: but one the loop guard held, which leaves the work waiting on the person
+  // (core/agentTalk.ts).
+  const heard = (m: ThreadMessage) => !talkOf(m) || Boolean(m.held);
   const last = thread.messages.findLast((m) => m.author.kind === 'agent' && heard(m));
   const title = shownTitle(thread);
   const reviews = reviewsIn(thread);
@@ -370,7 +372,7 @@ export function threadRelays(thread: Thread, name: string, tone: StrandTone, ask
   // Its latest word, when its owner said it and none of the above relays it: never the coordinator's brief, nor another
   // agent's word, nor what the owner told or asked the coordinator. The owner's words before it stay in the thread, counted.
   const owner = thread.owner;
-  const ownWord = (m: ThreadMessage) => m.author.kind === 'agent' && !m.said && Boolean(owner) && samePerson(m.author.name, owner!);
+  const ownWord = (m: ThreadMessage) => m.author.kind === 'agent' && !talkOf(m) && Boolean(owner) && samePerson(m.author.name, owner!);
   if (thread.status !== 'done' && last && ownWord(last) && !relays.some((r) => r.key === last.id)) {
     const i = thread.messages.indexOf(last);
     const relayed = new Set(relays.map((r) => r.key));

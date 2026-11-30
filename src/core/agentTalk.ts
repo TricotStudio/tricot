@@ -36,18 +36,15 @@
 // as told to it or asked of it, and every other agent as news (threads.ts
 // threadEventLine). With no coordinator on the board it is for no one: kept
 // in the thread, and waking no one.
+//
+// What each kind means, and the words said of it, is one table
+// (talkKinds.ts), which every reader of a marked message asks.
 
 import { listNames, samePerson } from './format';
-import type { Actor, SaidAs, ThreadMessage } from './types';
+import { talkOf, type TalkKind } from './talkKinds';
+import type { Actor, ThreadMessage } from './types';
 
 export const AGENT_LOOP_LIMIT = 4;
-
-// A marked message by what it is called, and what the agent that said it did.
-export const SAID_WORDS: Record<SaidAs, { a: string; did: string }> = {
-  tell: { a: 'a tell', did: 'told' },
-  ask: { a: 'an ask', did: 'asked' },
-  steer: { a: 'a steer', did: 'steered' },
-};
 
 // A comment or thread message, as the guard reads it.
 export interface Talk {
@@ -136,17 +133,14 @@ export function sentNote(said: Talk, agentsOf: AgentsOf): string | undefined {
 // (`answered`), as the line at the foot says (loopAgents). Nothing for a
 // message that is not marked, nor for a mark this Tricot has no word for.
 export interface SaidMark {
-  said: SaidAs;
-  verb: string; // "Told"
+  kind: TalkKind; // its words: "Told" (talkKinds.ts)
   to: string; // the agent it is said to
   waits: boolean;
 }
 
-const SAID_VERBS: Record<SaidAs, string> = { tell: 'Told', ask: 'Asked', steer: 'Steered' };
-
 export function saidMark(message: Pick<ThreadMessage, 'said' | 'mentions' | 'held'>, answered = false): SaidMark | undefined {
-  const said = message.said;
+  const kind = talkOf(message);
   const to = message.mentions?.[0];
-  if (!said || !Object.hasOwn(SAID_VERBS, said) || !to) return undefined;
-  return { said, verb: SAID_VERBS[said], to, waits: Boolean(message.held) && !answered };
+  if (!kind || !to) return undefined;
+  return { kind, to, waits: Boolean(message.held) && !answered };
 }

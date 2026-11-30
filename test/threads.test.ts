@@ -208,6 +208,8 @@ describe('Threads over MCP and REST', () => {
     assert.equal(wakesRouter(beforeTell), latest().seq, 'it wakes the coordinator');
     assert.throws(() => store.postMarked(work.id, 'Over to you.', router, { said: 'tell', for: 'Codex' }), /only its owner makes a tell there/);
     assert.throws(() => store.postMarked(work.id, 'Which footer?', ownerAgent, { said: 'ask', for: 'Router', files: ['src/footer.css'] }), /Only a tell names the files it touches/);
+    assert.throws(() => store.postMarked(work.id, 'Try the footer.', router, { said: 'steer', for: 'Codex' }), /is Claude · Sign-in on mobile's: a steer there is for its owner\./);
+    assert.throws(() => store.postMarked(work.id, 'Over here.', ownerAgent, { said: 'shout' as 'tell', for: 'Router' }), /A marked message is a tell, an ask or a steer, not "shout"\./);
     const steered = mark(router, 'Check small phones first.', 'steer');
     assert.deepEqual([steered.said, steered.mentions, concernsAgent(latest(), store.getBoard(boardId), work.owner!)], ['steer', [work.owner], true], 'a steer is for the owner');
     mark(ownerAgent, 'Is the footer meant to stay fixed?', 'ask');
@@ -224,8 +226,8 @@ describe('Threads over MCP and REST', () => {
     assert.equal(mark(ownerAgent, 'Moved it above the footer.', 'tell', ['src/signin.tsx']).held, undefined, 'and lets the talk carry on');
 
     // A coordinator reads the open work back from get_board as it starts or restarts, and no other session does (#24):
-    // each thread not done, with its owner and where it stands, its owner's asks no steer or person has answered first,
-    // then the latest tells and steers, a few, and how many more there are.
+    // each thread not done, with its owner and where it stands, its owner's asks that neither the coordinator asked nor
+    // a person has answered first (core/talkKinds.ts), then the latest tells and steers, a few, and how many more there are.
     const openWork = async (client: Client) => (await said(client, 'get_board', { board_id: boardId })).split('\n\n').find((part) => part.startsWith('## Open work'));
     const heading = "## Open work (1)\nThe work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with a steer.";
     const workLine = `- thread "Sign-in on mobile" [thread id: ${work.id}] · Claude · Sign-in on mobile, at work`;
@@ -268,9 +270,26 @@ describe('Threads over MCP and REST', () => {
     assert.ok(codyReads.includes(`asked Router in thread "Sign-in on mobile" [thread id: ${work.id}]: "Does checkout ship this week?". News: it is for Router, not you.`), codyReads);
     assert.doesNotMatch(codyReads.split('\nCursor:')[0], /you in thread|Reply with/, 'nothing is asked of Cody');
     // What waits on Router, before the open work (which lists the tells too, as the picture of the work it reads back).
-    const routerWaits = (await said(coordinator, 'get_board', { board_id: boardId })).split('\n## Open work')[0];
+    const waitsOnRouter = async () => (await said(coordinator, 'get_board', { board_id: boardId })).split('\n## Open work')[0];
+    const routerWaits = await waitsOnRouter();
     assert.ok(routerWaits.includes('asked you in thread "Sign-in on mobile"') && !routerWaits.includes('told you'), 'the ask waits on Router until it answers; the tell asks nothing');
+    const latestTalk = ['  - you steered: "Yes, cover landscape."', '  - told you: "The footer is shared with checkout." (src/footer.css)'];
+    assert.equal(
+      await openWork(coordinator),
+      [heading, workLine, '  - asked you (open): "Does checkout ship this week?"', '  - told you: "Moved it above the footer." (src/signin.tsx)', ...latestTalk, '  - (6 more said there: get_thread)'].join('\n'),
+      'and the open work lists it as open',
+    );
+    // An ask is answered by a later message from the agent it was asked of, a plain reply as well as a steer, or by a
+    // person's (#27): either way it is no longer open, nor waits on Router.
     await said(coordinator, 'reply_in_thread', { thread_id: work.id, body: 'It does: keep the total visible.' });
+    const answeredOpenWork = [heading, workLine, '  - told you: "Then the button moves above it."', '  - told you: "Moved it above the footer." (src/signin.tsx)', ...latestTalk, '  - (6 more said there: get_thread)'].join('\n');
+    assert.equal(await openWork(coordinator), answeredOpenWork, "Router's plain reply answers it: it is no longer open");
+    assert.ok(!(await waitsOnRouter()).includes('asked you in thread "Sign-in on mobile"'), 'nor waits on Router');
+    mark(ownerAgent, 'Should the total stay visible on small phones?', 'ask');
+    assert.ok((await waitsOnRouter()).includes('asked you in thread "Sign-in on mobile"'), 'a new ask waits on Router');
+    await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: 'Yes, keep it visible everywhere.' });
+    assert.equal(await openWork(coordinator), answeredOpenWork.replace('(6 more', '(7 more'), "Sam's word answers it too: it is no longer open");
+    assert.ok(!(await waitsOnRouter()).includes('asked you in thread "Sign-in on mobile"'), 'nor waits on Router, though Router said nothing since');
 
     await said(owner, 'set_thread_status', { status: 'needs-you', summary: 'Which tablets?' });
     assert.equal(store.getThread(work.id).thread.status, 'needs-you');

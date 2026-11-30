@@ -7,14 +7,14 @@ import type { People } from './people';
 import type { Pins } from './pins';
 import type { BoardRepository } from './repository';
 import { guardArchived, LIMITS, limited, optional, randomId, required } from './validate';
-import { SAID_WORDS } from '../agentTalk';
 import { boardCardKindNamed, boardCardKinds, cardOf, cardsOfKind } from '../cards';
-import { clip, listNames, samePerson } from '../format';
+import { clip, listNames, orNames, samePerson } from '../format';
 import { agentsIn, boardAgents, boardPeople } from '../mentions';
 import { refKinds } from '../refKinds';
 import { agentOnFile, onFiles } from '../fileThread';
 import { requestCardsHeight, requestTitle } from '../requests';
 import { pageLens, pageName } from '../scratchPad';
+import { TALK_KINDS, talkKind, talkKinds } from '../talkKinds';
 import { onBoardNow } from '../whoAnswers';
 import { blocksWords, selectionBlocks, selectionGroup, selectionPage, threadCards } from '../threadSelection';
 import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWork } from '../threads';
@@ -347,7 +347,8 @@ export class Threads {
     thread.updatedAt = now;
     if (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done')) thread.status = 'working';
     // A tell or an ask no coordinator is there to hear is left in the thread, for no one.
-    const replied = !marked ? 'replied in' : to ? `${SAID_WORDS[marked.said].did} ${to} in` : `left ${SAID_WORDS[marked.said].a} in`;
+    const kind = marked && TALK_KINDS[marked.said];
+    const replied = !kind ? 'replied in' : to ? `${kind.words.did} ${to} in` : `left ${kind.words.a} in`;
     const unheard = marked && !to ? ', with no coordinator to hear it' : '';
     const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}${unheard}: "${clip(text, 200)}"`;
     this.repo.record(board, actor, routed ? 'thread_routed' : 'thread_replied', summary, { item: thread.id }, { at: now, mentions, commentId: message.id, held: Boolean(held) });
@@ -357,7 +358,8 @@ export class Threads {
 
   // One agent's word to another in a thread an agent owns, marked as how it
   // was said (core/agentTalk.ts): its owner's tell or ask to the coordinator,
-  // or the coordinator's steer to its owner, kept in the thread. It @-mentions
+  // or the coordinator's steer to its owner, kept in the thread. Who may say
+  // it, to whom and with what is its kind's (core/talkKinds.ts). It @-mentions
   // the agent it is for first, so it is for that agent and wakes it
   // (delivery.ts meantFor), and the loop guard counts it; past the guard's
   // limit it is held, wakes no one, and the work waits on people until a
@@ -366,32 +368,37 @@ export class Threads {
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread {
     if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
     const { board, thread } = this.repo.getThread(threadId);
-    const said = SAID_WORDS[marked.said]?.a;
-    if (!said) throw new BoardError(`A marked message is a tell, an ask or a steer, not "${clip(String(marked.said), 20)}".`);
+    const kind = talkKind(marked.said);
+    if (!kind) throw new BoardError(`A marked message is ${orNames(talkKinds().map((k) => k.words.a))}, not "${clip(String(marked.said), 20)}".`);
+    const said = kind.words.a;
     if (!thread.owner) throw new BoardError(`Thread "${clip(thread.title, 60)}" has no owner: ${said} is said in a thread an agent owns.`);
-    // Its owner tells or asks; the coordinator steers its owner, so a steer always names it.
-    const steer = marked.said === 'steer';
-    const to = marked.for === undefined && !steer ? undefined : limited(required(marked.for, 'The agent it is for'), LIMITS.name, 'The agent it is for');
+    // Its owner says one up to the coordinator, which it names while one is on the board; the coordinator says one
+    // down to its owner, so it always names it.
+    const down = kind.direction === 'down';
+    const to = marked.for === undefined && !down ? undefined : limited(required(marked.for, 'The agent it is for'), LIMITS.name, 'The agent it is for');
     if (to && samePerson(to, actor.name)) throw new BoardError(`Say ${said} to another agent, not to yourself.`);
     if (to && boardPeople(board).some((name) => samePerson(name, to))) throw new BoardError(`${to} is a person, and ${said} is said to an agent: write to people in the thread with an @-mention.`);
-    if (!samePerson(steer ? to! : actor.name, thread.owner)) {
-      throw new BoardError(`Thread "${clip(thread.title, 60)}" is ${thread.owner}'s: ${steer ? 'a steer there is for its owner' : `only its owner makes ${said} there`}.`);
+    const byOwner = kind.from === 'owner';
+    if (!samePerson(byOwner ? actor.name : (to ?? ''), thread.owner)) {
+      throw new BoardError(`Thread "${clip(thread.title, 60)}" is ${thread.owner}'s: ${byOwner ? `only its owner makes ${said} there` : `${said} there is for its owner`}.`);
     }
     const files = this.toldFiles(marked);
-    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: marked.said, ...(to && { for: to }), ...(files && { files }) } });
+    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }) } });
   }
 
-  // The files a tell names as touched: each trimmed and once, in the order
-  // given; none for an empty list. Only a tell names them.
+  // The files a marked message names as touched, of a kind that carries them
+  // (a tell): each trimmed and once, in the order given; none for an empty list.
   private toldFiles(marked: Marked): string[] | undefined {
     if (!marked.files?.length) return undefined;
-    if (marked.said !== 'tell') throw new BoardError(`Only a tell names the files it touches: leave them out of ${SAID_WORDS[marked.said].a}.`);
+    const kind = TALK_KINDS[marked.said];
+    const carriers = orNames(talkKinds().filter((k) => k.carries.files).map((k) => k.words.a));
+    if (!kind.carries.files) throw new BoardError(`Only ${carriers} names the files it touches: leave them out of ${kind.words.a}.`);
     const files: string[] = [];
     for (const raw of marked.files) {
       const file = limited(required(raw, 'A file'), LIMITS.filePath, 'A file');
       if (!files.includes(file)) files.push(file);
     }
-    if (files.length > LIMITS.toldFiles) throw new BoardError(`A tell names at most ${LIMITS.toldFiles} files it touches.`);
+    if (files.length > LIMITS.toldFiles) throw new BoardError(`${kind.words.a.charAt(0).toUpperCase()}${kind.words.a.slice(1)} names at most ${LIMITS.toldFiles} files it touches.`);
     return files;
   }
 
