@@ -24,8 +24,8 @@
 //   thread (server/steps.ts), and it says where its work stands with
 //   set_thread_status (Thread.status). It tells its coordinator a finding, or
 //   asks it a question people needn't answer, with tell_coordinator and
-//   ask_coordinator (core/agentTalk.ts); its first message names that
-//   coordinator (Launch.coordinator).
+//   ask_coordinator (core/agentTalk.ts): its parent, the agent that sent it
+//   its work (core/lineage.ts), which its first message names (Launch.parent).
 // - An agent connected on its own (`claude` with Tricot's tools, told to listen
 //   on a board) has no terminal to start orchestrators in. It takes the
 //   coordinator's role on each board it sleeps on by `tricot listen`, as each
@@ -69,6 +69,7 @@
 // Nothing here is a part's: threads are the core's, so Canvas has the roles too.
 import { samePerson } from './format';
 import type { Actor, Board, Thread, ThreadStatus } from './types';
+import { parentOf } from './lineage';
 import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
 
 export type SessionRole = { kind: 'coordinator' } | { kind: 'orchestrator' | 'pairing'; thread: string };
@@ -248,9 +249,11 @@ export function launchRoom(launch: Pick<Launch, 'agent' | 'pairing'>, atWork: re
 
 // A thread whose owner Tricot's terminal starts, as the board tells it (server/wakes.ts): an orchestrator, or a pairing
 // session (`pairing`: who pairs, and the page they pair on, none for the board context). `asked`: a word there waits
-// for it (`askedOwner`), so the terminal starts it before the others, past the owners it runs at once. `coordinator`:
-// an orchestrator's, which hears what it tells or asks (whoAnswers.ts answeringCoordinator), named in its first
-// message; none with no coordinator on the board.
+// for it (`askedOwner`), so the terminal starts it before the others, past the owners it runs at once. `parent`: the
+// coordinator that hears what it tells or asks (whoAnswers.ts answeringCoordinator), its parent while that is on the
+// board (core/lineage.ts), named in its first message; none with no coordinator on the board, and none for a pairing
+// session, whose parent is the person pairing. `sentBy`: its parent, only when `parent` stands in for it, gone from the
+// board, so the first message says so.
 export interface Launch {
   thread: string; // its id
   title: string;
@@ -258,7 +261,8 @@ export interface Launch {
   agent: string; // which agent to start, by its id ("claude")
   pairing?: { person: string; page?: string };
   asked?: true;
-  coordinator?: string;
+  parent?: string;
+  sentBy?: string;
 }
 
 // Whether a word in a thread an agent owns waits for its owner: a message after the owner's own last one that is for
@@ -280,14 +284,16 @@ export function askedOwner(thread: Pick<Thread, 'owner' | 'status' | 'messages'>
 // to start: those at work, and those where a word waits for their owner (`askedOwner`), whatever their status, so a
 // person's plain reply to work in review, which leaves it waiting there, still reaches its owner. Their status stays as
 // it is: only a person's reply to work waiting on them or done, or their verdict on a review, sets it back to work.
-// `present`: the board's agents now, as presence lists them, which name an orchestrator's coordinator.
+// `present`: the board's agents now, as presence lists them, which name the coordinator its owner tells and asks.
 export function launchesOn(board: Board, answering: (name: string) => boolean, present: readonly AgentHereNow[] = []): Launch[] {
   return (board.threads ?? []).flatMap((thread) => {
     if (!thread.owner || !thread.launch || answering(thread.owner)) return [];
     const asked = askedOwner(thread);
     if (thread.status !== 'working' && !asked) return [];
     const paired = pairingThread(thread);
-    const coordinator = paired ? undefined : answeringCoordinator(board, thread, present);
+    const parent = answeringCoordinator(board, thread, present);
+    const sent = parentOf(board, thread);
+    const sentBy = parent && sent?.kind === 'agent' && !samePerson(sent.name, parent) && !samePerson(sent.name, thread.owner) ? sent.name : undefined;
     return [
       {
         thread: thread.id,
@@ -296,20 +302,24 @@ export function launchesOn(board: Board, answering: (name: string) => boolean, p
         agent: thread.launch,
         ...(paired && { pairing: { person: thread.startedBy.name, ...(thread.pageId && { page: thread.pageId }) } }),
         ...(asked && { asked: true as const }),
-        ...(coordinator && { coordinator }),
+        ...(parent && { parent }),
+        ...(sentBy && { sentBy }),
       },
     ];
   });
 }
 
-// Who an orchestrator's coordinator is, and what it is for: said in its first message, as it can change while the
-// session runs, which its instructions cannot.
-const coordinatorWords = (coordinator: string | undefined): string =>
-  coordinator ? ` Your coordinator is ${coordinator}: tell it findings other work needs with tell_coordinator, and ask it what people needn't answer with ask_coordinator.` : '';
+// Who an orchestrator's coordinator is, the agent that sent it its work (#27), and what it is for: said in its first
+// message, as it can change while the session runs, which its instructions cannot.
+// One standing in for its parent, gone from the board, says so.
+const coordinatorIs = (parent: string, sentBy?: string) =>
+  sentBy ? `Your coordinator is ${parent}, standing in for ${sentBy}, who sent you this work` : `Your coordinator is ${parent}, the agent that sent you this work`;
+const coordinatorWords = ({ parent, sentBy }: Pick<Launch, 'parent' | 'sentBy'>): string =>
+  parent ? ` ${coordinatorIs(parent, sentBy)}: tell it findings other work needs with tell_coordinator, and ask it what people needn't answer with ask_coordinator.` : '';
 
 // The first thing an orchestrator Tricot starts reads.
-export const orchestratorMessage = (launch: Pick<Launch, 'thread' | 'title' | 'coordinator'>): string =>
-  `You own the Tricot thread "${launch.title}" [thread id: ${launch.thread}]: read it with get_thread, then do the work it asks. Plan it, hand it to your own subagents (scouts to read and find, workers to build, each in its own git worktree, each run in the background, never the foreground, so a person's message reaches you while they work), report in the thread with reply_in_thread, ask people there when you need them, and end with set_thread_status.${coordinatorWords(launch.coordinator)}`;
+export const orchestratorMessage = (launch: Pick<Launch, 'thread' | 'title' | 'parent' | 'sentBy'>): string =>
+  `You own the Tricot thread "${launch.title}" [thread id: ${launch.thread}]: read it with get_thread, then do the work it asks. Plan it, hand it to your own subagents (scouts to read and find, workers to build, each in its own git worktree, each run in the background, never the foreground, so a person's message reaches you while they work), report in the thread with reply_in_thread, ask people there when you need them, and end with set_thread_status.${coordinatorWords(launch)}`;
 
 // The first thing a pairing session Tricot starts reads: who it pairs with, on which page, and how.
 export function pairingMessage(launch: Pick<Launch, 'thread' | 'title'> & { pairing: { person: string; page?: string } }): string {
@@ -326,9 +336,9 @@ export function pairingMessage(launch: Pick<Launch, 'thread' | 'title'> & { pair
 // The first thing an owner reads that Tricot starts again on its earlier session (core/agents/agent.ts resumes): it
 // knows its thread and its role already, so it is told only that Tricot restarted and to answer what is new, after
 // reading its thread again, and a pairing session its page too.
-export function resumedMessage(launch: Pick<Launch, 'thread' | 'title' | 'pairing' | 'coordinator'>): string {
+export function resumedMessage(launch: Pick<Launch, 'thread' | 'title' | 'pairing' | 'parent' | 'sentBy'>): string {
   const owner = `Tricot restarted, and you are still the owner of the Tricot thread "${launch.title}" [thread id: ${launch.thread}]`;
-  if (!launch.pairing) return `${owner}: read it with get_thread, and answer what is new there.${launch.coordinator ? ` Your coordinator is ${launch.coordinator}.` : ''}`;
+  if (!launch.pairing) return `${owner}: read it with get_thread, and answer what is new there.${launch.parent ? ` ${coordinatorIs(launch.parent, launch.sentBy)}.` : ''}`;
   const { person, page } = launch.pairing;
   const read = page ? `get_canvas(page_id: ${page})` : 'get_canvas';
   return `${owner}, pairing with ${person}: read it with get_thread, catch up with ${read}, and answer what is new there and on its pins.`;

@@ -26,13 +26,15 @@
 // - a person's word on its work: a task sent back, approved, or with a
 //   commit asked for;
 // - a request to refresh a card or sync the board context;
-// - the work of a thread it sent a person's message on to, done (core/roles.ts).
+// - the work of a thread it sent work or a person's message on to, done: the
+//   threads it is the parent of (lineage.ts), and their follow-ups.
 
 import { discussionAt, type Said } from './answering';
 import { eventCardsLeading, cardOf } from './cards';
 import { cardEventConcerns } from './cardReading';
 import { meantFor, type Where } from './delivery';
 import { samePerson } from './format';
+import { parentOf, sentOnBy } from './lineage';
 import { eventComment, isAnswer, reactionIn } from './reactions';
 import { requestFor } from './requests';
 import { pairingThread } from './roles';
@@ -113,12 +115,14 @@ function placeOf(event: BoardEvent, board: Board): Where | undefined {
   return { boardContext: true };
 }
 
-// A thread this agent sent a person's message on to, its work now done
+// A thread whose work is now done that this agent is the parent of, as it sent
+// it its work (lineage.ts), or that it sent a person's follow-up on to since
 // (core/roles.ts): the coordinator tells the person.
 function doneWhereItSent(event: BoardEvent, board: Board, agent: string): boolean {
   const thread = board.threads?.find((t) => t.id === event.itemId);
   if (thread?.status !== 'done') return false;
-  return Boolean(board.threads?.some((t) => t.messages.some((m) => m.sent?.threadId === thread.id && isAgent(m.author, agent))));
+  const parent = parentOf(board, thread);
+  return (parent?.kind === 'agent' && samePerson(parent.name, agent)) || sentOnBy(board, thread).some((name) => samePerson(name, agent));
 }
 
 // Whether a message answers what this agent asked: its last message before

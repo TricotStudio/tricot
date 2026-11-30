@@ -3,10 +3,11 @@ import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
 import { orchestratorName, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from '../../../core/roles';
-import { BoardError } from '../../../core/store';
+import { parentOf } from '../../../core/lineage';
+import { BoardError, type Store } from '../../../core/store';
 import { fields } from '../../../core/schemas/fields';
 import { openWorkDigest } from '../../../core/threads';
-import { boardKey, type Thread, type ThreadStatus } from '../../../core/types';
+import { boardKey, type Actor, type Thread, type ThreadStatus } from '../../../core/types';
 import { answeringCoordinator } from '../../../core/whoAnswers';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolGroup } from '../toolGroups';
@@ -27,10 +28,15 @@ const STATUS_ARG = 'working, needs-you, in-review or done';
 const IN_REVIEW =
   "Set in-review in place of done when your work is finished but waits on a person's OK before you commit it: put what changed on the board first (a diff block, screenshots) with your thread_id so the review shows it, and summarise what changed. After their OK, commit and set done; if they send it back, it is working again. Work with nothing to commit goes straight to done.";
 
-// What the owner is told once it set where its work stands: for done, that the coordinator tells the person; for in
-// review, what comes next.
-const statusSet = (thread: Thread, status: ThreadStatus, told: boolean): string =>
-  `The work of thread "${clip(thread.title, 80)}" is ${STATUS_WORDS[status]}${status === 'done' && told ? ': the coordinator tells the person' : ''}${status === 'in-review' ? `: the person answers "${VERDICT_WORDS.approve}" or "${VERDICT_WORDS.changes}", which comes to you here as their message and sets it working again` : ''}.`;
+// Sets where the work of a thread stands, and says so to whoever set it: for done, that the coordinator tells the person
+// when the thread's parent is another agent (core/lineage.ts), which hears it is done (core/concerns.ts), and not when
+// its parent is the agent itself or a person, as a pairing session's is; for in review, what comes next.
+function setStatus(store: Store, threadId: string, status: ThreadStatus, actor: Actor, summary?: string): string {
+  const thread = store.setThreadStatus(threadId, status, actor, summary);
+  const parent = parentOf(store.getThread(thread.id).board, thread);
+  const told = parent?.kind === 'agent' && !samePerson(parent.name, actor.name);
+  return `The work of thread "${clip(thread.title, 80)}" is ${STATUS_WORDS[status]}${status === 'done' && told ? ': the coordinator tells the person' : ''}${status === 'in-review' ? `: the person answers "${VERDICT_WORDS.approve}" or "${VERDICT_WORDS.changes}", which comes to you here as their message and sets it working again` : ''}.`;
+}
 
 // Where a message sent on to a thread of the board went, said to the coordinator that sent it: moved, when the thread
 // it was asked in held nothing else and is gone, or quoted there, its thread answered with where it went.
@@ -125,8 +131,7 @@ function pairingTools({ store, getActor }: ToolContext, thread: string): Tool[] 
       handler: async ({ status, summary }) => {
         // Its summary is its one Done line on Home: done says what changed.
         if (status === 'done' && !summary?.trim()) throw new BoardError('Pass summary with done: what changed on the page, in a sentence or two, for the person to read on Home.');
-        const owned = store.setThreadStatus(thread, status, getActor(), summary);
-        return text(statusSet(owned, status, false));
+        return text(setStatus(store, thread, status, getActor(), summary));
       },
     }),
   ];
@@ -198,8 +203,9 @@ function markedWords(owned: Thread, said: 'tell' | 'ask', to: string | undefined
 }
 
 function orchestratorTools({ store, getActor, options }: ToolContext, thread: string): Tool[] {
-  // Tell or ask the thread's coordinator (core/agentTalk.ts), chosen as it is said: the one that routed the thread
-  // while it is on the board, else the one seen last; none with none on the board (core/whoAnswers.ts).
+  // Tell or ask the thread's coordinator (core/agentTalk.ts), chosen as it is said: its parent, the agent that sent it
+  // its work (core/lineage.ts), while that is on the board, else the coordinator seen last; none with none on the board
+  // (core/whoAnswers.ts).
   const toCoordinator = (said: 'tell' | 'ask', body: string, files?: string[]): string => {
     const { board, thread: owned } = store.getThread(thread);
     const to = answeringCoordinator(board, owned, options.presence?.list(boardKey(board)) ?? []);
@@ -225,8 +231,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
         summary: fields.message.optional().describe('What to say in the thread first, in Markdown and about three sentences: for in-review and done, what changed and how to see it'),
       },
       handler: async ({ status, summary }) => {
-        const owned = store.setThreadStatus(thread, status, getActor(), summary);
-        return text(statusSet(owned, status, true));
+        return text(setStatus(store, thread, status, getActor(), summary));
       },
     }),
     defineTool({
@@ -238,7 +243,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
         topic: 'orchestrating',
         text: [
           "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files.",
-          'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the one that routed your thread, or, once it has been gone five minutes, the one seen last; your first message names it.',
+          'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the agent that sent you this work, or, once it has been gone five minutes, the coordinator seen last; your first message names it.',
         ].join('\n'),
       },
       schema: {
@@ -255,7 +260,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
       guide: {
         topic: 'orchestrating',
         text: [
-          "Ask your coordinator what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
+          "Ask your coordinator, the agent that sent you this work, what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
           "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask people there if the work waits on it.",
         ].join('\n'),
       },
@@ -316,8 +321,7 @@ export function leadTools({ store, getActor }: ToolContext, leads: (boardKey: st
       },
       handler: async ({ thread_id, status, summary }) => {
         lead(thread_id);
-        const owned = store.setThreadStatus(thread_id, status, getActor(), summary);
-        return text(statusSet(owned, status, false));
+        return text(setStatus(store, thread_id, status, getActor(), summary));
       },
     }),
   ];

@@ -14,8 +14,8 @@
 // 4. the one agent on the board that isn't away. With several, nobody in
 //    particular: the words say "agents", and what is sent goes to any agent.
 // What a thread's owner tells or asks its coordinator has a rule of its own
-// (answeringCoordinator): the coordinator that routed the thread, else the
-// one seen last.
+// (answeringCoordinator): the thread's parent, the agent that sent it its
+// work (lineage.ts), else the coordinator seen last.
 // `pick` is for pairing, which needs one agent: with several, the most
 // reachable (listening, then asleep, then working), the one this browser
 // last chose breaking a tie; with none on the board, the one named, else
@@ -29,8 +29,9 @@
 import type { PresenceState } from './delivery';
 import { samePerson } from './format';
 import type { HeldLaunch } from './roles';
+import { parentOf, type Placed } from './lineage';
 import { boardAgents } from './mentions';
-import type { Board, Thread } from './types';
+import type { Board } from './types';
 
 // An agent the board has, and where it is now: as presence has it while it
 // is on the board (away: connected, but not heard from lately), or 'unseen':
@@ -73,26 +74,17 @@ export function coordinatorsOf(present: readonly AgentHereNow[]): string[] {
 
 export const coordinatorOf = (present: readonly AgentHereNow[]): string | undefined => coordinatorsOf(present)[0];
 
-// The coordinator that routed a thread (core/roles.ts): the author of the first word that sent a message on to it
-// (Thread.messages' `sent`, as concerns.ts finds who to tell it is done), else the agent that started it, as
-// route_to_thread starts a thread for new work; none for a thread no agent sent on or started.
-export function routerOf(board: Pick<Board, 'threads'>, thread: Pick<Thread, 'id' | 'startedBy'>): string | undefined {
-  const sent = (board.threads ?? [])
-    .flatMap((t) => t.messages)
-    .filter((m) => m.sent?.threadId === thread.id && m.author.kind === 'agent')
-    .sort((a, b) => a.at.localeCompare(b.at))[0];
-  if (sent) return sent.author.name;
-  return thread.startedBy.kind === 'agent' ? thread.startedBy.name : undefined;
-}
-
-// The coordinator that hears what a thread's owner tells or asks it (core/agentTalk.ts): the one that routed the
-// thread, while presence still lists it (it has been heard from in the last five minutes, or a terminal holds it);
-// else the coordinator seen last that isn't away (coordinatorsOf); none with no coordinator on the board. Never the
-// owner itself, as a coordinator that owns a thread it routed does the work through its own background agent.
-export function answeringCoordinator(board: Pick<Board, 'threads'>, thread: Pick<Thread, 'id' | 'owner' | 'startedBy'>, present: readonly AgentHereNow[]): string | undefined {
+// The coordinator that hears what a thread's owner tells or asks it (core/agentTalk.ts), its "coordinator" (#27): its
+// parent, the agent that sent it its work (lineage.ts parentOf), while presence still lists it (it has been heard from
+// in the last five minutes, or a terminal holds it); else the coordinator seen last that isn't away (coordinatorsOf);
+// none with no coordinator on the board. Never the owner itself, as a coordinator that owns a thread it sent work to
+// does the work through its own background agent. None for a thread whose parent is a person, as a pairing session's
+// is: it talks with that person, never a coordinator.
+export function answeringCoordinator(board: Pick<Board, 'threads'>, thread: Placed, present: readonly AgentHereNow[]): string | undefined {
+  const parent = parentOf(board, thread);
+  if (parent?.kind === 'person') return undefined;
   const other = (name: string) => !thread.owner || !samePerson(name, thread.owner);
-  const router = routerOf(board, thread);
-  const here = router && other(router) ? present.find((a) => samePerson(a.name, router)) : undefined;
+  const here = parent && other(parent.name) ? present.find((a) => samePerson(a.name, parent.name)) : undefined;
   return here?.name ?? coordinatorsOf(present).find(other);
 }
 

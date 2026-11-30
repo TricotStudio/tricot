@@ -23,7 +23,8 @@ import { heldWords, SAID_WORDS } from './agentTalk';
 import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skillCalled, skillInstructionLines, waitingMention, withoutLeadingMentions } from './mentions';
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
-import { pairingThread, STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
+import { parentOf } from './lineage';
+import { STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
 import { threadFile } from './fileThread';
 import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
@@ -508,11 +509,12 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 
 // ---- the open work, as a coordinator reads it back ---------------------------------------
 // What a coordinator picks the whole picture up from when it starts or restarts (#24): the work handed out and not
-// done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done,
-// but a pairing session's (core/roles.ts pairingThread), which no coordinator hands out or steers, with its owner and
-// where its work stands, then what its owner and the coordinator said to each other there, marked
-// (core/agentTalk.ts): the asks still open first, then the latest tells and steers. Only a coordinator's get_board says
-// it (the part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
+// done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done
+// whose parent is an agent (core/lineage.ts parentOf), so not a pairing session's, whose parent is the person pairing
+// and which no coordinator hands out or steers, with its owner and where its work stands, then what its owner and the
+// coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest tells
+// and steers. Only a coordinator's get_board says it (the part `open-work`, which its role's group gives,
+// server/mcp/tools/roles.ts).
 
 // How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
 const OPEN_WORK_SAID = 4;
@@ -554,7 +556,7 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
 
 // The open work, those with an open ask first, then the latest worked on; none while there is none.
 export function openWorkDigest(board: Board, viewer?: string): string | undefined {
-  const open = (board.threads ?? []).filter((thread) => thread.status && thread.status !== 'done' && !pairingThread(thread)).map((thread) => ({ thread, asks: openAsks(thread) }));
+  const open = (board.threads ?? []).filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread)?.kind === 'agent').map((thread) => ({ thread, asks: openAsks(thread) }));
   if (open.length === 0) return undefined;
   open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));
   const how = "The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with a steer.";
