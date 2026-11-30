@@ -478,6 +478,67 @@ describe('Threads over MCP and REST', () => {
     assert.deepEqual(['Router', 'Cody', 'Codex'].map((agent) => concernsAgent(done, board(), agent)), [true, true, false]);
   });
 
+  // #19 (core/ownerNews.ts): a thread's owner reads in its updates what is about its thread, what concerns it, and a tell
+  // of one of its peers (the other owners its parent sent work to, core/lineage.ts) that names a file its work touches (one
+  // its own tells name, or one its steps changed), each as before; a tell from a thread another coordinator sent on is
+  // left out, though it names one of its files. The rest is counted, and the Unread count of its tool results agrees. A
+  // plain session reads every event, as it did, and a tell wakes no owner it is not for.
+  it("carries a thread owner's updates only what is for it, and its peers' tells on its files", async () => {
+    const boardId = (await request('POST', '/boards', { actor: 'Sam', title: 'Checkout' })).json.id as string;
+    const router: Actor = { kind: 'agent', name: 'Router' };
+    const route = async (body: string, title: string, by = router) => {
+      const asked = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body })).json as Thread;
+      return store.routeToThread(asked.id, asked.messages[0].id, by, { title, owner: `Claude · ${title}`, launch: 'claude' }).to;
+    };
+    const footer = await route('Fix the footer on phones.', 'Footer');
+    const cart = await route('Show the cart total.', 'Cart');
+    const header = await route('Pin the header.', 'Header', { kind: 'agent', name: 'Cody' });
+    assert.deepEqual(peersOf(store.getBoard(boardId), footer).map((t) => t.id), [cart.id], 'Router sent Cart on too; Cody sent Header');
+    const [footerOwner, cartOwner, headerOwner] = [footer, cart, header].map((t): Actor => ({ kind: 'agent', name: t.owner! }));
+    const owner = await server.connect(`agent=${encodeURIComponent(footer.owner!)}&role=orchestrator&thread=${footer.id}`);
+    const read = async (name: string, args: Record<string, unknown>) => ((await owner.callTool({ name, arguments: args })) as ToolResult).content.map((c) => c.text).join('\n');
+    await read('get_thread', { thread_id: footer.id });
+    await callText('Codex', 'get_thread', { thread_id: footer.id });
+    // Its work touches footer.css, which its own tell names, and layout.tsx, which its steps changed.
+    store.postMarked(footer.id, 'The footer is fixed to the viewport.', footerOwner, { said: 'tell', for: 'Router', files: ['src/footer.css'] });
+    const stepped = await request('POST', `/agents/${encodeURIComponent(footer.owner!)}/steps`, { text: 'Editing src/layout.tsx', session: 's1', thread: footer.id, files: ['src/layout.tsx'] });
+    assert.equal(stepped.status, 201);
+    const tell = (body: string, files: string[]) => store.postMarked(cart.id, body, cartOwner, { said: 'tell', for: 'Router', files });
+    const elsewhere = (body: string) => store.postMarked(header.id, body, headerOwner, { said: 'tell', for: 'Cody', files: ['src/footer.css'] });
+    const since = store.getBoard(boardId).seq;
+    store.postToThread(cart.id, 'Reading the cart totals.', cartOwner);
+    await request('POST', `/threads/${cart.id}/messages`, { actor: 'Sam', body: 'Totals in euros.' });
+    tell('The total sits under the footer.', ['src/cart.ts', ' src/footer.css ']);
+    elsewhere('The header overlaps the footer.');
+    tell('Only the cart changes.', ['src/cart.ts']);
+    tell('The layout grid gains a row.', ['src/layout.tsx']);
+    await request('POST', `/threads/${footer.id}/messages`, { actor: 'Sam', body: 'Tablets too.' });
+    store.postMarked(footer.id, 'Check small phones first.', router, { said: 'steer', for: footer.owner! });
+    await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Can someone check the logo?' });
+    const shared = store.eventsSince(boardId, since).find((e) => e.summary.includes('The total sits under the footer.'))!;
+    assert.equal(concernsAgent(shared, store.getBoard(boardId), footer.owner!), false, 'a tell on its files never wakes it: it reads it when it next looks');
+
+    const owned = await read('get_updates', { board_id: boardId, since });
+    const plain = await callText('Codex', 'get_updates', { board_id: boardId, since });
+    assert.ok(owned.includes(`told Router in thread "Cart" [thread id: ${cart.id}]: "The total sits under the footer.". It touches src/cart.ts and src/footer.css. News: it is for Router, not you.`), owned);
+    assert.ok(owned.includes('"The layout grid gains a row.". It touches src/layout.tsx.'), 'a file its steps changed');
+    for (const kept of ['Tablets too.', 'Check small phones first.', 'Can someone check the logo?']) assert.ok(owned.includes(kept), `about its thread, or for any agent: ${kept}`);
+    for (const left of ['Reading the cart totals.', 'Sam (human) asked Claude · Cart in thread "Cart"', 'Only the cart changes.', 'The header overlaps the footer.']) {
+      assert.ok(!owned.includes(left) && plain.includes(left), `another thread's chatter, a peer's tell on no file of its own, and a tell from outside its peers: ${left}`);
+    }
+    assert.match(owned, /\nCursor: \d+\n4 other events on the board left out: get_board or get_thread reads them\.(\n|$)/);
+    assert.doesNotMatch(plain, /left out/, 'a plain session reads every event');
+
+    // Its tool results count only what it reads.
+    store.postToThread(cart.id, 'Still on the totals.', cartOwner);
+    elsewhere('The header grows on tablets.');
+    assert.doesNotMatch(await read('get_thread', { thread_id: footer.id }), /Unread on this board/);
+    assert.match(await read('get_updates', { board_id: boardId, since: store.getBoard(boardId).seq - 2 }), /^No new activity for you\. Cursor: \d+\n2 other events on the board left out: get_board or get_thread reads them\./);
+    tell('The cart moves above the footer.', ['src/footer.css']);
+    assert.match(await read('get_thread', { thread_id: footer.id }), /Unread on this board: 1 update from others since you last checked \(latest: Claude · Cart told Router in thread "Cart"/);
+    assert.match(await callText('Codex', 'get_thread', { thread_id: footer.id }), /Unread on this board: 3 updates from others/);
+  });
+
   // core/roles.ts: a pairing session of its own, one for a page (a Sketchbook page, Files, or the board context). Pairing
   // as a new session names it after the page, none another holds; the person's request on any of its blocks, once kept,
   // makes its thread, and a note or a refused comment makes none; the terminal holding the coordinator is told to start

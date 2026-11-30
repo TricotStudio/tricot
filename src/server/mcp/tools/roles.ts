@@ -243,7 +243,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
       guide: {
         topic: 'orchestrating',
         text: [
-          "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files.",
+          "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files. The other owners it sent work to read it in their updates when it names a file their work touches, as you read theirs that name one of yours.",
           'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the agent that sent you this work, or, once it has been gone five minutes, the coordinator seen last; your first message names it.',
         ].join('\n'),
       },

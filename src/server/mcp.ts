@@ -142,6 +142,7 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     woken,
     ...(listenAt && { listenAt }),
     ...(!role && !woken && { lead }),
+    ...(role?.kind === 'orchestrator' && { owns: role.thread }),
   });
   // Its connection closed: a listener of its is told its session is gone
   // (server/listeners.ts), a Codex Tricot wakes is let go of (codexWake.ts),

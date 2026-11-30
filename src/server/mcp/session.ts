@@ -10,9 +10,10 @@ import { requestsDigest } from '../../core/requests';
 import { threadsDigest } from '../../core/threads';
 import { mentionsDigest } from '../../core/mentions';
 import { partAsks } from '../../core/parts';
-import { clip } from '../../core/format';
+import { clip, samePerson } from '../../core/format';
 import { eventsDigest } from '../../core/digest';
 import { concernsAgent } from '../../core/concerns';
+import { leftOutLine, ownerNews } from '../../core/ownerNews';
 import type { AgentKind, ListenTraits } from '../../core/agents/agent';
 import { agentOfMcpClient } from '../../core/agents/registry';
 import { BoardError, type Store } from '../../core/store';
@@ -73,6 +74,8 @@ export interface Connection {
   // As it sleeps by `tricot listen` on a board: takes the coordinator's role there (core/roles.ts), and says whether it
   // took it now, to be told so. None for a session that has a role, or that Tricot's terminal wakes.
   lead?(boardKey: string, extra: Extra): Promise<boolean>;
+  // The thread its session owns, an orchestrator's (core/roles.ts): its updates carry what is for it (ownersRead).
+  owns?: string;
 }
 
 // Whether a session sleeps between turns by `tricot listen`
@@ -199,6 +202,17 @@ function updatesPage(read: BoardEvent[], boardSeq: number): { events: BoardEvent
   const more = read.length > UPDATES_PAGE;
   const events = more ? read.slice(0, UPDATES_PAGE) : read;
   return { events, cursor: more ? events.at(-1)!.seq : boardSeq, more };
+}
+
+// The events a session reads, in its updates and in the Unread count its tool results carry, and those it leaves out:
+// in the session of a thread's owner (Connection.owns), what is for it (core/ownerNews.ts, #19), the files its work
+// changed taken from its steps and its helpers' (steps.ts); any other session reads them all.
+function ownersRead(owns: string | undefined, steps: Steps | undefined, name: () => string) {
+  return (board: Board, events: BoardEvent[]): { kept: BoardEvent[]; left: BoardEvent[] } => {
+    if (!owns) return { kept: events, left: [] };
+    const worked = (steps?.work(boardKey(board)) ?? []).filter((work) => work.thread === owns || samePerson(work.agent, name())).flatMap((work) => work.files);
+    return ownerNews(events, board, { name: name(), thread: owns, worked });
+  };
 }
 
 // The step a hook in the agent's harness sends for a Tricot call, in its words
@@ -335,18 +349,24 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     }
   };
 
+  const readable = ownersRead(connection.owns, options.steps, () => getActor().name);
+
   // A board's updates after a cursor, from events read up to one past a page:
   // the page, then what still waits on the agent. A wait (`waited`) adds that
   // nothing came, or nothing for it, and the ready work to hand out before
   // waiting again. What the session was told in full isn't told again (core/answering.ts).
   function updates(board: Board, since: number, waited?: Waited): string {
-    const { events, cursor, more } = updatesPage(visibleEvents(board, since), board.seq);
+    const read = readable(board, visibleEvents(board, since));
+    const { events, cursor, more } = updatesPage(read.kept, board.seq);
     if (more) pageEnd.set(boardKey(board), cursor);
     const viewer = getActor().name;
     const view = agentBoard(board, viewer);
     const kind = agent();
     told.begin();
-    const digest = eventsDigest(events, cursor, { board: view, viewer, shown: told, kind }, more, said);
+    // An owner's updates say how many events they left out up to their cursor: with those alone, nothing new is for it.
+    const left = read.left.filter((event) => event.seq <= cursor).length;
+    const listed = events.length || !left ? eventsDigest(events, cursor, { board: view, viewer, shown: told, kind }, more, said) : `No new activity for you. Cursor: ${cursor}`;
+    const digest = left ? `${listed}\n${leftOutLine(left)}` : listed;
     // A decision settled or a task finished: refresh the status, said once
     // for each, however often its event is read again (a part of the group that has the status).
     const reminded = standingReminded.get(boardKey(board)) ?? 0;
@@ -366,7 +386,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
       waited === undefined ? undefined : said.part('ready', view, viewer),
     ].filter(Boolean);
     const asleep = waited?.words === 'asleep' || waited?.words === 'act' || (waited?.said !== undefined && waited.seconds === 0);
-    const quiet = !waited || waited.heard || asleep ? '' : `\nNothing ${events.length ? 'new for you' : 'yet'} after ${waited.seconds}s; call again to keep waiting.`;
+    const quiet = !waited || waited.heard || asleep ? '' : `\nNothing ${events.length || left ? 'new for you' : 'yet'} after ${waited.seconds}s; call again to keep waiting.`;
     seeBoardComments(store, board, getActor(), events, said); // 👀 on what people wrote that reached it
     const words = waited?.said ?? (waited?.words ? (queued?.told ? CODEX_WAIT_WORDS : WAIT_WORDS)[waited.words] : undefined);
     return `${digest}${quiet}${pending.map((line) => `\n${line}`).join('')}${words ? `\n${words}` : ''}`;
@@ -666,7 +686,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
         return result;
       }
       const since = caughtUp.get(key)!;
-      const unreadEvents = visibleEvents(board, since);
+      const unreadEvents = readable(board, visibleEvents(board, since)).kept;
       const unread = unreadEvents.length;
       if (unread === 0) {
         catchUp(key, board.seq);
