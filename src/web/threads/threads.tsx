@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { saidMark, type SaidMark } from '../../core/agentTalk';
 import { inWindow } from '../../core/delivery';
 import { barPlaceholder, barSends, doorName } from '../../core/doors';
 import { agentOnFile, type OpenFile } from '../../core/fileThread';
@@ -942,6 +943,14 @@ export function footsOf(board: Board, thread: Thread | undefined, drawn: Drawn<T
 // little heavier to skim by; another person's message reads on the left too,
 // under their name, as an agent's does. Messages from one author in a row
 // (`prev`) sit close, as one turn; turns sit well apart (threads.css).
+//
+// What a thread's owner and its coordinator say to each other there, marked
+// (a tell, an ask or a steer, core/agentTalk.ts), reads as an aside to the
+// people's talk: smaller, in quieter ink, set in by a hairline, with a mark
+// by its author that says what it is in place of the arrow to whom ("Told
+// Claude"), and a tell's files under it as a count that opens. One the loop
+// guard held says it waits for the person, as its work does, until a person
+// writes in the thread after it.
 export function MessageRow(props: {
   board: Board;
   thread: Thread;
@@ -970,6 +979,8 @@ export function MessageRow(props: {
     Boolean(other && other.author.kind === message.author.kind && samePerson(other.author.name, message.author.name) && Math.abs(Date.parse(other.at) - Date.parse(message.at)) < TURN_MS);
   const cont = turn(prev);
   const who = mine ? ' is-mine' : message.author.kind === 'agent' ? ' is-agent' : ' is-person';
+  const mark = message.author.kind === 'agent' ? saidMark(message, after.some((m) => m.author.kind === 'human')) : undefined;
+  const aside = mark ? ` is-said${mark.waits ? ' is-held' : ''}` : '';
   const time = (
     <span className="thread-message-time" title={new Date(message.at).toLocaleString()}>
       {when(message.at)}
@@ -991,7 +1002,7 @@ export function MessageRow(props: {
   );
   const li = {
     id: draft ? undefined : commentAnchor(message.id),
-    className: `thread-message${who}${cont ? ' is-cont' : ''}${arriving ? ' is-arriving' : ''}${state}`,
+    className: `thread-message${who}${aside}${cont ? ' is-cont' : ''}${arriving ? ' is-arriving' : ''}${state}`,
     'data-at': message.at,
     'data-message': message.id,
     onAnimationEnd: (e: React.AnimationEvent<HTMLLIElement>) => e.currentTarget.classList.remove('is-flash'),
@@ -1023,7 +1034,7 @@ export function MessageRow(props: {
       <div className="thread-message-main">
         <div className="thread-message-head">
           <strong>{message.author.name}</strong>
-          <SaidTo board={board} said={message} />
+          {mark ? <SaidMarkChip mark={mark} by={message.author.name} /> : <SaidTo board={board} said={message} />}
           {message.lens && <MessageLensChip lens={message.lens} thread={thread} />}
           {time}
           <ViaSkill via={message.via} />
@@ -1031,6 +1042,7 @@ export function MessageRow(props: {
         </div>
         <div className="thread-prose">
           <CommentText comment={message} />
+          {mark && message.files?.length ? <ToldFiles files={message.files} /> : null}
         </div>
         {rest}
       </div>
@@ -1062,6 +1074,49 @@ function MessageLensChip({ lens, thread }: { lens: MessageLens; thread: Thread }
     <span className="thread-message-lens" title={`${words}, for this message alone${instead}.`}>
       <LensChip lens={lens}>^{lens.name}</LensChip>
     </span>
+  );
+}
+
+// What a marked message is, beside its author (core/agentTalk.ts saidMark): "Told Claude", "Asked Claude", "Steered
+// Claude · Diagrams", quiet, a long name cut short. Once the loop guard held it, that it waits for the person, with
+// the needs-you square, as its thread's work does, until someone writes there.
+function SaidMarkChip({ mark, by }: { mark: SaidMark; by: string }) {
+  const did = { tell: `${by} told ${mark.to} what it found`, ask: `${by} asked ${mark.to} a question`, steer: `${by} steered ${mark.to}'s work` }[mark.said];
+  return (
+    <>
+      <span className="said-as" title={`${did}: the agents' talk to each other, kept here for you to read.`}>
+        {mark.verb} {mark.to}
+      </span>
+      {mark.waits && (
+        <span className="said-held" title="The agents have gone back and forth here, so this waits for a person: the work needs you until someone writes in this thread.">
+          <span className="said-held-square" aria-hidden />
+          Waits for you
+        </span>
+      )}
+    </>
+  );
+}
+
+// The files a tell says its work touched (ThreadMessage.files): one by its path, more as a count that opens on them.
+function ToldFiles({ files }: { files: string[] }) {
+  if (files.length === 1) {
+    return (
+      <p className="said-files">
+        Touched <code>{files[0]}</code>
+      </p>
+    );
+  }
+  return (
+    <details className="said-files">
+      <summary>Touched {files.length} files</summary>
+      <ul>
+        {files.map((file) => (
+          <li key={file}>
+            <code>{file}</code>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

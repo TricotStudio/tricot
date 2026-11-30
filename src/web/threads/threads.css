@@ -508,6 +508,98 @@
   display: inline-flex;
   align-self: center;
 }
+
+/* What a thread's owner and its coordinator say to each other there, marked
+   (a tell, an ask or a steer: MessageRow): an aside to the people's talk,
+   which keeps the reading size and ink. Its words a size down, in muted ink,
+   set in by a hairline, its lead no heavier than the rest, its mentions with
+   no chip; its author's name
+   in muted ink, and beside it, in quiet words, what it is ("Told Claude"), a
+   long name cut short. A tell's files sit under its words, inside the
+   hairline: one path, or a count that opens on them. One the loop guard held
+   waits for the person until someone writes after it (.is-held): its words
+   take the reading ink back, its hairline
+   and the square by "Waits for you" the needs-you amber its work has. */
+.thread-message.is-said .thread-message-head strong {
+  color: var(--muted);
+}
+.thread-message.is-said .thread-prose {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.thread-message.is-said .thread-prose > .md > p:first-child {
+  font-weight: inherit;
+}
+/* The hairline ends with its words: no space under the last of them. */
+.thread-message.is-said .thread-prose > .md > :last-child {
+  margin-bottom: 0;
+}
+/* The agent it is said to, @-mentioned first, is named by the mark already:
+   its mentions keep their weight but lose the chip's blue. */
+.thread-message.is-said .md .mention {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+.thread-message.is-said.is-held .thread-message-head strong,
+.thread-message.is-said.is-held .thread-prose {
+  color: var(--text);
+}
+.thread-message.is-said.is-held .thread-prose {
+  border-left-color: var(--open);
+}
+.said-as {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.said-held {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--open-ink);
+  white-space: nowrap;
+}
+.said-held-square {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--open);
+}
+.said-files {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.said-files > summary {
+  width: fit-content;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+.said-files > summary:hover {
+  color: var(--text);
+}
+.said-files > ul {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.said-files code {
+  font-size: 11.5px;
+}
 .threads-intro {
   margin: 0;
   color: var(--muted);

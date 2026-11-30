@@ -11,9 +11,10 @@
 // one can send to the same place (a thread's messages, a card's comments, a
 // pin's comments).
 
+import { saidMark } from './agentTalk';
 import type { CardKindName } from './pins';
 import { shownTitle } from './threads';
-import type { Actor, Reaction, Thread } from './types';
+import type { Actor, Reaction, Thread, ThreadMessage } from './types';
 
 // A pinned part, by its pin and the part as it read when pinned, as a
 // comment on it quotes it (core/pins.ts partQuote): “the words”, Plan · box 1,
@@ -60,11 +61,26 @@ export interface ChatItem {
   at: string;
   reactions?: Reaction[];
   place: ChatPlace;
+  said?: string; // a marked message's words, as its head says them (saidWords)
 }
 
 // A thread's messages as items, oldest first: what the chat shows of a thread picked.
 export function threadChat(thread: Thread): ChatItem[] {
   const lens = thread.lens && thread.lens.name !== 'General' ? thread.lens.name : undefined;
   const place: ChatPlace = { kind: 'thread', id: thread.id, title: shownTitle(thread), ...(lens && { lens }) };
-  return thread.messages.map((message) => ({ key: `thread:${thread.id}:${message.id}`, id: message.id, author: message.author, body: message.body, at: message.at, ...(message.reactions?.length && { reactions: message.reactions }), place }));
+  const lastPerson = thread.messages.findLastIndex((m) => m.author.kind === 'human');
+  return thread.messages.map((message, i) => {
+    const said = saidWords(message, i < lastPerson);
+    return { key: `thread:${thread.id}:${message.id}`, id: message.id, author: message.author, body: message.body, at: message.at, ...(message.reactions?.length && { reactions: message.reactions }), place, ...(said && { said }) };
+  });
+}
+
+// What an agent said to another in a thread, marked (core/agentTalk.ts saidMark), as the head of its message says it:
+// "told Claude · 3 files", "steered Claude · Diagrams", and "waits for you" while the loop guard holds it, until a
+// person writes after it (`answered`).
+function saidWords(message: ThreadMessage, answered: boolean): string | undefined {
+  const mark = message.author.kind === 'agent' ? saidMark(message, answered) : undefined;
+  if (!mark) return undefined;
+  const files = message.files?.length ?? 0;
+  return [`${mark.verb.toLowerCase()} ${mark.to}`, files && `${files} file${files === 1 ? '' : 's'}`, mark.waits && 'waits for you'].filter(Boolean).join(' · ');
 }

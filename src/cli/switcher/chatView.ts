@@ -109,12 +109,15 @@ export function chatGeometry(cols: number, rows: number, foot = 0, shape: { besi
 }
 
 // The row that heads a message of a thread picked: who wrote it and when, cut
-// to `width`, as a thread's messages are headed: "Claude  agent · 2 min ago".
+// to `width`, as a thread's messages are headed: "Claude  agent · 2 min ago";
+// with what an agent said to another, marked: "Claude · Diagrams  agent ·
+// told Claude · 2 min ago".
 function headRow(item: ChatItem, width: number, me: string, now: number, sending: boolean, selected: boolean): Part[] {
   const mine = item.author.kind === 'human' && samePerson(item.author.name, me);
   const agent = item.author.kind === 'agent';
   const who: Part[] = [selected ? ['❯ ', BOLD] : ['  '], [mine ? 'You' : safe(item.author.name), BOLD]];
-  return cutParts([...who, [`  ${agent ? 'agent · ' : ''}${sending ? 'sending…' : ago(item.at, now)}`, DIM]], Math.max(1, width - 1));
+  const said = item.said ? `${safe(item.said)} · ` : '';
+  return cutParts([...who, [`  ${agent ? 'agent · ' : ''}${said}${sending ? 'sending…' : ago(item.at, now)}`, DIM]], Math.max(1, width - 1));
 }
 
 // An item's lines at `width`: an item of Home's conversation as homeView.ts
@@ -226,11 +229,11 @@ interface Kept {
 }
 
 const sameItem = (a: StreamItem, b: StreamItem): boolean =>
-  a === b || (a.body === b.body && a.sig === b.sig && Boolean(a.home) === Boolean(b.home) && JSON.stringify([a.author, a.place, a.reactions]) === JSON.stringify([b.author, b.place, b.reactions]));
+  a === b || (a.body === b.body && a.sig === b.sig && a.said === b.said && Boolean(a.home) === Boolean(b.home) && JSON.stringify([a.author, a.place, a.reactions]) === JSON.stringify([b.author, b.place, b.reactions]));
 
 // The stream's layout, kept from frame to frame: each item's lines, laid out
 // again only when something they show changes (its text, reactions, place,
-// author, what Home's conversation says of it, being chosen or on its way,
+// author, mark, what Home's conversation says of it, being chosen or on its way,
 // the time its head says), and all of them at another width or look.
 export class ChatLayout {
   private shape = '';

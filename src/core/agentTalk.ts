@@ -38,7 +38,7 @@
 // in the thread, and waking no one.
 
 import { listNames, samePerson } from './format';
-import type { Actor, SaidAs } from './types';
+import type { Actor, SaidAs, ThreadMessage } from './types';
 
 export const AGENT_LOOP_LIMIT = 4;
 
@@ -126,4 +126,27 @@ export function sentNote(said: Talk, agentsOf: AgentsOf): string | undefined {
     return `Agents have gone back and forth here ${said.held} times since a person last wrote, so it doesn't ask ${listNames(to)} or wake ${one ? 'it' : 'them'}. Wait for a person to write here before tagging ${one ? 'it' : 'them'} again.`;
   }
   return `${listNames(to)} ${one ? 'reads' : 'read'} it as asked of ${one ? 'it' : 'them'}; ${one ? 'its reply comes' : 'their replies come'} through your updates.`;
+}
+
+// A marked message as a thread draws it, the page's and the terminal's alike
+// (web/threads/threads.tsx MessageRow, cli/switcher/chatView.ts): what its
+// author did, said to the agent it @-mentions first ("Told Claude", "Asked
+// Claude", "Steered Claude · Diagrams"), and whether it waits for a person:
+// the loop guard held it and no person has written in the thread since
+// (`answered`), as the line at the foot says (loopAgents). Nothing for a
+// message that is not marked, nor for a mark this Tricot has no word for.
+export interface SaidMark {
+  said: SaidAs;
+  verb: string; // "Told"
+  to: string; // the agent it is said to
+  waits: boolean;
+}
+
+const SAID_VERBS: Record<SaidAs, string> = { tell: 'Told', ask: 'Asked', steer: 'Steered' };
+
+export function saidMark(message: Pick<ThreadMessage, 'said' | 'mentions' | 'held'>, answered = false): SaidMark | undefined {
+  const said = message.said;
+  const to = message.mentions?.[0];
+  if (!said || !Object.hasOwn(SAID_VERBS, said) || !to) return undefined;
+  return { said, verb: SAID_VERBS[said], to, waits: Boolean(message.held) && !answered };
 }
