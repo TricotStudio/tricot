@@ -28,6 +28,9 @@
 // - a request to refresh a card or sync the board context;
 // - the work of a thread it sent work or a person's message on to, done: the
 //   threads it is the parent of (lineage.ts), and their follow-ups.
+// A word that reaches it with its next call (a coordinator's steer to a
+// thread's owner, talkKinds.ts) concerns it until it has seen it, at the top
+// of a call's result: one it read while at work no longer wakes it.
 
 import { discussionAt, type Said } from './answering';
 import { eventCardsLeading, cardOf } from './cards';
@@ -38,6 +41,7 @@ import { parentOf, sentOnBy } from './lineage';
 import { eventComment, isAnswer, reactionIn } from './reactions';
 import { requestFor } from './requests';
 import { pairingThread } from './roles';
+import { nextCallAt, seenBy } from './talkKinds';
 import { isThreadEvent } from './threads';
 import type { Actor, Board, BoardEvent } from './types';
 
@@ -52,11 +56,13 @@ export function forReader(event: Pick<BoardEvent, 'forAgent' | 'mentions'>, read
 export const isAgent = (actor: Actor | undefined, agent: string) => actor?.kind === 'agent' && samePerson(actor.name, agent);
 
 // Whether an event concerns this agent (by name), as the list above says.
-// Never its own, one for another agent alone, or an agent's message the loop
-// guard holds (agentTalk.ts).
+// Never its own, one for another agent alone, an agent's message the loop
+// guard holds (agentTalk.ts), or a word for its next call it has seen.
 export function concernsAgent(event: BoardEvent, board: Board, agent: string): boolean {
   const me = (actor: Actor | undefined) => isAgent(actor, agent);
   if (me(event.actor) || event.held || !forReader(event, { kind: 'agent', name: agent })) return false;
+  const nextCall = nextCallAt(event, board);
+  if (nextCall && seenBy(nextCall, agent)) return false;
   const person = event.actor.kind === 'human';
   switch (event.type) {
     case 'comment_added':

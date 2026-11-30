@@ -84,6 +84,7 @@ const TRICOT = {
   reply_in_thread: 'Replying in the thread',
   start_thread: 'Starting a thread',
   route_to_thread: 'Sending work on to a thread',
+  steer_thread: 'Steering a thread',
   set_thread_status: 'Saying where the work stands',
   tell_coordinator: 'Telling the coordinator',
   ask_coordinator: 'Asking the coordinator',

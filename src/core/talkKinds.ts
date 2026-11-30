@@ -2,12 +2,13 @@
 // says up to the coordinator, a tell or an ask, and what the coordinator says down to it, a steer, each kept in the
 // thread as a marked message (ThreadMessage.said, core/agentTalk.ts). Every place that reads a marked message asks its
 // kind here and never compares its name: who may say it and to whom, and what it carries (store/threads.ts
-// postMarked); whether it waits on the agent it is for and what answers it (threads.ts agentAsking, the open work);
-// and the words the agents, the page and the terminal say of it. A plain table, not a registry a part fills, and it
-// imports nothing of Node's: the page reads it too.
+// postMarked, server/mcp/tools/roles.ts steer_thread); whether it waits on the agent it is for and what answers it
+// (threads.ts agentAsking, the open work); how it reaches that agent (server/mcp/steers.ts, #20); and the words the
+// agents, the page and the terminal say of it. A plain table, not a registry a part fills, and it imports nothing of
+// Node's: the page reads it too.
 
 import { samePerson } from './format';
-import type { SaidAs, ThreadMessage } from './types';
+import type { Board, BoardEvent, SaidAs, Thread, ThreadMessage } from './types';
 
 export interface TalkKind {
   key: SaidAs;
@@ -26,8 +27,10 @@ export interface TalkKind {
   answeredBy(later: Pick<ThreadMessage, 'author'>, said: Pick<ThreadMessage, 'mentions'>): boolean;
   // What it keeps besides its text: `files`, the files the work it tells of touches.
   carries: { files?: true };
-  // How it reaches the agent it is for: as an @-mention of it, which wakes it, or with that agent's next call. A
-  // steer's next-call delivery comes with T43: until then every kind reaches its agent as an @-mention.
+  // How it reaches the agent it is for: as an @-mention of it, which wakes it, or with that agent's next call, at the
+  // top of the result of whatever Tricot call it makes next (server/mcp/steers.ts), which marks it seen with the
+  // agent's 👀 (`seenBy`). One it has seen waits on it no longer, nor wakes it (`mayWait`, concerns.ts, server/wakes.ts);
+  // one it hasn't seen when its turn ends wakes it as an @-mention does.
   delivery: 'mention' | 'next-call';
   words: {
     a: string; // what it is called: "a tell"
@@ -104,10 +107,34 @@ export function stillAsks(messages: readonly ThreadMessage[], i: number): boolea
   return true;
 }
 
-// Whether a thread's message `i` may wait on an agent it @-mentions, as any mention does (mentions.ts waitingMention):
-// every message but the agents' talk that asks nothing of the agent it is for (a tell, read once as told), or whose
-// question has been answered.
-export function mayWait(messages: readonly ThreadMessage[], i: number): boolean {
+// Whether a thread's message `i` may wait on an agent it @-mentions (`agent`, when the reader is one), as any mention
+// does (mentions.ts waitingMention): every message but the agents' talk that asks nothing of the agent it is for (a
+// tell, read once as told), whose question has been answered, or that reached that agent with its next call (a steer
+// it has seen).
+export function mayWait(messages: readonly ThreadMessage[], i: number, agent?: string): boolean {
   const kind = talkOf(messages[i]);
-  return !kind || (kind.waits && (!kind.asks || stillAsks(messages, i)));
+  return !kind || (kind.waits && (!kind.asks || stillAsks(messages, i)) && !(agent !== undefined && seenBy(messages[i], agent)));
+}
+
+// Whether a message of a kind delivered with its agent's next call (`delivery`) has reached this agent: it left a
+// reaction on it, its 👀 as the call's result opened with it (server/mcp/steers.ts). Never for any other message.
+export function seenBy(message: Pick<ThreadMessage, 'said' | 'reactions'>, agent: string): boolean {
+  return talkOf(message)?.delivery === 'next-call' && Boolean(message.reactions?.some((r) => r.by.kind === 'agent' && samePerson(r.by.name, agent)));
+}
+
+// What a thread holds for this agent to read at the top of its next call, oldest first: the messages of a kind
+// delivered so that another agent said to it (it is the one they @-mention first), that the loop guard didn't hold,
+// which reads as news, and that it hasn't seen.
+export function nextCallFor(thread: Pick<Thread, 'messages'>, agent: string): ThreadMessage[] {
+  return thread.messages.filter(
+    (m) => talkOf(m)?.delivery === 'next-call' && !m.held && !samePerson(m.author.name, agent) && m.mentions?.[0] !== undefined && samePerson(m.mentions[0], agent) && !seenBy(m, agent),
+  );
+}
+
+// The message a thread's event posted, when it is of a kind delivered with its agent's next call: one whose agent has
+// seen it concerns it no longer (concerns.ts), so a wake weighs it again each time (server/wakes.ts dueFor).
+export function nextCallAt(event: Pick<BoardEvent, 'type' | 'itemId' | 'commentId'>, board: Pick<Board, 'threads'>): ThreadMessage | undefined {
+  if (event.type !== 'thread_replied' || !event.commentId) return undefined;
+  const message = board.threads?.find((t) => t.id === event.itemId)?.messages.find((m) => m.id === event.commentId);
+  return message && talkOf(message)?.delivery === 'next-call' ? message : undefined;
 }

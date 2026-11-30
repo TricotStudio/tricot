@@ -4,15 +4,18 @@
 // for it: the latest event after its record's `since` that concerns it
 // (core/concerns.ts), as it would read it (mcp/backlog.ts eventVisibleTo),
 // not its own. A read doesn't consume it: only the end of a turn after
-// reading, or a wake that started a turn, moves `since` on.
+// reading, or a wake that started a turn, moves `since` on. A word for its
+// next call it has seen while at work (a steer, core/talkKinds.ts) is the one
+// exception: it is no longer due (dueFor).
 import { concernsAgent } from '../core/concerns';
 import { samePerson } from '../core/format';
 import { CLOSE_AFTER_DELETE_MS, launchesOn, ownedThreadOf, QUIET_CLOSE_MS, type Launch, type OwnerNow } from '../core/roles';
 import type { Store } from '../core/store';
+import { nextCallAt } from '../core/talkKinds';
 import { boardKey, type Board } from '../core/types';
 import { eventVisibleTo } from './mcp/backlog';
 import type { Presence } from './presence';
-import type { SleeperView } from './sleepers';
+import type { DueRead, SleeperView } from './sleepers';
 
 export interface HeldAgent {
   name: string;
@@ -43,15 +46,24 @@ export interface WakesReply {
 
 // `read`: what was read for it before (its record's), read on from where it
 // ended, for as long as `since` stands. Each event is weighed once, as it is
-// first read, against the board then.
-export function dueFor(store: Store, board: Board, name: string, since: number, read?: { since: number; scanned: number; due?: number }): { since: number; scanned: number; due?: number } {
-  const from = read?.since === since ? read : { since, scanned: since };
-  const next = { ...from };
-  for (const event of store.eventsSince(board.id, from.scanned, { kind: 'agent', name })) {
-    if (eventVisibleTo(board, event, name) && concernsAgent(event, board, name)) next.due = event.seq;
-    next.scanned = event.seq;
+// first read, against the board then; but a word for its next call, which no
+// longer concerns it once it has seen it at the top of a call's result while
+// at work (core/talkKinds.ts), is weighed again each time, so a steer it read
+// before its turn ended doesn't wake it.
+export function dueFor(store: Store, board: Board, name: string, since: number, read?: DueRead): DueRead {
+  const from: DueRead = read?.since === since ? read : { since, scanned: since };
+  let { scanned, found } = from;
+  const nextCalls = [...(from.nextCalls ?? [])];
+  for (const event of store.eventsSince(board.id, scanned, { kind: 'agent', name })) {
+    if (eventVisibleTo(board, event, name) && concernsAgent(event, board, name)) {
+      if (nextCallAt(event, board)) nextCalls.push(event);
+      else found = event.seq;
+    }
+    scanned = event.seq;
   }
-  return next;
+  const unseen = nextCalls.filter((event) => concernsAgent(event, board, name));
+  const due = Math.max(found ?? -1, unseen.at(-1)?.seq ?? -1);
+  return { since, scanned, ...(found !== undefined && { found }), ...(unseen.length && { nextCalls: unseen }), ...(due >= 0 && { due }) };
 }
 
 export function heldBy(store: Store, presence: Presence, board: Board, holder: string, views: SleeperView[], gone: string[], now = Date.now()): WakesReply {

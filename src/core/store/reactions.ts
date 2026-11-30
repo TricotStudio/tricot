@@ -124,6 +124,24 @@ export class Reactions {
     return seen;
   }
 
+  // An agent's 👀 on messages of a thread its session put in front of it by id (the words for its next call that open
+  // a call's result in a thread owner's session, server/mcp/steers.ts), as quietly as seeComments: once each, and
+  // nothing logged.
+  seeMessages(threadId: string, viewer: Actor, ids: readonly string[]): number {
+    if (viewer.kind !== 'agent') return 0;
+    const { board, thread } = this.repo.getThread(threadId);
+    if (board.archived) return 0;
+    const now = new Date().toISOString();
+    let seen = 0;
+    for (const message of thread.messages) {
+      if (!ids.includes(message.id) || sameActor(message.author, viewer) || reactedBy(message, viewer.name)) continue;
+      setReaction(message, '👀', viewer, true, now);
+      seen++;
+    }
+    if (seen) this.repo.alsoSave(board, {});
+    return seen;
+  }
+
   private find(place: ReactionPlace): Found {
     if ('threadId' in place) {
       const { board, thread } = this.repo.getThread(place.threadId);

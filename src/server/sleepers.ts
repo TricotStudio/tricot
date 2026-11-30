@@ -36,6 +36,8 @@
 //
 // Like presence, it lives in memory alone.
 
+import type { BoardEvent } from '../core/types';
+
 export const REACHABLE_MS = 20_000; // a terminal says it holds its agents every few seconds; one not heard from for this long has gone
 const FORGET_MS = 60 * 60_000; // a record whose hold lapsed this long ago is forgotten
 const MAX_SLEEPERS = 200; // records kept at once, across every board
@@ -59,10 +61,23 @@ export interface Sleeper {
   since: number;
   at: number; // when it last fell asleep or was given something to do
   stuck?: boolean;
-  // What server/wakes.ts read of the board for it last: from `since` up to
-  // `scanned`, and the latest event that concerns it there, so the next
-  // report reads only what came since.
-  read?: { since: number; scanned: number; due?: number };
+  // What server/wakes.ts read of the board for it last, so the next report
+  // reads only what came since (DueRead).
+  read?: DueRead;
+}
+
+// What server/wakes.ts read of the board for an agent: from `since` up to
+// `scanned`, the latest event there that concerns it besides a word for its
+// next call (`found`), weighed once, as it was first read; the words for its
+// next call there that it hadn't seen (`nextCalls`: a coordinator's steers,
+// core/talkKinds.ts), weighed again each time, as one it has seen since no
+// longer concerns it; and the latest of them all (`due`).
+export interface DueRead {
+  since: number;
+  scanned: number;
+  due?: number;
+  found?: number;
+  nextCalls?: BoardEvent[];
 }
 
 export class Sleepers {

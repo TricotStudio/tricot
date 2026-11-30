@@ -2,14 +2,14 @@ import { z } from 'zod';
 import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
-import { orchestratorName, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from '../../../core/roles';
+import { inConversation, orchestratorName, pairingThread, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from '../../../core/roles';
 import { parentOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
 import { fields } from '../../../core/schemas/fields';
 import { TALK_KINDS, type TalkKind } from '../../../core/talkKinds';
 import { openWorkDigest } from '../../../core/threads';
 import { boardKey, type Actor, type Thread, type ThreadStatus } from '../../../core/types';
-import { answeringCoordinator } from '../../../core/whoAnswers';
+import { answeringCoordinator, maySay } from '../../../core/whoAnswers';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolGroup } from '../toolGroups';
 import type { Phrasing } from '../words';
@@ -62,13 +62,13 @@ export function roleGroup(role: SessionRole): ToolGroup {
     ? {
         id: 'coordinator',
         tools: coordinatorTools,
-        topics: { coordinating: 'being the coordinator: answering the chat bar, sending work on to threads and their owners' },
+        topics: { coordinating: 'being the coordinator: answering the chat bar, sending work on to threads and steering their owners' },
         after: 'start_thread',
         instructions: () => [
           {
             name: 'coordinator',
             before: 'neutral',
-            text: "This session is the board's coordinator, over any role below: answer a quick question in place, send work and follow-ups of a thread on with route_to_thread, and never do the work yourself. read_guide coordinating says how.",
+            text: "This session is the board's coordinator, over any role below: answer a quick question in place, send work and follow-ups of a thread on with route_to_thread, steer an owner or answer its ask with steer_thread, and never do the work yourself. read_guide coordinating says how.",
           },
           ROLE_BOARD,
         ],
@@ -185,6 +185,45 @@ function coordinatorTools({ store, getActor, options }: ToolContext): Tool[] {
         );
       },
     }),
+    defineTool({
+      name: 'steer_thread',
+      title: 'Steer a thread',
+      description:
+        "Steer the agent that owns a thread's work with your own word (what another thread settled, a change of plan, files to keep off), or answer what it asked you. Kept in its thread; it reads it at the top of its next Tricot call, or is woken for it once its turn ends.",
+      guide: {
+        topic: 'coordinating',
+        text: [
+          "Steer a thread's owner when you know something its work needs and it can't see: what another thread settled or is changing, a change of plan, files another owner is in. Answer what an owner asks you (ask_coordinator) the same way, never with reply_in_thread. A person's follow-up is theirs to say: send it on with route_to_thread.",
+          "Keep a steer to a few sentences: what to do, and why. Its owner reads it at the top of its next Tricot call while it works, and is woken for it only if its turn ends first. What people said in the thread outweighs it: where the two disagree, the owner follows them and asks them.",
+        ].join('\n'),
+      },
+      schema: {
+        thread_id: z.string().describe("The thread whose owner you steer, from get_board's Threads"),
+        body: fields.message.describe('The steer, or the answer to what its owner asked, in Markdown and a few sentences'),
+      },
+      handler: async ({ thread_id, body }) => {
+        const actor = getActor();
+        const steer = TALK_KINDS.steer;
+        const { board, thread } = store.getThread(thread_id);
+        const where = `Thread "${clip(thread.title, 80)}"`;
+        if (!thread.owner) throw new BoardError(`${where} has no owner to steer: write there with reply_in_thread.`);
+        if (inConversation(thread)) throw new BoardError(`${where} is a quick question of the board's conversation, not work: answer it there with reply_in_thread.`);
+        if (samePerson(thread.owner, actor.name)) throw new BoardError(`${where} is yours: a steer is for another agent that owns a thread's work.`);
+        if (pairingThread(thread)) throw new BoardError(`${where} is ${thread.startedBy.name}'s pairing with ${thread.owner}, which answers them alone: leave it to them.`);
+        // Only its coordinator steers it (core/talkKinds.ts `from`): its parent, or the coordinator standing in for it
+        // while that is gone (core/whoAnswers.ts maySay), as its owner tells and asks that one.
+        const present = options.presence?.list(boardKey(board)) ?? [];
+        if (!maySay(steer, board, thread, actor.name, present)) {
+          const parent = parentOf(board, thread);
+          const who = answeringCoordinator(board, thread, present) ?? (parent?.kind === 'agent' ? parent.name : undefined);
+          throw new BoardError(who ? `${where} is ${who}'s to steer, as the coordinator its owner tells and asks: leave it to ${who}.` : `${where} is steered by the coordinator that sent it its work, not you.`);
+        }
+        const posted = store.postMarked(thread_id, body, actor, { said: steer.key, for: thread.owner });
+        const held = posted.messages.at(-1)?.held;
+        if (held) return text(`Kept in thread "${clip(posted.title, 80)}", but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`);
+        return text(`Steered ${thread.owner} in thread "${clip(posted.title, 80)}": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`);
+      },
+    }),
   ];
 }
 
@@ -263,6 +302,7 @@ function orchestratorTools({ store, getActor, options }: ToolContext, thread: st
         text: [
           "Ask your coordinator, the agent that sent you this work, what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
           "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask people there if the work waits on it.",
+          "The answer comes as a steer, as does any word of your coordinator's on your work: it opens the result of your next Tricot call, or wakes you if your turn has ended. Act on it as you go. Where a steer and what a person said in the thread disagree, follow the person: say in the thread where the two disagree, and ask them.",
         ].join('\n'),
       },
       schema: {

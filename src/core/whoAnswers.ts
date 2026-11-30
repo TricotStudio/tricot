@@ -15,7 +15,8 @@
 //    particular: the words say "agents", and what is sent goes to any agent.
 // What a thread's owner tells or asks its coordinator has a rule of its own
 // (answeringCoordinator): the thread's parent, the agent that sent it its
-// work (lineage.ts), else the coordinator seen last.
+// work (lineage.ts), else the coordinator seen last, which is also the one
+// that may steer its owner (maySay).
 // `pick` is for pairing, which needs one agent: with several, the most
 // reachable (listening, then asleep, then working), the one this browser
 // last chose breaking a tie; with none on the board, the one named, else
@@ -31,6 +32,7 @@ import { samePerson } from './format';
 import type { HeldLaunch } from './roles';
 import { parentOf, type Placed } from './lineage';
 import { boardAgents } from './mentions';
+import type { TalkKind } from './talkKinds';
 import type { Board } from './types';
 
 // An agent the board has, and where it is now: as presence has it while it
@@ -86,6 +88,20 @@ export function answeringCoordinator(board: Pick<Board, 'threads'>, thread: Plac
   const other = (name: string) => !thread.owner || !samePerson(name, thread.owner);
   const here = parent && other(parent.name) ? present.find((a) => samePerson(a.name, parent.name)) : undefined;
   return here?.name ?? coordinatorsOf(present).find(other);
+}
+
+// Whether an agent may say a kind of the agents' talk in a thread an agent owns (talkKinds.ts `from`): one its owner
+// says, its owner; one its parent says (a steer, #27), the agent that sent it its work (lineage.ts parentOf), or, while
+// that is gone from the board, the coordinator that stands in for it, whom its owner tells and asks
+// (answeringCoordinator). Never any other coordinator, and no agent at all where its parent is a person, as a pairing
+// session's is.
+export function maySay(kind: Pick<TalkKind, 'from'>, board: Pick<Board, 'threads'>, thread: Placed, name: string, present: readonly AgentHereNow[]): boolean {
+  if (kind.from === 'owner') return Boolean(thread.owner && samePerson(thread.owner, name));
+  const parent = parentOf(board, thread);
+  if (parent?.kind === 'person') return false;
+  if (parent && samePerson(parent.name, name)) return true;
+  const standIn = answeringCoordinator(board, thread, present);
+  return Boolean(standIn && samePerson(standIn, name));
 }
 
 // The agent a thing names, spelled as presence has it, while it is on the

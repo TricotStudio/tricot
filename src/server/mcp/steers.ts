@@ -1,0 +1,47 @@
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { Shown } from '../../core/answering';
+import type { Store } from '../../core/store';
+import { nextCallFor } from '../../core/talkKinds';
+import { steersNotice } from '../../core/threads';
+import type { Actor } from '../../core/types';
+
+// A coordinator's steers to a thread's owner, as its session delivers them (core/agentTalk.ts, #20): each word of a kind
+// delivered with the owner's next call (core/talkKinds.ts `delivery`) that it hasn't seen opens the result of its next
+// Tricot call, whatever the call, whole, with who said it and that a person's word in the thread wins over it (#23).
+// Once shown it counts as seen: its 👀 on it, kept on the board, so it holds across calls and sessions, and a steer seen
+// while at work no longer wakes it (core/concerns.ts, server/wakes.ts). Only a session that owns a thread
+// (`owns`, Connection.owns: an orchestrator's, as its MCP address names it) is steered so; any other's calls go as they
+// are.
+//
+// What the call itself says of a steer it opens with (get_updates, get_board) says only that it has seen it
+// (core/threads.ts steeredYou). It is marked seen only once the call has answered, so a wait that ends its turn still
+// counts it as new and says to act on it first (mcp/session.ts listen).
+//
+// A call one of the owner's subagents makes comes through the same session, so a steer it opens counts as seen by the
+// owner: nothing in the call says which of them made it.
+export function steersFirst(store: Store, getActor: () => Actor, owns: string | undefined, told: Shown): (call: () => Promise<CallToolResult>) => Promise<CallToolResult> {
+  if (!owns) return (call) => call();
+  // The steers its owner hasn't seen, and how they read; none once its thread is gone.
+  const pending = (): { ids: string[]; notice: string } | undefined => {
+    const owner = getActor().name;
+    try {
+      const { board, thread } = store.getThread(owns);
+      const steers = nextCallFor(thread, owner);
+      return steers.length ? { ids: steers.map((s) => s.id), notice: steersNotice(board, thread, steers, owner) } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return async (call) => {
+    const steers = pending();
+    for (const id of steers?.ids ?? []) told.read(id);
+    const result = await call();
+    if (!steers) return result;
+    try {
+      store.seeMessages(owns, getActor(), steers.ids);
+    } catch {
+      // Its thread went while the call ran: shown all the same.
+    }
+    return { ...result, content: [{ type: 'text' as const, text: steers.notice }, ...result.content] };
+  };
+}

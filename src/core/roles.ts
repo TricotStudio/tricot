@@ -70,6 +70,7 @@
 import { samePerson } from './format';
 import type { Actor, Board, Thread, ThreadStatus } from './types';
 import { parentOf } from './lineage';
+import { mayWait } from './talkKinds';
 import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
 
 export type SessionRole = { kind: 'coordinator' } | { kind: 'orchestrator' | 'pairing'; thread: string };
@@ -268,8 +269,9 @@ export interface Launch {
 // Whether a word in a thread an agent owns waits for its owner: a message after the owner's own last one that is for
 // it, as delivery.ts meantFor reads one (a person's or another agent's, such as a coordinator sending a person's
 // follow-up on, that @-mentions nobody or the owner, and that the loop guard didn't hold), once the owner has come to
-// the thread: it wrote there, or its work waits on people or for review. New work its owner never came to waits its
-// turn instead, as does a pairing session's first request. Done work waits for no one: a person's word sets it back to
+// the thread: it wrote there, or its work waits on people or for review. A coordinator's steer it has seen, at the top
+// of a call's result, waits for it no longer (talkKinds.ts mayWait). New work its owner never came to waits its turn
+// instead, as does a pairing session's first request. Done work waits for no one: a person's word sets it back to
 // work, so what is left after its owner there is the summary it was closed with.
 export function askedOwner(thread: Pick<Thread, 'owner' | 'status' | 'messages'>): boolean {
   const owner = thread.owner;
@@ -277,7 +279,9 @@ export function askedOwner(thread: Pick<Thread, 'owner' | 'status' | 'messages'>
   const isOwner = (author: Actor) => author.kind === 'agent' && samePerson(author.name, owner);
   const last = thread.messages.findLastIndex((m) => isOwner(m.author));
   if (last < 0 && thread.status === 'working') return false;
-  return thread.messages.slice(last + 1).some((m) => !isOwner(m.author) && !m.held && (!m.mentions?.length || m.mentions.some((name) => samePerson(name, owner))));
+  return thread.messages.some(
+    (m, i) => i > last && !isOwner(m.author) && !m.held && mayWait(thread.messages, i, owner) && (!m.mentions?.length || m.mentions.some((name) => samePerson(name, owner))),
+  );
 }
 
 // The threads of a board whose owner no one answers for (`answering`: none of its name on the board), with an agent

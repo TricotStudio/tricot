@@ -312,6 +312,8 @@ export class Store {
   react(place: ReactionPlace, input: ReactionInput, actor: Actor): Reacted { return this.reactions.react(place, input, actor); }
   // An agent's 👀 on what people wrote that its get_board or updates (`events`) put in front of it.
   seeComments(boardId: string, viewer: Actor, events?: BoardEvent[], accept?: Parameters<Reactions['seeComments']>[3]): number { return this.reactions.seeComments(boardId, viewer, events, accept); }
+  // An agent's 👀 on messages of a thread its session showed it by id: the words for a thread owner's next call (core/talkKinds.ts).
+  seeMessages(threadId: string, viewer: Actor, ids: readonly string[]): number { return this.reactions.seeMessages(threadId, viewer, ids); }
   // The Sketchbook's pages: a canvas each, made and renamed by people and agents, arranged and deleted by people.
   getPage(pageId: string): { board: Board; page: ScratchPage } { return this.repo.getPage(pageId); }
   addPage(boardId: string, title: string, actor: Actor, made?: { tool?: string; asked?: string }): ScratchPage { return this.scratchPad.addPage(boardId, title, actor, made); }

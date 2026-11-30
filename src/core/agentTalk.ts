@@ -37,6 +37,18 @@
 // threadEventLine). With no coordinator on the board it is for no one: kept
 // in the thread, and waking no one.
 //
+// A coordinator steers the owner with steer_thread, which is also how it
+// answers an ask (server/mcp/tools/roles.ts): the thread's parent, the agent
+// that sent it its work (lineage.ts), or the coordinator standing in for it
+// while it is gone (whoAnswers.ts maySay). The owner's session puts each
+// steer it hasn't seen at the top of its next Tricot call's result, whatever
+// the call (server/mcp/steers.ts), and leaves its 👀 on it, kept on the
+// board: a steer its owner has seen no longer waits on it or wakes it
+// (talkKinds.ts mayWait, concerns.ts, server/wakes.ts dueFor, roles.ts
+// askedOwner). One it hasn't seen wakes it as any word for it does, once its
+// turn ends. Where a steer and what a person said in the thread disagree,
+// the person's word wins (threads.ts STEER_RULE).
+//
 // What each kind means, and the words said of it, is one table
 // (talkKinds.ts), which every reader of a marked message asks.
 

@@ -35,6 +35,7 @@ import type { ToolGroups } from './toolGroups';
 import type { Sayer } from '../../core/words';
 import { Phrases } from './words';
 import { agentBoard, cardVisible, eventVisibleTo, hiddenBacklogTarget, seeBoardComments } from './backlog';
+import { steersFirst } from './steers';
 
 // The longest one wait lasts (wait_for_updates, or then_wait after a reply).
 // An idle agent wakes about this often, and each wake is a whole model turn
@@ -325,6 +326,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // How far its updates have reminded it to refresh the status, by board key.
   const standingReminded = new Map<string, number>();
   const told = new Shown();
+  const steered = steersFirst(store, getActor, connection.owns, told);
   const agent = () => agentOfMcpClient(connection.clientName());
   // A Codex connected on its own is woken in its own session: its waits end its turn while Tricot holds it.
   const queued = options.codexWakes?.session(connection, getActor);
@@ -704,5 +706,5 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     listener.close();
     queued?.close();
   };
-  return { told, skillsReported: false, updates, agent, listen, handle, woken: Boolean(connection.woken), close };
+  return { told, skillsReported: false, updates, agent, listen, handle: (tool, args, extra) => steered(() => handle(tool, args, extra)), woken: Boolean(connection.woken), close };
 }

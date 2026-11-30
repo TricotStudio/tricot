@@ -309,6 +309,8 @@ function named(thread: Thread): string {
 }
 
 const reply = (thread: Thread) => `reply_in_thread(thread_id: ${thread.id})`;
+// How a coordinator answers what a thread's owner asks it (talkKinds.ts): with a steer.
+const steer = (thread: Thread) => `steer_thread(thread_id: ${thread.id})`;
 
 // What a message says once its opening mentions are taken off, a tag on one
 // with them (agentTags.ts), quoted: for agents other than those it asks.
@@ -354,12 +356,34 @@ function generalNote(thread: Thread, told?: Told): string | undefined {
 
 // "asked you in thread …: "…". Reply with …", or for a skill request, "asks you
 // to run /review in thread …: "args". Run it, then reply with …"; with what a
-// tag asks of it (`kind`: which agent it is, mentions.ts taggedAsk).
+// tag asks of it (`kind`: which agent it is, mentions.ts taggedAsk). What a
+// thread's owner asks its coordinator (talkKinds.ts `asks`) is answered with a
+// steer.
 function askedYou(board: Board, thread: Thread, message: ThreadMessage, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string {
   const { quoted, ask } = heard(board, message, viewer, shown, kind);
   const lens = messageLensLine(thread, message);
   if (asksYouToRun(message.skill, viewer)) return `${asksToRun(message.skill, viewer, `in ${named(thread)}`, reply(thread), 'get_thread')}${ask}${through(board, thread, viewer, shown, told)}${lens}`;
-  return `asked you in ${named(thread)}${quoted}.${ask} Reply with ${reply(thread)}.${through(board, thread, viewer, shown, told)}${lens}`;
+  const answer = talkOf(message)?.asks ? steer(thread) : reply(thread);
+  return `asked you in ${named(thread)}${quoted}.${ask} Reply with ${answer}.${through(board, thread, viewer, shown, told)}${lens}`;
+}
+
+// What the owner of a thread is told of a steer, after it, and once over the steers at the top of a result: that a
+// person's word in the thread wins over it (agentTalk.ts, #23).
+export const STEER_RULE = 'Where a steer and what a person said in the thread disagree, follow the person: say in the thread where the two disagree, and ask them.';
+
+// A word for an agent's next call (a coordinator's steer, talkKinds.ts), as the owner it is for reads it in its
+// updates: whole, then what to do with it; or, for one its session has read (at the top of a call's result,
+// server/mcp/steers.ts), that it has.
+function steeredYou(board: Board, thread: Thread, message: ThreadMessage, talk: TalkKind, viewer: string | undefined, shown?: Shown): string {
+  const read = shown?.hasRead(message.id);
+  return `${talk.words.did} you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${read ? '' : ` Act on it as you go. ${STEER_RULE}`}`;
+}
+
+// The words for its next call that its owner hasn't seen, as they open a call's result in its session
+// (server/mcp/steers.ts): each whole, after the coordinator that said it, then what to do with them, once.
+export function steersNotice(board: Board, thread: Thread, steers: readonly ThreadMessage[], viewer: string): string {
+  const lines = steers.map((message) => `${message.author.name} (coordinator) ${talkOf(message)!.words.did} you in ${named(thread)}${heard(board, message, viewer, undefined).quoted}.`);
+  return [...lines, `Act on ${steers.length === 1 ? 'it' : 'them'} as you go. ${STEER_RULE}`].join('\n');
 }
 
 function forAnyAgent(board: Board, thread: Thread, message: ThreadMessage, viewer: string | undefined, shown?: Shown, told?: Told): string {
@@ -378,7 +402,15 @@ export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind
     const waiting = threadWaiting(board, thread);
     const fromAgent = viewer ? agentAsking(board, thread, viewer) : undefined;
     const withContext = (message: ThreadMessage, line: string) => [[line, ...context(board, thread, message, viewer, shown, told)].join('\n')];
-    const agentLine = fromAgent && fromAgent !== waiting?.message && !shown?.inThisResult(fromAgent.id) ? withContext(fromAgent, `${fromAgent.author.name} ${askedYou(board, thread, fromAgent, viewer, shown, kind, told)}`) : [];
+    // A word for its next call that opened this call's result is said there alone (server/mcp/steers.ts).
+    const talk = fromAgent && talkOf(fromAgent);
+    const nextCall = talk?.delivery === 'next-call' ? talk : undefined;
+    const agentLine =
+      fromAgent && fromAgent !== waiting?.message && !shown?.inThisResult(fromAgent.id) && !(nextCall && shown?.hasRead(fromAgent.id))
+        ? nextCall
+          ? [`${fromAgent.author.name} ${steeredYou(board, thread, fromAgent, nextCall, viewer, shown)}`]
+          : withContext(fromAgent, `${fromAgent.author.name} ${askedYou(board, thread, fromAgent, viewer, shown, kind, told)}`)
+        : [];
     if (!waiting || shown?.inThisResult(waiting.message.id)) return agentLine;
     const { message, agents } = waiting;
     const by = message.author.name;
@@ -392,10 +424,11 @@ export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind
 // Another agent's latest message in a thread that @-mentions this one and
 // waits on it: nothing from it there since, no 👍 or 👎 of its on it, and not
 // held by the loop guard (agentTalk.ts). Of the agents' talk, a tell asks
-// nothing: it is read once, as told (threadEventLine); and an ask waits on no
-// one once answered, by the agent it was asked of or a person (talkKinds.ts).
+// nothing: it is read once, as told (threadEventLine); an ask waits on no one
+// once answered, by the agent it was asked of or a person; and a steer waits
+// on its owner no longer once it has seen it (talkKinds.ts).
 export function agentAsking(board: Board, thread: Thread, viewer: string): ThreadMessage | undefined {
-  const message = waitingMention(thread.messages.filter((m, i) => samePerson(m.author.name, viewer) || mayWait(thread.messages, i)), viewer);
+  const message = waitingMention(thread.messages.filter((m, i) => samePerson(m.author.name, viewer) || mayWait(thread.messages, i, viewer)), viewer);
   if (!message || message.author.kind !== 'agent') return undefined;
   return agentsIn(board, message.mentions).some((a) => samePerson(a, viewer)) ? message : undefined;
 }
@@ -422,8 +455,10 @@ function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMes
 // A message for it comes whole, with what its session (`shown`) needs to
 // answer it (answering.ts), and what a tag asks of it (`kind`: which agent it is).
 // The agents' talk that waits on no one (a tell, talkKinds.ts) reads as told
-// to the agent it is for, asking no reply, and every agent it is not for reads
-// a marked message as news (agentTalk.ts).
+// to the agent it is for, asking no reply; what asks a question as asked of it,
+// answered with a steer; a word for its next call (a steer) as what it is to
+// act on; and every agent it is not for reads a marked message as news
+// (agentTalk.ts).
 export function threadEventLine(event: BoardEvent, board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
   const thread = isThreadEvent(event) ? board.threads?.find((t) => t.id === event.itemId) : undefined;
   if (!thread) return undefined;
@@ -440,6 +475,7 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
   if (address.to === 'you' && message.held) return `${lead} ${talk ? talk.words.did : 'mentioned'} you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
   const withContext = (line: string) => [line, ...context(board, thread, message, viewer, shown, told)].join('\n');
   if (address.to === 'you' && talk && !talk.waits) return `${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`;
+  if (address.to === 'you' && talk?.delivery === 'next-call') return `${lead} ${steeredYou(board, thread, message, talk, viewer, shown)}`;
   if (address.to === 'you') return withContext(`${lead} ${askedYou(board, thread, message, viewer, shown, kind, told)}`);
   if (event.actor.kind !== 'human' || threadWaiting(board, thread)?.message !== message) return undefined;
   const wrote = event.type === 'thread_started' ? 'started' : 'wrote in';
@@ -564,7 +600,7 @@ export function openWorkDigest(board: Board, viewer?: string): string | undefine
   const open = (board.threads ?? []).filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread)?.kind === 'agent').map((thread) => ({ thread, asks: openAsks(thread) }));
   if (open.length === 0) return undefined;
   open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));
-  const how = "The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with a steer.";
+  const how = "The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with steer_thread.";
   return [`## Open work (${open.length})`, how, ...open.flatMap(({ thread, asks }) => openWorkLines(board, thread, asks, viewer))].join('\n');
 }
 
