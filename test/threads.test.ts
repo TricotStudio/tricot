@@ -218,7 +218,32 @@ describe('Threads over MCP and REST', () => {
     assert.deepEqual([concernsAgent(heldEvents[0], store.getBoard(boardId), 'Router'), wakesRouter(beforeHeld)], [false, undefined], 'and wakes no one');
     await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: 'Fine by me, go on.' });
     assert.equal(store.getThread(work.id).thread.status, 'working', "Sam's word sets it back to work");
-    assert.equal(mark(ownerAgent, 'Moved it above the footer.', 'tell').held, undefined, 'and lets the talk carry on');
+    assert.equal(mark(ownerAgent, 'Moved it above the footer.', 'tell', ['src/signin.tsx']).held, undefined, 'and lets the talk carry on');
+
+    // A coordinator reads the open work back from get_board as it starts or restarts, and no other session does (#24):
+    // each thread not done, with its owner and where it stands, its owner's asks no steer or person has answered first,
+    // then the latest tells and steers, a few, and how many more there are.
+    const openWork = async (client: Client) => (await said(client, 'get_board', { board_id: boardId })).split('\n\n').find((part) => part.startsWith('## Open work'));
+    const heading = "## Open work (1)\nThe work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with a steer.";
+    const workLine = `- thread "Sign-in on mobile" [thread id: ${work.id}] · Claude · Sign-in on mobile, at work`;
+    mark(ownerAgent, 'Should the fix cover landscape as well?', 'ask');
+    assert.equal(
+      await openWork(coordinator),
+      [heading, workLine, '  - asked you (open): "Should the fix cover landscape as well?"', '  - you steered: "Yes: it holds the checkout total."', '  - told you: "Then the button moves above it."', '  - told you: "Moved it above the footer." (src/signin.tsx)', '  - (3 more said there: get_thread)'].join('\n'),
+      'its open ask first; the one a steer answered is not',
+    );
+    assert.match((await openWork(second))!, /- asked Router \(open\): "Should the fix cover landscape as well\?"\n {2}- Router steered: /, 'another coordinator reads whom it was said to');
+    assert.equal(await openWork(owner), undefined, "an owner's session reads no open work");
+    assert.ok(!(await callText('Claude', 'get_board', { board_id: boardId })).includes('Open work'), "and a plain session's get_board reads as before");
+    mark(router, 'Yes, cover landscape.', 'steer');
+    assert.equal(
+      await openWork(coordinator),
+      [heading, workLine, '  - you steered: "Yes: it holds the checkout total."', '  - told you: "Then the button moves above it."', '  - told you: "Moved it above the footer." (src/signin.tsx)', '  - you steered: "Yes, cover landscape."', '  - (4 more said there: get_thread)'].join('\n'),
+      'a steer answers it',
+    );
+
+    // Sam writes, which ends the agents' run, so the loop guard holds none of what follows.
+    await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: 'Good, carry on.' });
 
     // The owner's own tools (#18, #21, #26; core/agentTalk.ts): a tell or an ask goes to the coordinator that routed its
     // thread, Router, though Cody was seen since, and wakes it. Router reads a tell as told to it, asking nothing, and an
@@ -239,8 +264,9 @@ describe('Threads over MCP and REST', () => {
     assert.ok(codyReads.includes(`told Router in thread "Sign-in on mobile" [thread id: ${work.id}]: "The footer is shared with checkout.". It touches src/footer.css. News: it is for Router, not you.`), codyReads);
     assert.ok(codyReads.includes(`asked Router in thread "Sign-in on mobile" [thread id: ${work.id}]: "Does checkout ship this week?". News: it is for Router, not you.`), codyReads);
     assert.doesNotMatch(codyReads.split('\nCursor:')[0], /you in thread|Reply with/, 'nothing is asked of Cody');
-    const routerBoard = await said(coordinator, 'get_board', { board_id: boardId });
-    assert.ok(routerBoard.includes('asked you in thread "Sign-in on mobile"') && !routerBoard.includes('told you'), 'the ask waits on Router until it answers; the tell asks nothing');
+    // What waits on Router, before the open work (which lists the tells too, as the picture of the work it reads back).
+    const routerWaits = (await said(coordinator, 'get_board', { board_id: boardId })).split('\n## Open work')[0];
+    assert.ok(routerWaits.includes('asked you in thread "Sign-in on mobile"') && !routerWaits.includes('told you'), 'the ask waits on Router until it answers; the tell asks nothing');
     await said(coordinator, 'reply_in_thread', { thread_id: work.id, body: 'It does: keep the total visible.' });
 
     await said(owner, 'set_thread_status', { status: 'needs-you', summary: 'Which tablets?' });
@@ -301,6 +327,7 @@ describe('Threads over MCP and REST', () => {
     assert.deepEqual([approved.json.status, approved.json.messages.at(-1).body], ['working', 'Looks good, commit it.'], 'after his OK, its owner commits it');
     await said(owner, 'set_thread_status', { status: 'done', summary: 'Fixed on phones and iPads.' });
     assert.equal(concernsAgent(latest(), store.getBoard(boardId), 'Router'), true, 'the coordinator hears it is done');
+    assert.equal(await openWork(coordinator), undefined, 'and reads no open work once it is done');
     assert.equal(concernsAgent(latest(), store.getBoard(boardId), 'Codex'), false);
     assert.throws(() => store.setThreadStatus(work.id, 'working', { kind: 'agent', name: 'Codex' }), /only its owner says where its work stands/);
 
@@ -326,6 +353,10 @@ describe('Threads over MCP and REST', () => {
     assert.equal(owners(Date.now()).closes, undefined, 'not while its undo is still offered');
     assert.deepEqual(owners(Date.now() + CLOSE_AFTER_DELETE_MS).closes, [work.owner], 'closed once its undo is past');
     tending.close();
+
+    // A pairing session's work is no coordinator's to hand out or steer: its open work leaves it out.
+    const pairing = store.startThread(boardId, 'Tighten the hero copy.', { kind: 'human', name: 'Sam' }, undefined, { owner: { name: pairingName('Claude', 'Board Context', []), status: 'working', launch: 'claude' } });
+    assert.deepEqual([pairingThread(pairing), await openWork(coordinator)], [true, undefined], "a pairing session's thread is not listed");
   });
 
   // Who hears what a thread's owner tells or asks its coordinator (#21; core/whoAnswers.ts answeringCoordinator): the

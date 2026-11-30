@@ -11,7 +11,10 @@
 //   the one seen last; one that @-mentions another agent, or is about a page or
 //   file an agent made, is not. It answers a quick question in place, and sends
 //   work on with route_to_thread: to the thread it belongs to, or to a new one,
-//   which an orchestrator of its own kind owns.
+//   which an orchestrator of its own kind owns. Its get_board, and no other
+//   session's, lists the open work as the owners told and asked it and it
+//   steered them (threads.ts openWorkDigest), so it picks the whole picture up
+//   again each time it starts.
 // - An orchestrator is a session whose address says `role=orchestrator` and
 //   the thread it owns (`thread=<id>`). Tricot's terminal starts it: the
 //   board tells each terminal holding a coordinator which threads have an
@@ -340,9 +343,10 @@ export function launchRole(launch: Launch, subagents?: string, resumed = false):
   return { role: { kind: 'orchestrator', thread: launch.thread }, message: told(resumed ? resumedMessage(launch) : orchestratorMessage(launch)) };
 }
 
-// The first thing a coordinator Tricot starts reads, after its board.
+// The first thing a coordinator Tricot starts reads, after its board: get_board's Open work is where the work it handed
+// out stands, as it reads it back each time it starts (core/threads.ts openWorkDigest).
 export const coordinatorMessage = (board?: string): string =>
-  `You are the coordinator of the Tricot board ${board ?? 'that fits this folder'}: you answer people in the chat bar and do no work yourself. Read read_guide("coordinating"), catch up with get_board, then call wait_for_updates and do as it says. Tricot wakes you when someone asks.`;
+  `You are the coordinator of the Tricot board ${board ?? 'that fits this folder'}: you answer people in the chat bar and do no work yourself. Read read_guide("coordinating"), catch up with get_board, then call wait_for_updates and do as it says. get_board's Open work is where the work handed out stands, open asks first. Tricot wakes you when someone asks.`;
 
 // What an agent connected on its own is told as it takes a board's coordinator role (`lead`, mcp/session.ts): it owns
 // the threads it sends work to, and does each one's work through a background agent of its own.

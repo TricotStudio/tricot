@@ -4,7 +4,7 @@ Back to the [README](../README.md).
 
 | Tool | Purpose |
 | --- | --- |
-| `list_boards`, `create_board`, `get_board` | Find or start a board; `get_board` returns its Sketchbook pages, requests, threads and people, plus a cursor. |
+| `list_boards`, `create_board`, `get_board` | Find or start a board; `get_board` returns its Sketchbook pages, requests, threads and people, plus a cursor. A coordinator's `get_board`, and no other session's, also lists the open work, which it reads back each time it starts: each thread whose work is not done, a pairing session's aside, with its owner and status, its owner's asks that no steer or person has answered yet first, then its latest few tells and steers (`src/core/threads.ts` `openWorkDigest`, given by the coordinator's role group in `src/server/mcp/tools/roles.ts`). |
 | `search` | Search a board, or every board, for past and current work (comments and canvas blocks) before making something, so nothing already worked out is made again. |
 | `comment` | Reply in the comment thread (`pin_id`) on a pinned part of a Sketchbook page. An @-mention of another agent hands it a question or a piece of work, as a person's would; after four agent-to-agent mentions in a row with no person in between, further ones there wait for a person (threads too). |
 | `react` | 👍, 👎 or 👀 on a comment or thread message (the latest by someone else, or by its id). People's reactions to the agent's own comments come through its updates. |

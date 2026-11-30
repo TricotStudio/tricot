@@ -5,10 +5,12 @@ import { boardAgents } from '../../../core/mentions';
 import { orchestratorName, STATUS_WORDS, VERDICT_WORDS, type SessionRole } from '../../../core/roles';
 import { BoardError } from '../../../core/store';
 import { fields } from '../../../core/schemas/fields';
+import { openWorkDigest } from '../../../core/threads';
 import { boardKey, type Thread, type ThreadStatus } from '../../../core/types';
 import { answeringCoordinator } from '../../../core/whoAnswers';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolGroup } from '../toolGroups';
+import type { Phrasing } from '../words';
 import type { ToolContext } from './context';
 
 // The tools and lines of a session's role (core/roles.ts), as a tool group that
@@ -43,6 +45,10 @@ function sentWords(routed: { from: Thread; to: Thread; moved: boolean }, whose: 
 // its instructions keep within what clients show (instructions.ts CLIENTS_SHOW), its role's line ahead of a part's.
 const ROLE_BOARD = { name: 'role-board', replaces: 'find-board', text: '- Your board is the one your first message names.' };
 
+// What a coordinator alone reads in get_board: the open work, as its owners told and asked it and it steered them
+// (core/threads.ts openWorkDigest), so it picks the whole picture up again when it starts or restarts.
+const OPEN_WORK: Phrasing = { parts: { 'open-work': (board, viewer) => openWorkDigest(board, viewer) } };
+
 export function roleGroup(role: SessionRole): ToolGroup {
   if (role.kind === 'pairing') return pairingGroup(role.thread);
   return role.kind === 'coordinator'
@@ -59,6 +65,7 @@ export function roleGroup(role: SessionRole): ToolGroup {
           },
           ROLE_BOARD,
         ],
+        phrasing: () => OPEN_WORK,
       }
     : {
         id: 'orchestrator',

@@ -70,7 +70,8 @@ export function boardListDigest(boards: BoardSummary[], told?: Told): string {
 // `kind` is which agent it is, for what a tag asks of it (mentions.ts taggedAsk).
 // `told` is what a tool group says of the board here (core/words.ts): the chief of staff's cue, the areas, the board
 // context's line, the status, the comment threads waiting on it, a sync of it, the requests asked on it, the first looks,
-// refreshes and commits waiting on the agent, and the decisions and tasks, which a board read with none says nothing of.
+// refreshes and commits waiting on the agent, the open work a coordinator reads back (core/threads.ts openWorkDigest),
+// and the decisions and tasks, which a board read with none says nothing of.
 export function boardDigest(board: Board, viewer?: string, now = Date.now(), shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string {
   const lead = viewer ? told?.part('delegate', board, viewer) : undefined;
   const lines = [...(lead ? [lead, ''] : []), `# ${board.title} [id: ${board.id}]`];
@@ -122,6 +123,8 @@ export function boardDigest(board: Board, viewer?: string, now = Date.now(), sho
   if (commits) lines.push(commits);
   const talks = threadsSection(board, viewer, now, told);
   if (talks) lines.push('', talks);
+  const open = told?.part('open-work', board, viewer);
+  if (open) lines.push('', open);
 
   const cards = told?.part('cards', board, viewer);
   if (cards) lines.push(cards);

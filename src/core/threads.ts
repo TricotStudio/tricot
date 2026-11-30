@@ -23,7 +23,7 @@ import { heldWords, SAID_WORDS } from './agentTalk';
 import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skillCalled, skillInstructionLines, waitingMention, withoutLeadingMentions } from './mentions';
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
-import { STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
+import { pairingThread, STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
 import { threadFile } from './fileThread';
 import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
@@ -504,6 +504,61 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
   if (older > 0) lines.push(`(${older} older thread${older === 1 ? '' : 's'}, none waiting on an agent.)`);
   const how = 'Read one with get_thread; answer in it with reply_in_thread, through its lens.';
   return [`## Threads (${threads.length})`, how, ...lines, deleted].filter(Boolean).join('\n');
+}
+
+// ---- the open work, as a coordinator reads it back ---------------------------------------
+// What a coordinator picks the whole picture up from when it starts or restarts (#24): the work handed out and not
+// done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done,
+// but a pairing session's (core/roles.ts pairingThread), which no coordinator hands out or steers, with its owner and
+// where its work stands, then what its owner and the coordinator said to each other there, marked
+// (core/agentTalk.ts): the asks still open first, then the latest tells and steers. Only a coordinator's get_board says
+// it (the part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
+
+// How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
+const OPEN_WORK_SAID = 4;
+// A tell's files are named while they are this short together, else counted.
+const SHORT_FILES = 100;
+
+// A thread's asks still open: those no steer, and no person's message, has followed since.
+function openAsks(thread: Thread): ThreadMessage[] {
+  const answered = thread.messages.findLastIndex((message) => message.said === 'steer' || message.author.kind === 'human');
+  return thread.messages.slice(answered + 1).filter((message) => message.said === 'ask');
+}
+
+// One marked message, as the open work lists it: who said it to whom, what it says, and a tell's files.
+function markedLine(board: Board, message: ThreadMessage, viewer: string | undefined): string {
+  const you = (name: string) => (viewer && samePerson(name, viewer) ? 'you' : name);
+  const to = you(message.mentions?.[0] ?? 'the coordinator');
+  const body = said(board, message, 140);
+  if (message.said === 'steer') return `${you(message.author.name)} steered: ${body}`;
+  if (message.said === 'ask') return `asked ${to} (open): ${body}`;
+  const files = message.files ?? [];
+  const list = files.join(', ');
+  const touched = files.length ? ` (${list.length <= SHORT_FILES ? list : `${files.length} files`})` : '';
+  return `told ${to}: ${body}${touched}`;
+}
+
+// A thread of the open work: its line, its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
+function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined): string[] {
+  const marked = thread.messages.filter((message) => message.said);
+  const asked = asks.slice(-OPEN_WORK_SAID);
+  const talk = marked.filter((message) => message.said !== 'ask');
+  const latest = talk.slice(Math.max(0, talk.length - (OPEN_WORK_SAID - asked.length)));
+  const more = marked.length - asked.length - latest.length;
+  return [
+    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}`,
+    ...[...asked, ...latest].map((message) => `  - ${markedLine(board, message, viewer)}`),
+    ...(more > 0 ? [`  - (${more} more said there: get_thread)`] : []),
+  ];
+}
+
+// The open work, those with an open ask first, then the latest worked on; none while there is none.
+export function openWorkDigest(board: Board, viewer?: string): string | undefined {
+  const open = (board.threads ?? []).filter((thread) => thread.status && thread.status !== 'done' && !pairingThread(thread)).map((thread) => ({ thread, asks: openAsks(thread) }));
+  if (open.length === 0) return undefined;
+  open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));
+  const how = "The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with a steer.";
+  return [`## Open work (${open.length})`, how, ...open.flatMap(({ thread, asks }) => openWorkLines(board, thread, asks, viewer))].join('\n');
 }
 
 // A thread in full, for get_thread: its lens, every message with its id
