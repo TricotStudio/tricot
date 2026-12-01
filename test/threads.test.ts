@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, mock } from 'node:test';
 import { useBoardCards } from '../src/core/cards';
 import { atOnce, cleanRule, roleRule, ruleKeyOf, subagentWords } from '../src/core/agentRules';
 import { findAgent } from '../src/core/agents/registry';
@@ -13,7 +13,7 @@ import { askedOn, conversationWaitingOn, inConversation, threadGroups, threadsWa
 import { concernsAgent } from '../src/core/concerns';
 import { childrenOf, parentOf, peersOf, peopleAbove, sentOnBy } from '../src/core/lineage';
 import { whole } from '../src/core/answering';
-import { openWorkDigest, STEER_RULE } from '../src/core/threads';
+import { openWorkDigest, STEER_RULE, threadEventLine } from '../src/core/threads';
 import { TALK_KINDS } from '../src/core/talkKinds';
 import { answeringCoordinator, maySay, whoAnswers } from '../src/core/whoAnswers';
 import { doorNote } from '../src/core/doors';
@@ -498,6 +498,31 @@ describe('Threads over MCP and REST', () => {
     const coordinator = await server.connect('agent=Router&role=coordinator');
     const refusal = (await coordinator.callTool({ name: 'steer_thread', arguments: { thread_id: own.id, body: 'Go on.' } })) as ToolResult;
     assert.deepEqual([refusal.isError, refusal.content[0].text], [true, `Thread "Kiosk copy" is yours: a steer is for another agent that owns a thread's work.`]);
+
+    // Its owner's summary goes in the thread just before the status change it comes with, often in the same millisecond:
+    // each agent reads the summary once, as it reads any message, and the change as where the work stands, never as the
+    // summary again (threads.ts threadEventLine). A reply logged before events named their message is found by its
+    // author and time.
+    const beforeStatus = board().seq;
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    try {
+      store.setThreadStatus(work.id, 'needs-you', { kind: 'agent', name: work.owner! }, '@Router may the idle screen dim at night?');
+    } finally {
+      mock.timers.reset();
+    }
+    const [summary, changed] = store.eventsSince(boardId, beforeStatus);
+    assert.deepEqual([summary.type, changed.type, changed.at], ['thread_replied', 'thread_status_changed', summary.at], 'in one millisecond');
+    const lines = (reads: string) => reads.split('\n').filter((line) => line.startsWith('- ('));
+    const askedRouter = `- (${summary.seq}) Claude · Idle screen (agent) asked you in thread "Idle screen" [thread id: ${work.id}]: "may the idle screen dim at night?". Reply with reply_in_thread(thread_id: ${work.id}).`;
+    const marked = `- (${changed.seq}) Claude · Idle screen (agent) marked the work of thread "Idle screen" waiting on people [thread id: ${work.id}]`;
+    const routerReads = ((await coordinator.callTool({ name: 'get_updates', arguments: { board_id: boardId, since: beforeStatus } })) as ToolResult).content[0].text;
+    assert.deepEqual(lines(routerReads), [askedRouter, marked]);
+    assert.deepEqual(lines(await callText('Codex', 'get_updates', { board_id: boardId, since: beforeStatus })), [
+      `- (${summary.seq}) Claude · Idle screen (agent) asked Router in thread "Idle screen" [thread id: ${work.id}]. Not for you; carry on.`,
+      marked,
+    ]);
+    const { commentId: _named, ...older } = summary;
+    assert.deepEqual([threadEventLine(summary, board(), 'Router'), threadEventLine(older, board(), 'Router')], [askedRouter, askedRouter], 'an older reply finds its message all the same');
   });
 
   // A coordinator closes the work of a thread it handed out, or starts its owner again (#29; core/talkKinds.ts close,

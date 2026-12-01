@@ -467,7 +467,7 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
     const routed = thread.lens?.agent ? ` A person's message there that @-mentions nobody is for ${thread.lens.agent}.` : '';
     return `${lead} ${event.summary} [thread id: ${thread.id}].${through(board, thread, viewer, undefined, told)}${routed}`;
   }
-  const message = thread.messages.find((m) => (event.commentId ? m.id === event.commentId : m.at === event.at && m.author.kind === event.actor.kind && m.author.name === event.actor.name));
+  const message = eventMessage(event, thread);
   if (!message) return undefined;
   const address = addressedTo(messageAgents(board, thread, message), viewer);
   const talk = talkOf(message);
@@ -480,6 +480,16 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
   if (event.actor.kind !== 'human' || threadWaiting(board, thread)?.message !== message) return undefined;
   const wrote = event.type === 'thread_started' ? 'started' : 'wrote in';
   return withContext(`${lead} ${wrote} ${forAnyAgent(board, thread, message, viewer, shown, told)}`);
+}
+
+// The message a thread's event is about: the one it names. An event that names none is about no message, and reads as
+// logged: a status change, which set_thread_status, a verdict and a close log just after the message they post, often
+// in the same millisecond. Only a thread started or replied to before events named their message names none and is
+// about one, its actor's of that moment.
+function eventMessage(event: BoardEvent, thread: Thread): ThreadMessage | undefined {
+  if (event.commentId) return thread.messages.find((m) => m.id === event.commentId);
+  if (event.type !== 'thread_started' && event.type !== 'thread_replied') return undefined;
+  return thread.messages.find((m) => m.at === event.at && m.author.kind === event.actor.kind && m.author.name === event.actor.name);
 }
 
 // Who a thread waits on, as get_board and get_thread say it.
