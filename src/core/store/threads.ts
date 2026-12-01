@@ -16,6 +16,7 @@ import { guardedTalk } from '../homePairing';
 import { requestCardsHeight, requestTitle } from '../requests';
 import { pageLens, pageName } from '../scratchPad';
 import { TALK_KINDS, talkKind, talkKinds } from '../talkKinds';
+import { topicWord } from '../topics';
 import { onBoardNow } from '../whoAnswers';
 import { blocksWords, selectionBlocks, selectionGroup, selectionPage, threadCards } from '../threadSelection';
 import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWork } from '../threads';
@@ -37,15 +38,19 @@ export interface ThreadStart {
   file?: { named: string; make: () => { page: ScratchPage; block: Block } };
   messageLens?: LensInput | null;
   // One a coordinator sends work to (routeToThread): its title, and the agent
-  // that owns it, where its work stands and which agent Tricot starts as it.
+  // that owns it, where its work stands and which agent Tricot starts as it,
+  // and the topics of its work (core/topics.ts), as topicsOf keeps them.
   title?: string;
   owner?: { name: string; status?: ThreadStatus; launch?: string };
+  topics?: string[];
 }
 
 // Where a coordinator sends a person's message on to (core/roles.ts): a thread
 // of the board, or a new one, titled, that an orchestrator owns, which Tricot's
 // terminal starts as `launch`; or, with none, that the coordinator owns itself.
-export type RouteTarget = { threadId: string } | { title: string; brief?: string; owner: string; launch?: string };
+// `topics`: what the work is about (core/topics.ts), which a new thread starts
+// with and a thread of the board adds to.
+export type RouteTarget = ({ threadId: string } | { title: string; brief?: string; owner: string; launch?: string }) & { topics?: string[] };
 
 export interface Routed {
   from: Thread; // where it was asked
@@ -58,12 +63,13 @@ export interface Routed {
 // said (core/agentTalk.ts): its owner's tell or ask to the coordinator, or the
 // coordinator's steer to its owner. `for`: the agent it is said to; none for
 // an owner's tell or ask with no coordinator on the board to hear it, which is
-// kept and wakes no one. `files`: a tell's, the files the work it tells of
-// touches.
+// kept and wakes no one. `files` and `topics`: a tell's, the files the work it
+// tells of touches and what it is about (core/topics.ts).
 export interface Marked {
   said: SaidAs;
   for?: string;
   files?: string[];
+  topics?: string[];
 }
 
 // What a message in a thread is besides its text (postToThread): a
@@ -83,6 +89,25 @@ const alone = (thread: Thread, messageId: string, actor: Actor): boolean =>
 
 // How long a quote of the message sent on may be, in the thread it goes to.
 const QUOTED = 4000;
+
+// The topics a call names (core/topics.ts): each on one line and in lower case, once, in the order given.
+function topicsOf(given: readonly string[] | undefined): string[] {
+  const topics: string[] = [];
+  for (const raw of given ?? []) {
+    const topic = limited(topicWord(required(raw, 'A topic')), LIMITS.topic, 'A topic');
+    if (!topics.includes(topic)) topics.push(topic);
+  }
+  if (topics.length > LIMITS.topics) throw new BoardError(`Name at most ${LIMITS.topics} topics at once.`);
+  return topics;
+}
+
+// A thread's topics with those a call adds after them, each once; none when it adds none. Refused past what a thread keeps.
+function withTopics(thread: Thread, added: readonly string[]): string[] | undefined {
+  if (!added.length) return undefined;
+  const topics = [...new Set([...(thread.topics ?? []), ...added])];
+  if (topics.length > LIMITS.threadTopics) throw new BoardError(`Thread "${clip(thread.title, 60)}" keeps at most ${LIMITS.threadTopics} topics, and has ${listNames(thread.topics ?? [])}: add fewer.`);
+  return topics;
+}
 
 // Why a thread of the board's conversation takes no status (setThreadStatus), and what to do instead: send the person's
 // latest message not sent on yet to a thread of its own, whose status is then set.
@@ -131,7 +156,7 @@ export class Threads {
   // file, or its lens's, where that is one, else the one seen last; one that
   // @-mentions another agent, or goes to an agent that coordinates nothing, is
   // no coordinator's.
-  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, title, owner: given }: ThreadStart = {}): Thread {
+  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, title, owner: given, topics }: ThreadStart = {}): Thread {
     const board = this.repo.getBoard(boardId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
@@ -172,6 +197,7 @@ export class Threads {
       ...(owner && { owner: owner.name }),
       ...(owner?.status && { status: owner.status }),
       ...(owner?.launch && { launch: owner.launch }),
+      ...(topics?.length && { topics }),
       startedBy: actor,
       startedAt: now,
       updatedAt: now,
@@ -354,6 +380,7 @@ export class Threads {
       ...(movedFrom && { movedFrom }),
       ...(marked && { said: marked.said }),
       ...(marked?.files?.length && { files: marked.files }),
+      ...(marked?.topics?.length && { topics: marked.topics }),
     };
     thread.messages.push(message);
     thread.updatedAt = now;
@@ -395,16 +422,22 @@ export class Threads {
       throw new BoardError(`Thread "${clip(thread.title, 60)}" is ${thread.owner}'s: ${byOwner ? `only its owner makes ${said} there` : `${said} there is for its owner`}.`);
     }
     const files = this.toldFiles(marked);
-    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }) } });
+    const topics = marked.topics?.length ? topicsOf(this.carried(kind.key, 'topics', marked.topics)) : undefined;
+    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }) } });
+  }
+
+  // What a marked message keeps besides its text, of a kind that carries it (core/talkKinds.ts), else refused.
+  private carried<T>(said: SaidAs, what: 'files' | 'topics', kept: T): T {
+    if (TALK_KINDS[said].carries[what]) return kept;
+    const carriers = orNames(talkKinds().filter((k) => k.carries[what]).map((k) => k.words.a));
+    throw new BoardError(`Only ${carriers} names ${what === 'files' ? 'the files it touches' : 'its topics'}: leave them out of ${TALK_KINDS[said].words.a}.`);
   }
 
   // The files a marked message names as touched, of a kind that carries them
   // (a tell): each trimmed and once, in the order given; none for an empty list.
   private toldFiles(marked: Marked): string[] | undefined {
     if (!marked.files?.length) return undefined;
-    const kind = TALK_KINDS[marked.said];
-    const carriers = orNames(talkKinds().filter((k) => k.carries.files).map((k) => k.words.a));
-    if (!kind.carries.files) throw new BoardError(`Only ${carriers} names the files it touches: leave them out of ${kind.words.a}.`);
+    const kind = this.carried(marked.said, 'files', TALK_KINDS[marked.said]);
     const files: string[] = [];
     for (const raw of marked.files) {
       const file = limited(required(raw, 'A file'), LIMITS.filePath, 'A file');
@@ -445,6 +478,7 @@ export class Threads {
     const before = from.messages.find((m) => m.sent?.messageId === messageId);
     const went = before && board.threads?.find((t) => t.id === before.sent!.threadId);
     if (went) throw new BoardError(`That message was sent on already, to thread "${clip(went.title, 60)}" [thread id: ${went.id}].`);
+    const topics = topicsOf(target.topics);
     const quoted = clip(message.body, QUOTED).split('\n').map((line) => `> ${line}`).join('\n');
     const asked = `${message.author.name} asked in "${clip(from.title, 60)}":\n\n${quoted}`;
     let to: Thread;
@@ -452,6 +486,8 @@ export class Threads {
     if ('threadId' in target) {
       to = this.threadOn(target.threadId, board);
       if (to.id === from.id) throw new BoardError("That's the thread it was asked in: send it to another, or answer it here with reply_in_thread.");
+      const kept = withTopics(to, topics);
+      if (kept) to.topics = kept;
       if (alone(from, messageId, actor)) {
         this.postToThread(to.id, message.body, message.author, [], undefined, { movedFrom: from.id });
         board.threads = board.threads!.filter((t) => t !== from);
@@ -464,7 +500,7 @@ export class Threads {
       this.postToThread(to.id, asked, actor);
     } else {
       const brief = optional(target.brief);
-      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch } });
+      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch }, topics });
       started = true;
     }
     const summary = `sent ${message.author.name}'s message in thread "${clip(from.title, 60)}" on to thread "${clip(to.title, 60)}"`;

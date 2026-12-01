@@ -386,6 +386,7 @@ export interface Thread {
   owner?: string;
   status?: ThreadStatus; // where its owner's work stands: only on work, one a coordinator sent on or a pairing session's
   launch?: string; // the agent Tricot's terminal starts as its owner while none of that name is on the board, by its id ("claude")
+  topics?: string[]; // what its work is about, in a few words its coordinator gave as it sent the work here (core/topics.ts)
 
   startedBy: Actor;
   startedAt: string;
@@ -442,6 +443,7 @@ export interface ThreadMessage {
   movedFrom?: string; // a person's message a coordinator moved here from the thread it was asked in, which held nothing else and is gone
   said?: SaidAs; // marked as said by one agent to another in the owner's thread (core/agentTalk.ts): for the agent it @-mentions first
   files?: string[]; // a tell's: the files the work it tells of touches
+  topics?: string[]; // a tell's: what it is about, in the board's topics (core/topics.ts)
 }
 
 // How a marked message was said between agents in the thread an agent owns

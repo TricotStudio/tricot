@@ -27,8 +27,9 @@ export interface TalkKind {
   asks: boolean;
   // Whether a message said after one of this kind (`said`) answers it. A kind that asks no question has nothing to answer.
   answeredBy(later: Pick<ThreadMessage, 'author'>, said: Pick<ThreadMessage, 'mentions'>): boolean;
-  // What it keeps besides its text: `files`, the files the work it tells of touches.
-  carries: { files?: true };
+  // What it keeps besides its text: `files`, the files the work it tells of touches, and `topics`, what it is about
+  // (topics.ts), by which the owners of other work read it (ownerNews.ts).
+  carries: { files?: true; topics?: true };
   // How it reaches the agent it is for: as an @-mention of it, which wakes it, or with that agent's next call, at the
   // top of the result of whatever Tricot call it makes next (server/mcp/steers.ts), which marks it seen with the
   // agent's 👀 (`seenBy`). One it has seen waits on it no longer, nor wakes it (`mayWait`, concerns.ts, server/wakes.ts);
@@ -64,7 +65,7 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     waits: false,
     asks: false,
     answeredBy: nothing,
-    carries: { files: true },
+    carries: { files: true, topics: true },
     delivery: 'mention',
     words: { a: 'a tell', did: 'told', verb: 'Told', what: (by, to) => `${by} told ${to} what it found` },
   },

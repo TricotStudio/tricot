@@ -3,12 +3,13 @@ import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
 import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, inConversation, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
-import { parentOf } from '../../../core/lineage';
+import { parentOf, peersOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
 import { closingRefusal } from '../../../core/store/threads';
 import { fields } from '../../../core/schemas/fields';
 import { TALK_KINDS, type TalkKind } from '../../../core/talkKinds';
 import { openWorkDigest } from '../../../core/threads';
+import { boardTopics, threadTopics } from '../../../core/topics';
 import { boardKey, type Actor, type Board, type Thread, type ThreadStatus } from '../../../core/types';
 import { answeringCoordinator, maySay } from '../../../core/whoAnswers';
 import type { Presence } from '../../presence';
@@ -148,6 +149,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
         "You are the board's coordinator: the chat bar's threads are yours, and you keep the whole picture so people needn't. Answer a quick question in place with reply_in_thread, unless it follows up a thread of the board: send that there. Anything that takes work, send on, and do none of it yourself.",
         'Work that belongs to a thread already (a follow-up, a change to something being built, a question about where its work stands): to_thread_id, from get_board\'s Threads. Its owner hears it at once. A message alone in a thread the chat bar just started moves there, and that thread goes, so the person\'s conversation stays one thread.',
         'New work: title (a few words, what the work is) and brief (what its owner should know besides the message: where to look, what was decided, what done looks like). Tricot starts an agent in your terminal to own it, named after the title; agent picks which (claude, codex), yours unless you say.',
+        "Give each thread topics too, a few words for what its work is about (checkout, search page), reusing those your Open work shows, and add to them as you send a thread more: owners whose work shares a topic read each other's tells.",
         'One piece of work a thread: split an ask that holds two by sending it to each. Your updates tell you when a thread you sent work to is done: say so to the person in the thread they asked in, in a sentence, with what changed for them.',
       ].join('\n'),
       brief: "For new work: what its owner should know besides the person's message, in a few sentences",
@@ -172,7 +174,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
     },
     talk: {
       tell: [
-        "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files. The other owners it sent work to read it in their updates when it names a file their work touches, as you read theirs that name one of yours.",
+        "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files, and topics, a few words for what it is about, reusing your thread's (get_thread names them) and the board's. The other owners it sent work to read it in their updates when it shares a topic with their work or names a file in a folder it touches, as you read theirs.",
         'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the agent that sent you this work, or, once it has been gone five minutes, the coordinator seen last; your first message names it.',
       ].join('\n'),
       ask: [
@@ -207,7 +209,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
     },
     talk: {
       tell: [
-        "Your coordinator is the one that started you: no agent sent you this work, your person did, but the coordinator keeps the whole picture of the board's work, so people needn't. Tell it a finding as soon as you have it when other work needs it: something another thread's work depends on or would clash with, a change your person asked for that reaches past the page. Pass files, the paths your work touches, so it can keep owners off each other's files. The owners it sent work to read it in their updates when it names a file their work touches.",
+        "Your coordinator is the one that started you: no agent sent you this work, your person did, but the coordinator keeps the whole picture of the board's work, so people needn't. Tell it a finding as soon as you have it when other work needs it: something another thread's work depends on or would clash with, a change your person asked for that reaches past the page. Pass files, the paths your work touches, so it can keep owners off each other's files, and topics, a few words for what it is about, reusing the board's. The owners it sent work to read it in their updates when it shares a topic with their work or names a file in a folder it touches.",
         "A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: answer your person on their pins, not in tells. Your coordinator is the one of your agent kind on the board, which started you, else the one seen last; your first message names it.",
       ].join('\n'),
       ask: [
@@ -303,6 +305,7 @@ function routeToThread({ store, getActor, options }: ToolContext, seat: Seat, sa
     message_id: z.string().describe('Their message, as get_thread lists it'),
     to_thread_id: z.string().optional().describe('A thread of the board the work belongs to: their message goes there'),
     title: fields.groupTitle.optional().describe('For new work: the title of the thread to start, a few words'),
+    topics: z.array(fields.topic).optional().describe("A few words for what the thread's work is about, reusing the topics Open work shows: owners whose work shares one read each other's tells"),
     brief: fields.message.optional().describe(said.brief),
   };
   // Only a role that hands work out picks the agent Tricot starts to own it; one that owns it is never sent `agent`.
@@ -313,13 +316,13 @@ function routeToThread({ store, getActor, options }: ToolContext, seat: Seat, sa
     description: said.description,
     ...guideOf(wordsOf(seat.role), said.guide),
     schema: out ? picking : (args as typeof picking),
-    handler: async ({ thread_id, message_id, to_thread_id, title, brief, agent }) => {
+    handler: async ({ thread_id, message_id, to_thread_id, title, brief, agent, topics }) => {
       const actor = getActor();
       if (to_thread_id && (title || brief || agent)) throw new BoardError('Pass to_thread_id to send it to a thread of the board, or title (with brief) to start one: not both.');
       if (!to_thread_id && !title) throw new BoardError('Pass to_thread_id to send it to a thread of the board, or title (with brief) to start one for new work.');
       if (seat.leads) coordinated(store, seat, thread_id);
       if (to_thread_id) {
-        const routed = store.routeToThread(thread_id, message_id, actor, { threadId: to_thread_id });
+        const routed = store.routeToThread(thread_id, message_id, actor, { threadId: to_thread_id, topics });
         const owner = routed.to.owner;
         return text(
           sentWords(
@@ -329,7 +332,7 @@ function routeToThread({ store, getActor, options }: ToolContext, seat: Seat, sa
         );
       }
       if (!out) {
-        const { from, to } = store.routeToThread(thread_id, message_id, actor, { title: title!, brief, owner: actor.name });
+        const { from, to } = store.routeToThread(thread_id, message_id, actor, { title: title!, brief, owner: actor.name, topics });
         return text(
           `Started thread "${clip(to.title, 80)}" [thread id: ${to.id}], which you own, its work at work. You said where it went in "${clip(from.title, 80)}", and the person is taken there. Hand its work now to a background agent of your own (your Agent tool) with the thread id ${to.id}: it reads the thread with get_thread first, reports there with reply_in_thread, and ends with set_thread_status.`,
         );
@@ -343,7 +346,7 @@ function routeToThread({ store, getActor, options }: ToolContext, seat: Seat, sa
       const { board } = store.getThread(thread_id);
       const taken = [...boardAgents(board, store.presentAgents(boardKey(board))), ...(board.threads ?? []).flatMap((t) => (t.owner ? [t.owner] : []))];
       const owner = orchestratorName(kind.boardName, title!, taken);
-      const { from, to } = store.routeToThread(thread_id, message_id, actor, { title: title!, brief, owner, launch: kind.id });
+      const { from, to } = store.routeToThread(thread_id, message_id, actor, { title: title!, brief, owner, launch: kind.id, topics });
       return text(
         `Started thread "${clip(to.title, 80)}" [thread id: ${to.id}] for ${owner}, whom Tricot starts in your terminal to own it. You said where it went in "${clip(from.title, 80)}", and the person is taken there. Leave the work to ${owner}: your updates say when it is done.`,
       );
@@ -393,6 +396,21 @@ function markedWords(owned: Thread, kind: TalkKind, to: string | undefined): str
   return kind.asks ? `${heard}. Carry on with what doesn't wait on the answer, which comes to you in your thread.` : `${heard}, and nothing waits on a reply.`;
 }
 
+// Who else reads a tell by its topics (core/ownerNews.ts, #32): the owners of the work still open among its thread's peers
+// that share one; and, when it names a topic new to the board, the topics in use, so the teller reuses them. `known`:
+// the board's topics before it. Nothing when it names none.
+function topicWords(board: Board, owned: Thread, told: readonly string[], known: readonly string[]): string {
+  if (!told.length) return '';
+  const readers = peersOf(board, owned).filter((peer) => peer.owner && peer.status !== 'done' && threadTopics(peer).some((topic) => told.includes(topic)));
+  const owners = readers.map((peer) => peer.owner!);
+  const heard = owners.length ? ` By its topics, ${listNames(owners)} ${owners.length === 1 ? 'reads' : 'read'} it too.` : '';
+  const fresh = told.filter((topic) => !known.includes(topic));
+  const inUse = fresh.length && known.length ? ` ${fresh.join(', ')} ${fresh.length === 1 ? 'is' : 'are'} new to the board, whose topics are ${known.slice(0, TOPICS_LISTED).join(', ')}: reuse those where they fit.` : '';
+  return `${heard}${inUse}`;
+}
+// How many of the board's topics a tell's reply lists, the latest worked on first.
+const TOPICS_LISTED = 20;
+
 // Tells or asks the coordinator of the thread the seat owns (core/agentTalk.ts), chosen as it is said: its parent, the
 // agent that sent it its work (core/lineage.ts), while that is on the board, or, for a pairing session, which no agent
 // sent work to, the one of its agent kind that started it; else the coordinator seen last; none with none on the board
@@ -400,24 +418,26 @@ function markedWords(owned: Thread, kind: TalkKind, to: string | undefined): str
 function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, said: TalkWords): Tool[] {
   const words = wordsOf(seat.role);
   const thread = seat.thread!;
-  const toCoordinator = (kind: TalkKind, body: string, files?: string[]): string => {
+  const toCoordinator = (kind: TalkKind, body: string, files?: string[], topics?: string[]): string => {
     const { board, thread: owned } = store.getThread(thread);
     const to = answeringCoordinator(board, owned, options.presence?.list(boardKey(board)) ?? []);
-    const posted = store.postMarked(thread, body, getActor(), { said: kind.key, ...(to && { for: to }), ...(files?.length && { files }) });
-    return markedWords(posted, kind, to);
+    const known = topics?.length ? boardTopics(board) : [];
+    const posted = store.postMarked(thread, body, getActor(), { said: kind.key, ...(to && { for: to }), ...(files?.length && { files }), ...(topics?.length && { topics }) });
+    return `${markedWords(posted, kind, to)}${topicWords(store.getThread(thread).board, posted, posted.messages.at(-1)?.topics ?? [], known)}`;
   };
   return [
     defineTool({
       name: 'tell_coordinator',
       title: 'Tell the coordinator',
       description:
-        'Tell your coordinator a finding that matters beyond your thread (what other work depends on, a change of plan), with the files your work touches. Kept in your thread; it wakes the coordinator and asks for no reply.',
+        'Tell your coordinator a finding that matters beyond your thread (what other work depends on, a change of plan), with the files your work touches and its topics. Kept in your thread; it wakes the coordinator and asks for no reply.',
       ...guideOf(words, said.tell),
       schema: {
         body: fields.message.describe('The finding, in Markdown and a sentence or two'),
         files: z.array(fields.toldFile).optional().describe('The files your work touches, as paths in the repository'),
+        topics: z.array(fields.topic).optional().describe("A few words for what it is about, reusing your thread's topics and the board's: owners of work that shares one read it"),
       },
-      handler: async ({ body, files }) => text(toCoordinator(TALK_KINDS.tell, body, files)),
+      handler: async ({ body, files, topics }) => text(toCoordinator(TALK_KINDS.tell, body, files, topics)),
     }),
     defineTool({
       name: 'ask_coordinator',

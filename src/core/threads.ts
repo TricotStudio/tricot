@@ -30,6 +30,7 @@ import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
 import { refKinds } from './refKinds';
 import { mayWait, stillAsks, talkOf, type TalkKind } from './talkKinds';
+import { threadTopics } from './topics';
 import { LIMITS } from './schemas/limits';
 import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
 import type { Told } from './words';
@@ -433,13 +434,15 @@ export function agentAsking(board: Board, thread: Thread, viewer: string): Threa
   return agentsIn(board, message.mentions).some((a) => samePerson(a, viewer)) ? message : undefined;
 }
 
-// The files a tell names as touched (agentTalk.ts), after what it says: the first few, and how many more.
+// What a tell is about and the files it names as touched (agentTalk.ts, topics.ts), after what it says: its topics, and
+// the first few files and how many more.
 function touched(message: ThreadMessage): string {
+  const topics = message.topics?.length ? ` It's about ${listNames(message.topics)}.` : '';
   const files = message.files ?? [];
-  if (!files.length) return '';
+  if (!files.length) return topics;
   const shown = files.slice(0, TOUCHED_SHOWN);
   const more = files.length - shown.length;
-  return ` It touches ${more ? `${shown.join(', ')} and ${more} more` : listNames(shown)}.`;
+  return `${topics} It touches ${more ? `${shown.join(', ')} and ${more} more` : listNames(shown)}.`;
 }
 const TOUCHED_SHOWN = 10;
 
@@ -560,10 +563,11 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 // done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done
 // that has a parent (core/lineage.ts parentOf): the agent that sent it its work, or, for a pairing session's, which no
 // agent sent work to, the coordinator that started it (#31), whose line says whose pairing it is and on which page, so the
-// coordinator knows a person is in it. Each with its owner and where its work stands, then what its owner and the
-// coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest of the
-// rest, the tells and steers, each as its kind says (core/talkKinds.ts). A thread whose owner no session answers for on
-// the board now is marked not running, so the coordinator tells work whose owner stopped from work under way (#29).
+// coordinator knows a person is in it. Each with its owner, where its work stands and its topics (core/topics.ts, #32),
+// which the coordinator reuses as it routes more work, then what its owner and the coordinator said to each other there,
+// marked (core/agentTalk.ts): the asks still open first, then the latest of the rest, the tells and steers, each as its
+// kind says (core/talkKinds.ts). A thread whose owner no session answers for on the board now is marked not running, so
+// the coordinator tells work whose owner stopped from work under way (#29).
 // Only a coordinator's get_board says it (the part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
 
 // How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
@@ -603,8 +607,14 @@ function pairingWhere(board: Board, thread: Thread): string {
   return ` · ${thread.startedBy.name}'s pairing on ${where}`;
 }
 
-// A thread of the open work: its line, with whose pairing it is where it is one, marked where its owner is not running,
-// its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
+// The topics of a thread's work (topics.ts), as the open work names them for the coordinator to reuse.
+function workTopics(thread: Thread): string {
+  const topics = threadTopics(thread);
+  return topics.length ? ` · topics: ${topics.join(', ')}` : '';
+}
+
+// A thread of the open work: its line, with whose pairing it is where it is one and the topics of its work, marked where
+// its owner is not running, its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
 function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined, stopped: boolean): string[] {
   const marked = thread.messages.flatMap((message) => {
     const kind = talkOf(message);
@@ -615,7 +625,7 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
   const latest = talk.slice(Math.max(0, talk.length - (OPEN_WORK_SAID - asked.length)));
   const more = marked.length - asked.length - latest.length;
   return [
-    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}${pairingWhere(board, thread)}${stopped ? ` · ${NOT_RUNNING}` : ''}`,
+    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}${pairingWhere(board, thread)}${workTopics(thread)}${stopped ? ` · ${NOT_RUNNING}` : ''}`,
     ...[...asked, ...latest].map(({ message, kind }) => `  - ${markedLine(board, message, kind, viewer)}`),
     ...(more > 0 ? [`  - (${more} more said there: get_thread)`] : []),
   ];
@@ -645,6 +655,8 @@ export function threadDetail(board: Board, thread: Thread, viewer?: string, told
   lines.push(lens?.brief ? `Lens: ${lens.name}. Answer through it: ${lens.brief}` : `Lens: ${lensName(thread)}.`);
   if (thread.owner) lines.push(ownerLine(thread, viewer));
   else if (lens?.agent) lines.push(`Routed to ${lens.agent}: a person's message that @-mentions nobody is for ${lens.agent}.`);
+  const topics = threadTopics(thread);
+  if (topics.length) lines.push(`Topics of its work: ${topics.join(', ')}.`);
   const door = doorNote(thread, board, told, viewer);
   if (door) lines.push(door);
   const gone = blocksGone(board, thread);

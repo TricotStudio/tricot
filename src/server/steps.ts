@@ -61,6 +61,7 @@ export const BINDING_KEEP_MS = 6 * 60 * 60_000; // which card a quiet session wa
 const SWEEP_MS = 30_000;
 const MAX_SESSIONS = 200; // session lines kept at once, across every board
 const MAX_PER_BOARD = 12; // the latest few on one board
+const MAX_TOUCHED = 200; // the files a thread's work touched, kept across turns (touchedIn), and the threads kept at once
 // The rate: a burst of BURST steps, then RATE a second, per agent name.
 const BURST = 20;
 const RATE = 5;
@@ -191,6 +192,7 @@ export class Steps {
   private readonly viewers = new EventEmitter();
   private lines = new Map<string, Line>(); // session key -> its latest step
   private works = new Map<string, Work>(); // agent and session (its helpers' too) -> what it is working on
+  private touched = new Map<string, string[]>(); // board and thread -> the files steps there changed, across turns (touchedIn)
   private bindings = new Map<string, Binding>(); // session key -> the card it last called about
   private buckets = new Map<string, { tokens: number; at: number }>(); // agent -> rate
   private starts = new Map<string, number>(); // session key and tool call -> when its running step came
@@ -365,6 +367,13 @@ export class Steps {
       );
   }
 
+  // The files the steps of a thread's work changed, its owner's and its helpers', across their turns, the latest last:
+  // what the work touches, which its owner's updates weigh a peer's finding against (core/ownerNews.ts, #32). Kept in
+  // memory while the board is, as the steps are, and apart from a turn's (work), which is what the peek shows.
+  touchedIn(boardKey: string, thread: string): string[] {
+    return this.touched.get([boardKey, thread].join('\u0000')) ?? [];
+  }
+
   // A step adds to its session's work: the plan it writes, the files it changes, and itself to the trail, but for
   // what an agent said and the end of a turn. A step after the end of a turn starts another: no file changed yet.
   // A subagent at work in a thread it named itself (handed it, core/roles.ts) has work of its own, so each thread its
@@ -381,6 +390,7 @@ export class Steps {
     else if (before?.thread && !work.thread) work.thread = before.thread;
     if (input.plan) work.plan = applyPlan(work.plan, input.plan);
     for (const file of input.files ?? []) work.files = [...work.files.filter((f) => f !== file), file].slice(-MAX_WORK_FILES);
+    if (work.thread && input.files?.length) this.touch(work.board, work.thread, input.files);
     if (!input.narration && !input.done) {
       // The end of a step that lasted takes its start's place.
       const started = input.ended && input.tool ? work.trail.findLastIndex((t) => t.tool === input.tool) : -1;
@@ -395,9 +405,19 @@ export class Steps {
     while (this.works.size > MAX_SESSIONS) this.works.delete(this.works.keys().next().value!);
   }
 
+  // Files a step changed, kept as its thread's work touched (touchedIn): the latest last, for the threads worked on latest.
+  private touch(board: string, thread: string, files: readonly string[]): void {
+    const key = [board, thread].join('\u0000');
+    const kept = (this.touched.get(key) ?? []).filter((file) => !files.includes(file));
+    this.touched.delete(key); // re-inserted last: the map runs oldest to newest
+    this.touched.set(key, [...kept, ...files].slice(-MAX_TOUCHED));
+    while (this.touched.size > MAX_TOUCHED) this.touched.delete(this.touched.keys().next().value!);
+  }
+
   // A board deleted for good: its steps go with it.
   forget(boardKey: string): void {
     for (const [key, work] of this.works) if (work.board === boardKey) this.works.delete(key);
+    for (const key of this.touched.keys()) if (key.startsWith(`${boardKey}\u0000`)) this.touched.delete(key);
     for (const [key, line] of this.lines) {
       if (line.board !== boardKey) continue;
       this.lines.delete(key);

@@ -218,12 +218,13 @@ function updatesPage(read: BoardEvent[], boardSeq: number): { events: BoardEvent
 
 // The events a session reads, in its updates and in the Unread count its tool results carry, and those it leaves out:
 // in the session of a thread's owner that keeps to its thread (Connection.ownNews, an orchestrator's), what is for it
-// (core/ownerNews.ts, #19), the files its work changed taken from its steps and its helpers' (steps.ts); any other
-// session reads them all.
+// (core/ownerNews.ts, #19, #32), the files its work changed taken from its steps and its helpers' (steps.ts): those in
+// its thread across its turns, and this turn's of its own; any other session reads them all.
 function ownersRead(owns: string | undefined, steps: Steps | undefined, name: () => string) {
   return (board: Board, events: BoardEvent[]): { kept: BoardEvent[]; left: BoardEvent[] } => {
     if (!owns) return { kept: events, left: [] };
-    const worked = (steps?.work(boardKey(board)) ?? []).filter((work) => work.thread === owns || samePerson(work.agent, name())).flatMap((work) => work.files);
+    const turn = (steps?.work(boardKey(board)) ?? []).filter((work) => work.thread === owns || samePerson(work.agent, name())).flatMap((work) => work.files);
+    const worked = [...(steps?.touchedIn(boardKey(board), owns) ?? []), ...turn];
     return ownerNews(events, board, { name: name(), thread: owns, worked });
   };
 }

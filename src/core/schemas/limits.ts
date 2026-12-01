@@ -26,6 +26,9 @@ export const LIMITS = {
   message: 10_000, // in a thread
   toldFiles: 50, // the files an agent's tell in a thread names as touched
   filePath: 500, // one of them
+  topics: 5, // the topics of a thread's work one call names (core/topics.ts)
+  topic: 40, // one of them
+  threadTopics: 10, // a thread keeps
   request: 500, // an ask on the board context
   lensName: 24,
   lensBrief: 300,

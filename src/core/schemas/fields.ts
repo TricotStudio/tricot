@@ -27,6 +27,7 @@ export const fields = {
   comment: text({ empty: 'comment', name: 'A comment', max: LIMITS.comment }),
   message: text({ empty: 'A message', name: 'A message', max: LIMITS.message }),
   toldFile: text({ empty: 'A file', name: 'A file', max: LIMITS.filePath }), // one a tell names as touched (core/agentTalk.ts)
+  topic: text({ empty: 'A topic', name: 'A topic', max: LIMITS.topic, tidy: true }), // of a thread's work (core/topics.ts)
   request: text({ empty: 'A request', name: 'A request', max: LIMITS.request, tidy: true }),
   requestNote: text({ empty: 'A note', name: 'A note', max: LIMITS.note }),
   lensName: text({ empty: 'A lens name', name: 'A lens name', max: LIMITS.lensName, tidy: true }),
