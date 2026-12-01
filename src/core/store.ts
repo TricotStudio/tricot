@@ -33,7 +33,7 @@ import type { PairingEnd, PairingSession } from './pairing';
 import type { ReviewVerdict } from './roles';
 import type { SkillList, TricotSkill } from './skills';
 import type { PixelSize } from './blocks/image/image';
-import type { Actor, Block, BlockVersion, Board, BoardEvent, BoardSummary, Comment, ContextRequest, Group, Link, Pin, ScratchPage, Thread, ThreadRef, ThreadStatus, VersionSummary } from './types';
+import type { Actor, Block, BlockVersion, Board, BoardEvent, BoardSummary, Comment, ContextRequest, Group, Link, Pin, ScratchPage, Thread, ThreadMessage, ThreadRef, ThreadStatus, VersionSummary } from './types';
 
 export { BoardError } from './store/errors';
 export type { Reacted, ReactionInput, ReactionPlace } from './store/reactions';
@@ -291,13 +291,19 @@ export class Store {
   askInGeneral(boardId: string, text: string, actor: Actor): Thread { return this.threads.askInGeneral(boardId, text, actor); }
   setThreadLens(threadId: string, lens: LensInput | null, actor: Actor): Thread { return this.threads.setThreadLens(threadId, lens, actor); }
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens); }
-  // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer to its owner (core/agentTalk.ts).
+  // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer, close or restart to its owner (core/agentTalk.ts).
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread { return this.threads.postMarked(threadId, body, actor, marked); }
   threadOn(threadId: string, board: Board): Thread { return this.threads.threadOn(threadId, board); }
   addThreadWork(threadId: string, ref: ThreadRef, actor: Actor): void { return this.threads.addThreadWork(threadId, ref, actor); }
   threadGroup(threadId: string, actor: Actor): Group | undefined { return this.threads.threadGroup(threadId, actor); }
   routeToThread(fromThreadId: string, messageId: string, actor: Actor, to: RouteTarget): Routed { return this.threads.routeToThread(fromThreadId, messageId, actor, to); }
   setThreadStatus(threadId: string, status: ThreadStatus, actor: Actor, summary?: string): Thread { return this.threads.setThreadStatus(threadId, status, actor, summary); }
+  // The thread's coordinator closes its work with its summary, done at once (close_thread, #29).
+  closeThread(threadId: string, summary: string, actor: Actor): Thread { return this.threads.closeThread(threadId, summary, actor); }
+  // The threads whose work waits on its coordinator's close to be set done, with that close, on every board, and the close
+  // one thread's work still waits on: none once that work went on after it (server/sessions.ts).
+  closesAsked(): { thread: Thread; close: ThreadMessage }[] { return this.threads.closesAsked(); }
+  closeWaiting(threadId: string): ThreadMessage | undefined { return this.threads.closeWaiting(threadId); }
   reviewThread(threadId: string, verdict: ReviewVerdict, actor: Actor, note?: string): Thread { return this.threads.reviewThread(threadId, verdict, actor, note); }
   // What server code asks of a Store about a card, by the name of its kind: a comment on it, what its kind sweeps for lapsed
   // (first looks), and what an agent's call about it keeps. A Store with no such kind refuses the comment and leaves the rest.

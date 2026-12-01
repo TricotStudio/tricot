@@ -1,0 +1,235 @@
+// How the sessions Tricot runs for threads start and end, decided in one
+// place. A thread an agent owns (an orchestrator's, a pairing session's:
+// core/roles.ts) has its owner run by Tricot's terminal in a tab of its own.
+// The terminal is the hands that open and close the tabs
+// (cli/switcher/host.ts); the board says when, in its reply to each
+// terminal's view of the agents it holds, every few seconds (wakes.ts heldBy,
+// whose wire this module never sees). Every such decision the server makes is
+// here, read from the board as stored and the server's registry of sessions
+// by name (presence.ts sessionOf, sleepers.ts), as everything here knows a
+// session by its name:
+//
+// - Starting: which owners a terminal starts (launchesFor), from the threads
+//   at work, or with a word waiting, whose owner no one answers for.
+// - Closing: where the work of the owners a terminal holds stands, and which of
+//   them it closes and why (ownersNow), each reason one rule of CLOSE_RULES:
+//   its thread deleted, its session restarted by its coordinator, its thread
+//   closed by its coordinator, or done and quiet.
+// - Wrapping up: which threads Tricot sets done itself once their owner has
+//   had its time to (WrapUps), on one clock, each source taking its own back
+//   when what it waited for comes, and finding them again from what the board
+//   stored once the server restarts (adopt), as the wrap-ups live in memory.
+//
+// The policy each decision applies (how long after a delete, how long quiet,
+// what a launch carries and says) is core/roles.ts's, pure and the page's
+// too; this is where the server applies it to the sessions it knows. What runs
+// a source's own sessions stays the source's: pairing's views and pages
+// (pairing.ts), which arm a wrap-up here as the pairing on a page ends.
+//
+// A new decision plugs in beside these, never into them: a new reason to close
+// a held owner is one more CloseRule (with the list of the reply the terminal
+// hears it in, wakes.ts HEARD), and a new reason to set a thread done after a
+// while is one more source of wrap-ups, which arms them (`wrapUp`), takes them
+// back (`takeBack`) and gives the rule that finds them again after a restart
+// (`adopt`).
+
+import { samePerson } from '../core/format';
+import type { Deletion } from '../core/deletions';
+import { CLOSE_AFTER_DELETE_MS, CLOSE_WAIT_MS, closeAsked, closeSummaryOf, handsOut, launchesOn, ownedThreadOf, policyOf, QUIET_CLOSE_MS, restartAsked, type Launch, type OwnerNow } from '../core/roles';
+import type { Store } from '../core/store';
+import { boardKey, type Board, type Thread, type ThreadMessage } from '../core/types';
+import type { Presence } from './presence';
+
+// How often the wrap-ups are looked at: one due is set done within this of when it was due.
+const SWEEP_MS = 30_000;
+
+// ---- which owners start ---------------------------------------------------------
+
+// The owners a terminal starts, of those it holds (`held`, by name; core/roles.ts launchesOn): those of the agent
+// kinds of the coordinators it holds that hand work out (handsOut), each kind from its own coordinator's terminal; and
+// one of a kind no coordinator on the board is, from the terminal holding the coordinator seen last. So a thread's
+// owner is started by one terminal, however many hold coordinators. An owner is answered for, and started by none,
+// while a session of its name answers on the board (presence.ts answers, the one test of an owner running).
+export function launchesFor(presence: Presence, board: Board, held: readonly string[]): Launch[] {
+  const key = boardKey(board);
+  const kindOf = (name: string) => presence.sessionOf(name)?.tool;
+  const handsOutHere = (name: string) => handsOut(policyOf(presence.sessionOf(name)?.role));
+  const mine = new Set(held.filter(handsOutHere).map(kindOf));
+  if (!mine.size) return [];
+  const coordinators = presence.coordinatorsOn(key);
+  const onBoard = new Set(coordinators.map(kindOf));
+  const lastSeenIsMine = held.some((name) => coordinators[0] !== undefined && samePerson(name, coordinators[0]));
+  return launchesOn(board, (name) => presence.answers(key, name), presence.list(key)).filter((launch) => mine.has(launch.agent) || (!onBoard.has(launch.agent) && lastSeenIsMine));
+}
+
+// ---- which owners close, and why ------------------------------------------------
+
+// An owner a terminal holds, as the rules weigh it: its record (sleepers.ts: asleep or not since `at`, and what is due
+// for it, wakes.ts dueFor), the thread its session owns as its address says (core/roles.ts ownedThreadOf), that thread
+// while it is on the board, and once it is gone, its deletion while the board keeps it to restore; and when its session
+// of now started (`sessionSince`, presence.ts AgentSession.since), none once its terminal let it go and none of its name
+// has started since. Not the record's `since`, which is where what is due for it is read from.
+export interface HeldOwner {
+  name: string;
+  asleep: boolean;
+  at: number;
+  due?: number;
+  threadId: string;
+  thread?: Thread;
+  deleted?: Deletion;
+  sessionSince?: number;
+}
+
+// Why the board tells a terminal to close an owner it holds. Each is told in a list of the reply of its own
+// (wakes.ts HEARD), as the terminal says each in its own words.
+export type CloseReason = 'deleted' | 'restart' | 'closed' | 'quiet';
+
+// One reason to close a held owner, and when it holds. The rules are asked in order and the first that holds closes
+// it, so an owner is closed for one reason; one no rule holds for is kept. Each reads the owner, its thread as the
+// board stores it, and the time, and is asked again with each reply, so a close the terminal missed is said again.
+// A new reason is one more rule here, its name one more CloseReason.
+export interface CloseRule {
+  why: CloseReason;
+  closes: (owner: HeldOwner, now: number) => boolean;
+}
+
+export const CLOSE_RULES: readonly CloseRule[] = [
+  // Its thread deleted, once its undo is past (CLOSE_AFTER_DELETE_MS), so an Undo finds its owner still there; or gone
+  // from the board altogether, with no deletion kept.
+  { why: 'deleted', closes: (owner, now) => !owner.thread && (!owner.deleted || now - Date.parse(owner.deleted.at) >= CLOSE_AFTER_DELETE_MS) },
+  // Its coordinator restarted it (restart_thread, #29): a restart for it, which it hasn't seen, said after its session
+  // started, in work not done (core/roles.ts restartAsked). It closes, even on show, and starts again at once on the same
+  // thread, as the restart waiting on it starts it (launchesOn); the session started again began after the restart, so
+  // it is never closed for it, nor is one whose terminal let it go before one of its name started again.
+  { why: 'restart', closes: (owner) => Boolean(owner.thread && owner.sessionSince !== undefined && restartAsked(owner.thread, owner.name, owner.sessionSince)) },
+  // Its coordinator closed its thread (close_thread): done, with the close still standing, as no person has written there
+  // since (core/roles.ts closeAsked). It closes at once, with no wait for its quiet hour.
+  { why: 'closed', closes: (owner) => owner.thread?.status === 'done' && closeAsked(owner.thread) !== undefined },
+  // Its thread done, and it asleep for QUIET_CLOSE_MS with nothing due for it, as its record says: a coordinator's word
+  // in a done thread doesn't set it back to work, so an owner whose wake for it failed is kept, or the word would be
+  // lost with no fresh owner to read it. One at work, waiting on people or in review is never closed so.
+  { why: 'quiet', closes: (owner, now) => owner.thread?.status === 'done' && owner.asleep && owner.due === undefined && now - owner.at >= QUIET_CLOSE_MS },
+];
+
+// The orchestrators and pairing sessions among those a terminal holds (`held`, with their records), each with where
+// its thread's work stands (`owners`, for one whose thread has a status), and those to close, each with the first rule
+// that holds for it (`closing`), in the order they are held. An agent whose session owns no thread is none of these.
+export function ownersNow(
+  presence: Presence,
+  board: Board,
+  held: readonly Pick<HeldOwner, 'name' | 'asleep' | 'at' | 'due'>[],
+  now: number,
+  rules: readonly CloseRule[] = CLOSE_RULES,
+): { owners: OwnerNow[]; closing: { name: string; why: CloseReason }[] } {
+  const owners: OwnerNow[] = [];
+  const closing: { name: string; why: CloseReason }[] = [];
+  for (const record of held) {
+    const session = presence.sessionOf(record.name);
+    const threadId = ownedThreadOf(session?.role);
+    if (!threadId) continue;
+    const thread = board.threads?.find((t) => t.id === threadId);
+    const deleted = thread ? undefined : board.deleted?.find((d) => d.kind === 'thread' && d.id === threadId);
+    const sessionSince = session && !session.ended ? session.since : undefined;
+    const owner: HeldOwner = { ...record, threadId, ...(thread && { thread }), ...(deleted && { deleted }), ...(sessionSince !== undefined && { sessionSince }) };
+    if (thread?.status) owners.push({ name: record.name, status: thread.status });
+    const rule = rules.find((r) => r.closes(owner, now));
+    if (rule) closing.push({ name: record.name, why: rule.why });
+  }
+  return { owners, closing };
+}
+
+// ---- the threads Tricot sets done itself ----------------------------------------
+
+// A thread Tricot sets done itself once its owner has had its time to, unless it is taken back first: which thread,
+// for which source (`by`, which takes back only its own), when (`at`), and how (`done`: as whom, with what summary,
+// and only while the thread isn't done already, which the source checks as it says it).
+export interface WrapUp {
+  thread: string;
+  by: string;
+  at: number;
+  done: (store: Store) => void;
+}
+
+// How a source finds again, as the server starts, the wrap-ups it was waiting on when the server stopped: from what
+// the board stored, at `now`.
+export type WrapUpRule = (store: Store, now: number) => WrapUp[];
+
+// The wrap-ups the server waits on, by thread, on one clock: a thread waits on one at a time, the one armed last.
+// They live in memory alone, so each source gives the rule that finds its own again after a restart (`adopt`).
+export class WrapUps {
+  private waiting = new Map<string, WrapUp>();
+  private timer: NodeJS.Timeout;
+
+  constructor(
+    private readonly store: Store,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.timer = setInterval(() => this.sweep(), SWEEP_MS);
+    this.timer.unref();
+  }
+
+  // A thread to set done at its time, in place of what it waited on before.
+  wrapUp(wrapUp: WrapUp): void {
+    this.waiting.set(wrapUp.thread, wrapUp);
+  }
+
+  // What the source waited for came (its owner's word, a person's): the thread's wrap-up goes, if it is that source's.
+  takeBack(thread: string, by: string): void {
+    if (this.waiting.get(thread)?.by === by) this.waiting.delete(thread);
+  }
+
+  // A source's wrap-ups, found again from what the board stored: run once, as the source starts with the server.
+  adopt(rule: WrapUpRule): void {
+    for (const wrapUp of rule(this.store, this.now())) this.wrapUp(wrapUp);
+  }
+
+  // Each wrap-up whose time has come is set done, once, and goes.
+  sweep(): void {
+    const now = this.now();
+    for (const [thread, wrapUp] of [...this.waiting]) {
+      if (now < wrapUp.at) continue;
+      this.waiting.delete(thread);
+      try {
+        wrapUp.done(this.store);
+      } catch {
+        // Its board has gone, or was archived: nothing to set done.
+      }
+    }
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+  }
+}
+
+// ---- the coordinator's close ------------------------------------------------------
+
+// What the coordinator's close arms (close_thread, #29), so it takes back only its own.
+const CLOSE = 'close';
+
+// A thread its coordinator asked its running owner to close (`close`, the request: core/roles.ts closeRequest), set done
+// CLOSE_WAIT_MS after it with the coordinator's summary, as that coordinator, while its work still waits on that close
+// (Store.closeWaiting): read again from the stored thread as it comes due, so work that went on after it (its owner set
+// it done or in review, its status changed, a person wrote, or the coordinator said anything else there, a follow-up it
+// sent on included) is left alone. It covers a close the loop guard held too, which never reached the owner.
+export function closeWrapUp(threadId: string, close: Pick<ThreadMessage, 'id' | 'at'>): WrapUp {
+  return {
+    thread: threadId,
+    by: CLOSE,
+    at: Date.parse(close.at) + CLOSE_WAIT_MS,
+    done: (store) => {
+      const waiting = store.closeWaiting(threadId);
+      if (waiting?.id !== close.id) return;
+      store.closeThread(threadId, closeSummaryOf(waiting.body), waiting.author);
+    },
+  };
+}
+
+// The owner set its thread done or in review itself: the close's wrap-up goes.
+export function closeTakenBack(wrapUps: WrapUps, threadId: string): void {
+  wrapUps.takeBack(threadId, CLOSE);
+}
+
+// The close's rule for finding its wrap-ups again as the server starts (WrapUps.adopt): every thread whose work still
+// waits on a close, from what the board stored (Store.closesAsked), due when it was.
+export const closesWaiting: WrapUpRule = (store) => store.closesAsked().map(({ thread, close }) => closeWrapUp(thread.id, close));

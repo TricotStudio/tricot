@@ -254,7 +254,7 @@ export function startHost(options: HostOptions): Host {
     now,
     changed: () => schedule(),
     launches: (list) => launchOwners(list),
-    owners: (owners, closes, quiet) => tendOwners(owners, closes, quiet),
+    owners: (owners, closes, quiet, restarts) => tendOwners(owners, closes, quiet, restarts),
   });
 
   const router = new InputRouter({
@@ -741,11 +741,13 @@ export function startHost(options: HostOptions): Host {
     return true;
   }
 
-  // What the board says of the orchestrators this terminal holds: where their threads stand, and those to close, their
-  // thread deleted and its undo past, or done and asleep for an hour (core/roles.ts QUIET_CLOSE_MS). Only a tab Tricot
-  // started to own a thread is ever closed so, and one done and quiet not while it shows: it closes on a later report,
-  // once the person looks elsewhere.
-  function tendOwners(owners: OwnerNow[], closes: string[], quiet: string[]): void {
+  // What the board says of the orchestrators this terminal holds, as it decides it (server/sessions.ts): where their
+  // threads stand, and those to close, their thread deleted and its undo past, or done (asleep for an hour, core/roles.ts
+  // QUIET_CLOSE_MS, or closed by their coordinator), and those their coordinator restarted. Only a tab Tricot started to
+  // own a thread is ever closed so, and one done not while it shows: it closes on a later report, once the person looks
+  // elsewhere. One restarted closes even on show, and is started again as soon as it has had its time to close
+  // (closeMs), not RELAUNCH_MS later: the restart waiting on it starts it.
+  function tendOwners(owners: OwnerNow[], closes: string[], quiet: string[], restarts: string[] = []): void {
     for (const { name, status } of owners) ownerStatus.set(name.toLowerCase(), status);
     const ownerOf = (name: string) => agents.find((a) => a.thread !== undefined && a.state !== 'ended' && !a.closing && samePerson(a.name, name));
     for (const name of closes) {
@@ -759,7 +761,15 @@ export function startHost(options: HostOptions): Host {
       const owner = ownerOf(name);
       if (!owner || owner.index === visible) continue;
       ownerStatus.delete(name.toLowerCase());
-      say(`${owner.name} closed after an hour quiet: its thread is done, and a word there starts it again.`, ANSWER_HINT_MS);
+      say(`${owner.name} closed: its thread is done, and a word there starts it again.`, ANSWER_HINT_MS);
+      stopAgent(owner.index);
+    }
+    for (const name of restarts) {
+      const owner = ownerOf(name);
+      if (!owner) continue;
+      ownerStatus.delete(name.toLowerCase());
+      launched.set(owner.thread!, now() - RELAUNCH_MS + closeMs);
+      say(`${owner.name} closed to start again: its coordinator restarted it on its thread.`, ANSWER_HINT_MS);
       stopAgent(owner.index);
     }
   }

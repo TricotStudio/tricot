@@ -49,6 +49,14 @@
 // turn ends. Where a steer and what a person said in the thread disagree,
 // the person's word wins (threads.ts STEER_RULE).
 //
+// The same coordinator ends an owner's work with close_thread, or starts its
+// owner again with restart_thread (#29). With its owner running, a close is
+// kept in the thread and delivered as a steer is, asking it to stop its
+// subagents and set the thread done with what landed; with none, the
+// coordinator's summary is its last word and the work is done at once
+// (store/threads.ts closeThread). A restart is a note delivered the same way,
+// which the owner started again reads first.
+//
 // What each kind means, and the words said of it, is one table
 // (talkKinds.ts), which every reader of a marked message asks.
 

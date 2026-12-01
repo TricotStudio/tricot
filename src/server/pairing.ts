@@ -29,7 +29,11 @@
 // thread done with what changed, and one not done DONE_WAIT_MS later is set
 // done with the summary. A server that starts finds the threads of those left
 // at work, which no page says are there, and ends them so once they have been
-// idle as long.
+// idle as long. Both are wrap-ups, which the server's sessions module sets
+// done on its one clock (sessions.ts WrapUps): pairing arms them, takes one
+// back as a request comes or the person pairs there again, and finds them
+// again after a restart by its rule (leftAtWork). What runs the views and
+// pages stays here.
 
 import { randomUUID } from 'node:crypto';
 import { findAgent } from '../core/agents/registry';
@@ -38,6 +42,7 @@ import { PAIRING_GONE_MS, PAIRING_IDLE_MS, type PairingEnd, type PairingSession 
 import { BoardError, type Store } from '../core/store';
 import { samePerson } from '../core/format';
 import { boardKey, type Comment } from '../core/types';
+import { WrapUps, type WrapUp, type WrapUpRule } from './sessions';
 
 const SWEEP_MS = 30_000;
 const MAX_SESSIONS = 200;
@@ -68,16 +73,21 @@ export class PairingSessions {
   private live = new Map<string, Live>();
   private places = new Map<string, Place>();
   private timer: NodeJS.Timeout;
-  // The threads of sessions of their own whose pairing ended, to set done once their agent has had DONE_WAIT_MS to.
-  private ending = new Map<string, { at: number; person: string; summary: string }>();
+  // The threads of sessions of their own whose pairing ended, to set done once their agent has had DONE_WAIT_MS to
+  // (sessions.ts): the server's wrap-ups, else ones of its own (`own`), which it sweeps too, as a test does.
+  private readonly wrapUps: WrapUps;
+  private readonly own: boolean;
 
   constructor(
     private readonly store: Store,
     private readonly now: () => number = Date.now,
+    wrapUps?: WrapUps,
   ) {
+    this.wrapUps = wrapUps ?? new WrapUps(store, now);
+    this.own = !wrapUps;
     this.timer = setInterval(() => this.sweep(), SWEEP_MS);
     this.timer.unref();
-    this.adoptLeftAtWork();
+    this.wrapUps.adopt(leftAtWork);
   }
 
   // A person starts pairing with an agent on a block's parts of a kind: one of
@@ -137,7 +147,7 @@ export class PairingSessions {
         this.store.pairingStarted(session);
       }
       live.place = k;
-      if (own) this.ending.delete(own.id);
+      if (own) this.wrapUps.takeBack(own.id, PAIRING);
     } else this.store.pairingStarted(session);
     this.live.set(session.id, live);
     while (this.live.size > MAX_SESSIONS) this.close(this.live.keys().next().value!, 'gone');
@@ -156,7 +166,7 @@ export class PairingSessions {
         live.active = this.now();
         if (!live.session.launch || !addressed(live.session.agent)) return;
         const thread = this.store.pairingRequest(live.session, comment.body);
-        if (thread) this.ending.delete(thread.id);
+        if (thread) this.wrapUps.takeBack(thread.id, PAIRING);
         return;
       }
       const own = (comment.mentions ?? []).map((m) => this.store.pairingThread(blockId, person, { owner: m })).find(Boolean);
@@ -217,15 +227,8 @@ export class PairingSessions {
     for (const [k, place] of [...this.places]) {
       if (place.left && now - place.left.at >= PAIRING_LEAVE_MS) this.endPlace(k, place.left.why);
     }
-    for (const [thread, { at, person, summary }] of [...this.ending]) {
-      if (now < at) continue;
-      this.ending.delete(thread);
-      try {
-        this.store.pairingDone(thread, person, summary);
-      } catch {
-        // Its board has gone, or was archived: nothing to set done.
-      }
-    }
+    // And the wrap-ups, when they are its own (a test's, on its clock): the server's are swept on theirs (sessions.ts).
+    if (this.own) this.wrapUps.sweep();
   }
 
   // A board deleted for good: its sessions go, with no summary to leave.
@@ -258,18 +261,9 @@ export class PairingSessions {
     this.places.delete(k);
     try {
       const ended = this.store.pairingEnded(place.session, this.now(), why);
-      if (ended.thread) this.ending.set(ended.thread, { at: this.now() + DONE_WAIT_MS, person: place.session.person, summary: ended.summary });
+      if (ended.thread) this.wrapUps.wrapUp(setDone(ended.thread, this.now() + DONE_WAIT_MS, place.session.person, ended.summary));
     } catch {
       // Its piece or board has gone, or the board was archived: nothing to leave.
-    }
-  }
-
-  // The sessions of their own a server finds at work as it starts, which no page says are there: each ends as one
-  // going idle would, PAIRING_IDLE_MS from now, unless the person pairs there again.
-  private adoptLeftAtWork(): void {
-    const at = this.now() + PAIRING_IDLE_MS;
-    for (const { thread } of this.store.pairingThreadsAtWork()) {
-      this.ending.set(thread.id, { at, person: thread.startedBy.name, summary: 'The pairing ended as Tricot restarted, and no one paired here again.' });
     }
   }
 
@@ -281,6 +275,7 @@ export class PairingSessions {
 
   stop(): void {
     clearInterval(this.timer);
+    if (this.own) this.wrapUps.stop();
   }
 
   private mine(id: string, person: string): Live | undefined {
@@ -288,6 +283,24 @@ export class PairingSessions {
     return live && samePerson(live.session.person, person) ? live : undefined;
   }
 }
+
+// What pairing's wrap-ups are armed by, so it takes back only its own (sessions.ts).
+const PAIRING = 'pairing';
+
+// A session of its own's thread, set done at `at` unless taken back: as the person who paired, with the summary, and
+// only while it is still a pairing session's thread not done (store.pairingDone).
+const setDone = (thread: string, at: number, person: string, summary: string): WrapUp => ({
+  thread,
+  by: PAIRING,
+  at,
+  done: (store) => store.pairingDone(thread, person, summary),
+});
+
+// Pairing's rule for finding its wrap-ups again (sessions.ts adopt): the sessions of their own a server finds at work
+// as it starts, which no page says are there, as the pairings lived in memory alone. Each ends as one going idle
+// would, PAIRING_IDLE_MS from now, unless the person pairs there again.
+const leftAtWork: WrapUpRule = (store, now) =>
+  store.pairingThreadsAtWork().map(({ thread }) => setDone(thread.id, now + PAIRING_IDLE_MS, thread.startedBy.name, 'The pairing ended as Tricot restarted, and no one paired here again.'));
 
 // A session of its own's page, by board, page (none for the board context), person and agent.
 const placeKey = (key: string, pageId: string | undefined, person: string, agent: string): string => `${key}\u0000${pageId ?? ''}\u0000${person.toLowerCase()}\u0000${agent.toLowerCase()}`;

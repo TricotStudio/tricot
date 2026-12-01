@@ -33,6 +33,7 @@ import { PairingSessions } from './pairing';
 import type { Leads } from './leads';
 import { Presence } from './presence';
 import { Seats, type SeatNews } from './seats';
+import { closesWaiting, WrapUps } from './sessions';
 import { createLeasesRouter } from './leasesRoutes';
 import type { Leases } from './leases';
 import { createSeatsRouter } from './seatsRoutes';
@@ -183,8 +184,13 @@ export function createApp(
   // What's out, and updating to it: from the page or `tricot update` (updateRoutes.ts).
   if (options.updates) app.use('/api/update', createUpdateRouter(options.updates, { person }));
   const steps = new Steps(store, presence);
+  // The threads Tricot sets done itself once their owner has had its time to, on one clock: pairing's, as the pairing
+  // on a page ends, and a coordinator's close its owner didn't wrap up (sessions.ts, the one place that decides how a
+  // session for a thread starts and ends), the closes a restart left waiting found again from the board.
+  const wrapUps = new WrapUps(store);
+  wrapUps.adopt(closesWaiting);
   // Who is pairing with which agent on which piece (pairing.ts).
-  const pairing = new PairingSessions(store);
+  const pairing = new PairingSessions(store, Date.now, wrapUps);
   store.reservedAgents = (key) => pairing.reserved(key);
   // Each agent's plan usage, from its harness, for its panel (usageRoutes.ts).
   app.use('/api/agents', createUsageRouter(store, new Usage()));
@@ -213,7 +219,7 @@ export function createApp(
   const codexWakes = loopback ? new CodexWakes(store, presence, options.codexWakes) : undefined;
   // On the network, each session takes the address its agent reached the board at, which is the one its person reaches it at too.
   const address = loopback ? ownAddress(options.mcpUrl) : undefined;
-  mountMcp(app, store, { allowFilePaths: loopback, offerListen: loopback, presence, steps, pairing, connectors: options.connectors, groups: options.toolGroups ?? new ToolGroups(), version: options.version, costs, commitFiles, codexWakes, ...(address && { address }), ...(options.cli && { cli: options.cli }) });
+  mountMcp(app, store, { allowFilePaths: loopback, offerListen: loopback, presence, steps, pairing, wrapUps, connectors: options.connectors, groups: options.toolGroups ?? new ToolGroups(), version: options.version, costs, commitFiles, codexWakes, ...(address && { address }), ...(options.cli && { cli: options.cli }) });
   return app;
 }
 

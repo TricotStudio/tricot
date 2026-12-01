@@ -19,14 +19,18 @@ import type { Actor } from '../../core/types';
 //
 // A call one of the owner's subagents makes comes through the same session, so a steer it opens counts as seen by the
 // owner: nothing in the call says which of them made it.
-export function steersFirst(store: Store, getActor: () => Actor, owns: string | undefined, told: Shown): (call: () => Promise<CallToolResult>) => Promise<CallToolResult> {
+//
+// A restart (core/talkKinds.ts `ends: 'session'`) said after the session started (`startedAt`) is held back from it: it
+// is the session the restart closes, which never reads or 👀s it, so the restart still waits on its owner and the session
+// started again reads it first (server/sessions.ts).
+export function steersFirst(store: Store, getActor: () => Actor, owns: string | undefined, told: Shown, startedAt?: number): (call: () => Promise<CallToolResult>) => Promise<CallToolResult> {
   if (!owns) return (call) => call();
   // The steers its owner hasn't seen, and how they read; none once its thread is gone.
   const pending = (): { ids: string[]; notice: string } | undefined => {
     const owner = getActor().name;
     try {
       const { board, thread } = store.getThread(owns);
-      const steers = nextCallFor(thread, owner);
+      const steers = nextCallFor(thread, owner, startedAt);
       return steers.length ? { ids: steers.map((s) => s.id), notice: steersNotice(board, thread, steers, owner) } : undefined;
     } catch {
       return undefined;

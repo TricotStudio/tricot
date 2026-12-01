@@ -446,9 +446,11 @@ export interface ThreadMessage {
 
 // How a marked message was said between agents in the thread an agent owns
 // (core/agentTalk.ts): its owner tells the coordinator a finding or asks it a
-// question, and the coordinator steers the owner. Kept in the thread, for the
-// one agent it is said to, and counted by the loop guard.
-export type SaidAs = 'tell' | 'ask' | 'steer';
+// question, and the coordinator steers the owner, asks it to wrap up and close
+// the thread (close), or starts it again with a note to read first (restart).
+// Kept in the thread, for the one agent it is said to, and counted by the loop
+// guard.
+export type SaidAs = 'tell' | 'ask' | 'steer' | 'close' | 'restart';
 
 // A card a thread's message led to: a card of a registered kind (a decision, a task: a part adds them), a
 // block, or a comment on one of those cards (`on`).

@@ -333,6 +333,15 @@ export const MIGRATIONS: Migration[] = [
     name: 'marked thread messages',
     up() {},
   },
+  {
+    // 23: a marked message may also be the coordinator's word that closes the
+    // thread's work (`close`: its owner wraps up and sets it done) or starts its
+    // owner again (`restart`: with a note it reads first), core/talkKinds.ts.
+    // Nothing here changes: this version is so that a Tricot before it refuses
+    // a file that may hold such messages, rather than open it and misread them.
+    name: 'thread closes and restarts',
+    up() {},
+  },
 ];
 
 type Row = { board: string; owner: string; kind: string; id: string; body: string };

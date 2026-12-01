@@ -551,8 +551,9 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 // whose parent is an agent (core/lineage.ts parentOf), so not a pairing session's, whose parent is the person pairing
 // and which no coordinator hands out or steers, with its owner and where its work stands, then what its owner and the
 // coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest of the
-// rest, the tells and steers, each as its kind says (core/talkKinds.ts). Only a coordinator's get_board says it (the
-// part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
+// rest, the tells and steers, each as its kind says (core/talkKinds.ts). A thread whose owner no session answers for on
+// the board now is marked not running, so the coordinator tells work whose owner stopped from work under way (#29).
+// Only a coordinator's get_board says it (the part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
 
 // How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
 const OPEN_WORK_SAID = 4;
@@ -578,8 +579,13 @@ function markedLine(board: Board, message: ThreadMessage, kind: TalkKind, viewer
   return `${kind.words.did} ${to}${kind.asks ? ' (open)' : ''}: ${body}${touched}`;
 }
 
-// A thread of the open work: its line, its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
-function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined): string[] {
+// What the line of a thread whose owner is not running ends with, and what the open work then says to do with it.
+const NOT_RUNNING = 'not running';
+const NOT_RUNNING_HOW = 'A thread marked not running has no session of its owner on the board: close it with close_thread if its work is over, or restart it with restart_thread.';
+
+// A thread of the open work: its line, marked where its owner is not running, its open asks, then its latest tells and
+// steers, at most OPEN_WORK_SAID of them.
+function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined, stopped: boolean): string[] {
   const marked = thread.messages.flatMap((message) => {
     const kind = talkOf(message);
     return kind ? [{ message, kind }] : [];
@@ -589,19 +595,25 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
   const latest = talk.slice(Math.max(0, talk.length - (OPEN_WORK_SAID - asked.length)));
   const more = marked.length - asked.length - latest.length;
   return [
-    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}`,
+    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}${stopped ? ` · ${NOT_RUNNING}` : ''}`,
     ...[...asked, ...latest].map(({ message, kind }) => `  - ${markedLine(board, message, kind, viewer)}`),
     ...(more > 0 ? [`  - (${more} more said there: get_thread)`] : []),
   ];
 }
 
-// The open work, those with an open ask first, then the latest worked on; none while there is none.
-export function openWorkDigest(board: Board, viewer?: string): string | undefined {
-  const open = (board.threads ?? []).filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread)?.kind === 'agent').map((thread) => ({ thread, asks: openAsks(thread) }));
+// The open work, those with an open ask first, then the latest worked on; none while there is none. `answering`: whether
+// a session of a name answers on the board now, the test Tricot's terminal starts an owner by (roles.ts launchesOn),
+// which the server makes from who is on the board. A thread whose owner none answers for is marked, and only then does
+// the how line say what to do with one. With none given, nothing is marked.
+export function openWorkDigest(board: Board, viewer?: string, answering?: (name: string) => boolean): string | undefined {
+  const open = (board.threads ?? [])
+    .filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread)?.kind === 'agent')
+    .map((thread) => ({ thread, asks: openAsks(thread), stopped: Boolean(answering && thread.owner && !answering(thread.owner)) }));
   if (open.length === 0) return undefined;
   open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));
-  const how = "The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with steer_thread.";
-  return [`## Open work (${open.length})`, how, ...open.flatMap(({ thread, asks }) => openWorkLines(board, thread, asks, viewer))].join('\n');
+  const marked = open.some(({ stopped }) => stopped) ? ` ${NOT_RUNNING_HOW}` : '';
+  const how = `The work handed out and not done: each owner's open asks first, then the latest tells and steers. Answer an open ask with steer_thread.${marked}`;
+  return [`## Open work (${open.length})`, how, ...open.flatMap(({ thread, asks, stopped }) => openWorkLines(board, thread, asks, viewer, stopped))].join('\n');
 }
 
 // A thread in full, for get_thread: its lens, every message with its id

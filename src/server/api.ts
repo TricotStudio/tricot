@@ -461,8 +461,9 @@ export function createApiRouter(
   // falls asleep or is given something to do: while it holds them they show
   // asleep once their turn is over, and their waits end their turn
   // (sleepers.ts). It hears back each one's record and what is due for it
-  // (wakes.ts). A terminal's alone, with its key: Tricot's page acts as the
-  // person too, but holds no agent to wake.
+  // (wakes.ts), and the owners of threads it starts and closes (sessions.ts).
+  // A terminal's alone, with its key: Tricot's page acts as the person too,
+  // but holds no agent to wake.
   on(routes.wakes, (req, res) => {
     const person = res.locals.person as PersonVerdict | undefined;
     if (!person?.ok || person.from !== 'terminal') {

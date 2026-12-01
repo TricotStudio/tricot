@@ -18,7 +18,7 @@ import { TALK_KINDS, talkKind, talkKinds } from '../talkKinds';
 import { onBoardNow } from '../whoAnswers';
 import { blocksWords, selectionBlocks, selectionGroup, selectionPage, threadCards } from '../threadSelection';
 import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWork } from '../threads';
-import { inConversation, STATUS_WORDS, verdictMessage, type ReviewVerdict } from '../roles';
+import { CLOSE_SUMMARY_LIMIT, closeAsked, inConversation, STATUS_WORDS, verdictMessage, type ReviewVerdict } from '../roles';
 import { type Actor, type Block, type Board, type Group, type MessageLens, type SaidAs, type ScratchPage, type Thread, type ThreadDoor, type ThreadLens, type ThreadMessage, type ThreadRef, type ThreadStatus, boardKey } from '../types';
 
 // How a thread starts besides its message and lens: as the board's General
@@ -92,6 +92,16 @@ function quickQuestionWords(thread: Thread): string {
     ? `Send ${asked.author.name}'s message on with route_to_thread first (thread_id: ${thread.id}, message_id: ${asked.id}, and a title for new work)`
     : "Send a person's message on with route_to_thread first";
   return `Thread "${clip(thread.title, 60)}" is a quick question in the board's conversation, so it has no status to set: work goes in a thread of its own. ${send}, then say where the work stands in the thread it goes to.`;
+}
+
+// Why a thread's coordinator can't close its work or start its owner again (#29: core/talkKinds.ts close, restart), as
+// its work stands: done already, as a follow-up of done work goes on as new work; or, for a close, waiting for a person's
+// review, as done means landed. None when it can.
+export function closingRefusal(thread: Pick<Thread, 'title' | 'status'>, said: 'close' | 'restart'): string | undefined {
+  const where = `Thread "${clip(thread.title, 60)}"`;
+  if (thread.status === 'done') return said === 'close' ? `${where} is done already.` : `${where} is done: a follow-up of its work goes on with route_to_thread.`;
+  if (said === 'close' && thread.status === 'in-review') return `${where} waits for a person's review, and done means landed: ask them in the thread to review it rather than close it.`;
+  return undefined;
 }
 
 // Threads: conversations through which people work on the project with agents. A person (or an agent)
@@ -476,6 +486,64 @@ export class Threads {
     thread.status = status;
     this.repo.record(board, actor, 'thread_status_changed', `marked the work of thread "${clip(thread.title, 60)}" ${STATUS_WORDS[status]}`, { item: thread.id });
     return thread;
+  }
+
+  // The thread's coordinator closes its work (close_thread, #29): its summary goes in the thread as its message, and the
+  // work is done, set by the coordinator, as when its owner is gone and can't say so itself. Who may close it is checked
+  // where it is asked (whoAnswers.ts maySay), as a steer's sayer is: here, that an agent other than its owner closes
+  // work that isn't done already or waiting for a person's review (closingRefusal). A person's word there later sets it
+  // back to work (postToThread), as after any done.
+  closeThread(threadId: string, summary: string, actor: Actor): Thread {
+    const { board, thread } = this.repo.getThread(threadId);
+    guardArchived(board);
+    const where = `Thread "${clip(thread.title, 60)}"`;
+    if (actor.kind !== 'agent') throw new BoardError("Only a thread's coordinator closes its work: a person says so in the thread.");
+    if (!thread.owner) throw new BoardError(`${where} has no owner, so it has no work to close.`);
+    if (samePerson(actor.name, thread.owner)) throw new BoardError(`${where} is yours: say where its work stands with set_thread_status.`);
+    if (inConversation(thread)) throw new BoardError(`${where} is a quick question of the board's conversation, not work: it has nothing to close.`);
+    const refused = closingRefusal(thread, 'close');
+    if (refused) throw new BoardError(refused, 'conflict');
+    this.postToThread(thread.id, limited(required(summary, 'A summary'), CLOSE_SUMMARY_LIMIT, 'A summary'), actor);
+    thread.status = 'done';
+    this.repo.record(board, actor, 'thread_status_changed', `closed thread "${clip(thread.title, 60)}", its work ${STATUS_WORDS.done}`, { item: thread.id });
+    return thread;
+  }
+
+  // The threads of every board whose work waits on its coordinator's close to be set done (closeWaitingIn), with that
+  // close. What Tricot sets done itself once their owner has had its time to, found again as the server starts
+  // (server/sessions.ts closesWaiting).
+  closesAsked(): { thread: Thread; close: ThreadMessage }[] {
+    return this.repo.allBoards().flatMap((board) =>
+      (board.threads ?? []).flatMap((thread) => {
+        const close = this.closeWaitingIn(board, thread);
+        return close ? [{ thread, close }] : [];
+      }),
+    );
+  }
+
+  // The close a thread's work still waits on, for Tricot to set it done with its summary (server/sessions.ts
+  // closeWrapUp, which reads it again as it comes due); none once that work went on after it.
+  closeWaiting(threadId: string): ThreadMessage | undefined {
+    const { board, thread } = this.repo.getThread(threadId);
+    return this.closeWaitingIn(board, thread);
+  }
+
+  // Its standing close (core/roles.ts closeAsked: no person has written since), in work neither done nor waiting for a
+  // person's review, while the work hasn't gone on after it: its status hasn't changed since (a needs-you leaves it for
+  // the person; the one the loop guard set as it held the close itself is the close's own), and the coordinator that
+  // said it has said nothing else there since (a steer, a restart, a follow-up it sent on). Work that went on after a
+  // close is no longer the close's to end.
+  private closeWaitingIn(board: Board, thread: Thread): ThreadMessage | undefined {
+    if (!thread.status || thread.status === 'done' || thread.status === 'in-review') return undefined;
+    const close = closeAsked(thread);
+    if (!close) return undefined;
+    const after = thread.messages.slice(thread.messages.indexOf(close) + 1);
+    if (after.some((m) => m.author.kind === close.author.kind && samePerson(m.author.name, close.author.name))) return undefined;
+    const said = this.repo.events(board, { types: ['thread_replied'], itemId: thread.id, after: close.at, order: 'asc' }).find((e) => e.commentId === close.id);
+    if (!said) return undefined;
+    const changed = this.repo.events(board, { types: ['thread_status_changed'], itemId: thread.id, order: 'desc', limit: 1 })[0];
+    const ownHold = close.held !== undefined && changed?.seq === said.seq + 1;
+    return changed && changed.seq > said.seq && !ownHold ? undefined : close;
   }
 
   // A person's verdict on work waiting for their review (core/roles.ts): it looks good and is to be committed, or it needs

@@ -175,7 +175,8 @@ export interface WakeReply {
   launches?: Launch[]; // the owners of threads to start, to a terminal holding the board's coordinator (core/roles.ts)
   owners?: OwnerNow[]; // the orchestrators it holds, and where their threads' work stands
   closes?: string[]; // orchestrators to close: their thread deleted, past its undo
-  quiet?: string[]; // orchestrators to close too: their thread done, and asleep for an hour (core/roles.ts QUIET_CLOSE_MS)
+  quiet?: string[]; // orchestrators to close too: their thread done, and asleep for an hour (core/roles.ts QUIET_CLOSE_MS) or closed by their coordinator
+  restarts?: string[]; // orchestrators their coordinator restarted: closed, even on show, and started again at once (server/sessions.ts)
 }
 export type WakeLink = (report: WakeReport) => Promise<WakeReply | undefined>;
 
@@ -228,7 +229,7 @@ export interface WakesOptions {
   confirmMs?: number;
   retryMs?: number[];
   launches?: (launches: Launch[]) => void; // the owners of threads the board asks this terminal to start
-  owners?: (owners: OwnerNow[], closes: string[], quiet: string[]) => void; // where its orchestrators' work stands, those to close, and those done and quiet
+  owners?: (owners: OwnerNow[], closes: string[], quiet: string[], restarts: string[]) => void; // where its orchestrators' work stands, those to close, those done and quiet, and those restarted
 }
 
 export class Wakes {
@@ -518,7 +519,7 @@ export class Wakes {
       if (typeof reply.seq === 'number' && reply.seq > this.seq) this.seq = reply.seq;
       const refused = new Set((reply.refused ?? []).map((name) => name.toLowerCase()));
       for (const [key, held] of this.held) held.refused = refused.has(key);
-      this.options.owners?.(reply.owners ?? [], reply.closes ?? [], reply.quiet ?? []);
+      this.options.owners?.(reply.owners ?? [], reply.closes ?? [], reply.quiet ?? [], reply.restarts ?? []);
       if (reply.launches?.length) this.options.launches?.(reply.launches);
       for (const record of reply.agents ?? []) {
         const held = this.held.get(record.name.toLowerCase());

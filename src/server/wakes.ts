@@ -7,14 +7,19 @@
 // reading, or a wake that started a turn, moves `since` on. A word for its
 // next call it has seen while at work (a steer, core/talkKinds.ts) is the one
 // exception: it is no longer due (dueFor).
+//
+// The same reply carries what the board decided of the sessions the terminal
+// runs for threads: the owners it starts, where the work of those it holds
+// stands, and those it closes. Those decisions are sessions.ts's; this file
+// only says them on the wire, which older terminals read too.
 import { concernsAgent } from '../core/concerns';
-import { samePerson } from '../core/format';
-import { CLOSE_AFTER_DELETE_MS, handsOut, launchesOn, ownedThreadOf, policyOf, QUIET_CLOSE_MS, type Launch, type OwnerNow } from '../core/roles';
+import type { Launch, OwnerNow } from '../core/roles';
 import type { Store } from '../core/store';
 import { nextCallAt } from '../core/talkKinds';
 import { boardKey, type Board } from '../core/types';
 import { eventVisibleTo } from './mcp/backlog';
 import type { Presence } from './presence';
+import { launchesFor, ownersNow, type CloseReason } from './sessions';
 import type { DueRead, SleeperView } from './sleepers';
 
 export interface HeldAgent {
@@ -31,18 +36,29 @@ export interface WakesReply {
   agents: HeldAgent[];
   refused: string[]; // held by another terminal: not this one's to wake
   // To a terminal that holds the board's coordinator: the threads whose owner it
-  // starts, at work with none of that name on the board (core/roles.ts). Left
-  // out when there are none.
+  // starts, at work with none of that name on the board (sessions.ts
+  // launchesFor). Left out when there are none.
   launches?: Launch[];
   // The orchestrators it holds, with where their threads' work stands, and those
-  // to close: their thread deleted, past its undo (CLOSE_AFTER_DELETE_MS); and
-  // apart, so an older terminal doesn't say their thread was deleted, those
-  // whose thread is done and that have slept for QUIET_CLOSE_MS. Each left out
-  // when empty.
+  // to close (sessions.ts ownersNow), each in the list of its reason (HEARD):
+  // their thread deleted, past its undo; and apart, so an older terminal
+  // doesn't say their thread was deleted, those whose thread is done, and that
+  // have slept for an hour or whose coordinator closed it; and those whose
+  // coordinator restarted them, to close even on show and start again at once,
+  // which an older terminal leaves alone. Each left out when empty.
   owners?: OwnerNow[];
   closes?: string[];
   quiet?: string[];
+  restarts?: string[];
 }
+
+// A list of the reply that names owners to close.
+type CloseList = 'closes' | 'quiet' | 'restarts';
+
+// The list of the reply the terminal hears each reason to close an owner in (sessions.ts CloseRule), as it says each in
+// words of its own (cli/switcher/host.ts tendOwners). A new reason names its list here: one an older terminal reads as
+// it should, or a new one it leaves alone.
+const HEARD: Record<CloseReason, CloseList> = { deleted: 'closes', restart: 'restarts', closed: 'quiet', quiet: 'quiet' };
 
 // `read`: what was read for it before (its record's), read on from where it
 // ended, for as long as `since` stands. Each event is weighed once, as it is
@@ -66,8 +82,13 @@ export function dueFor(store: Store, board: Board, name: string, since: number, 
   return { since, scanned, ...(found !== undefined && { found }), ...(unseen.length && { nextCalls: unseen }), ...(due >= 0 && { due }) };
 }
 
+// The reply to a terminal's view of the agents it holds (`views`, and those it let go of, `gone`): their records and
+// what is due for each, and what the board decided of the sessions it runs for threads (sessions.ts), in the lists
+// the terminal reads.
 export function heldBy(store: Store, presence: Presence, board: Board, holder: string, views: SleeperView[], gone: string[], now = Date.now()): WakesReply {
   const key = boardKey(board);
+  // Those it let go of were closed or ended: their sessions answer no longer (presence.ts ended).
+  presence.ended(gone.filter((name) => presence.sleepers.held(key, name)?.holder === holder));
   const { held, refused } = presence.sleepers.report(key, holder, views, gone, board.seq);
   const agents = held.map(({ name, asleep, since, at, stuck }): HeldAgent => {
     const record = presence.sleepers.held(key, name);
@@ -75,47 +96,20 @@ export function heldBy(store: Store, presence: Presence, board: Board, holder: s
     if (record) record.read = read;
     return { name, asleep, since, at, ...(read.due !== undefined && { due: read.due }), ...(stuck && { stuck: true as const }) };
   });
-  const answering = (name: string) =>
-    Boolean(presence.sleepers.held(key, name)) || presence.list(key).some((agent) => agent.state !== 'away' && samePerson(agent.name, name));
-  const names = held.map(({ name }) => name);
-  return { seq: board.seq, agents, refused, ...launchesFor(presence, board, names, answering), ...ownersOf(presence, board, agents, now) };
-}
-
-// The orchestrators and pairing sessions among those held, with their threads' status; those whose thread was deleted, once its undo is
-// past, or is gone from the board altogether, to close; and those whose thread is done and that have slept for
-// QUIET_CLOSE_MS, as their record says (`asleep`, `at`), with nothing due for them, to close too (core/roles.ts): a
-// coordinator's word in a done thread doesn't set it back to work, so an owner whose wake for it failed is kept, or
-// the word would be lost with no fresh owner to read it. One at work, waiting on people or in review is never closed so.
-function ownersOf(presence: Presence, board: Board, held: Pick<HeldAgent, 'name' | 'asleep' | 'at' | 'due'>[], now: number): { owners?: OwnerNow[]; closes?: string[]; quiet?: string[] } {
-  const owners: OwnerNow[] = [];
-  const closes: string[] = [];
-  const quiet: string[] = [];
-  for (const { name, asleep, at, due } of held) {
-    const owned = ownedThreadOf(presence.sessionOf(name)?.role);
-    if (!owned) continue;
-    const thread = board.threads?.find((t) => t.id === owned);
-    if (thread) {
-      if (thread.status) owners.push({ name, status: thread.status });
-      if (thread.status === 'done' && asleep && due === undefined && now - at >= QUIET_CLOSE_MS) quiet.push(name);
-      continue;
-    }
-    const deleted = board.deleted?.find((d) => d.kind === 'thread' && d.id === owned);
-    if (!deleted || now - Date.parse(deleted.at) >= CLOSE_AFTER_DELETE_MS) closes.push(name);
-  }
-  return { ...(owners.length && { owners }), ...(closes.length && { closes }), ...(quiet.length && { quiet }) };
-}
-
-// The owners this terminal starts (core/roles.ts): those of the agent kinds of the coordinators it holds that hand work
-// out (handsOut), each kind from its own coordinator's terminal; and one of a kind no coordinator on the board is, from
-// the terminal holding the coordinator seen last. So a thread's owner is started by one terminal, however many hold coordinators.
-function launchesFor(presence: Presence, board: Board, held: string[], answering: (name: string) => boolean): { launches?: Launch[] } {
-  const kindOf = (name: string) => presence.sessionOf(name)?.tool;
-  const handsOutHere = (name: string) => handsOut(policyOf(presence.sessionOf(name)?.role));
-  const mine = new Set(held.filter(handsOutHere).map(kindOf));
-  if (!mine.size) return {};
-  const coordinators = presence.coordinatorsOn(boardKey(board));
-  const onBoard = new Set(coordinators.map(kindOf));
-  const lastSeenIsMine = held.some((name) => coordinators[0] !== undefined && samePerson(name, coordinators[0]));
-  const launches = launchesOn(board, answering, presence.list(boardKey(board))).filter((launch) => mine.has(launch.agent) || (!onBoard.has(launch.agent) && lastSeenIsMine));
-  return launches.length ? { launches } : {};
+  const launches = launchesFor(presence, board, held.map(({ name }) => name));
+  const { owners, closing } = ownersNow(presence, board, agents, now);
+  const heard = (list: CloseList) => closing.filter(({ why }) => HEARD[why] === list).map(({ name }) => name);
+  const closes = heard('closes');
+  const quiet = heard('quiet');
+  const restarts = heard('restarts');
+  return {
+    seq: board.seq,
+    agents,
+    refused,
+    ...(launches.length && { launches }),
+    ...(owners.length && { owners }),
+    ...(closes.length && { closes }),
+    ...(quiet.length && { quiet }),
+    ...(restarts.length && { restarts }),
+  };
 }

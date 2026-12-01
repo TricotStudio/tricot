@@ -26,6 +26,7 @@ import type { ConnectorTool } from '../connectors/connector';
 import { DROP_GRACE_MS, REST_MS, STUCK_MS, STUCK_SHOWN_MS, WRONG_SLEEPS, type ListenSession } from '../listeners';
 import type { PairingSessions } from '../pairing';
 import type { AgentFocus, Presence } from '../presence';
+import type { WrapUps } from '../sessions';
 import type { Steps } from '../steps';
 import type { ToolCosts } from '../toolCosts';
 import type { Hangups } from './hangups';
@@ -78,6 +79,9 @@ export interface Connection {
   // The thread its session owns under an agent for a parent, an orchestrator's (core/roles.ts ROLE_KINDS `parent`): its
   // updates carry what is for it (ownersRead), and its parent's steers open its calls' results (steers.ts).
   owns?: string;
+  // When the session started, on the server's clock (presence.ts AgentSession.since): a restart said after it is for the
+  // session started again, not this one (steers.ts).
+  startedAt?: number;
 }
 
 // Whether a session sleeps between turns by `tricot listen`
@@ -181,6 +185,9 @@ export interface McpOptions {
   groups?: ToolGroups;
   // Who is pairing with this agent (pairing.ts): said in get_board and its updates while it lasts.
   pairing?: PairingSessions;
+  // The threads Tricot sets done itself once their owner has had its time to (sessions.ts): a coordinator's close arms
+  // one, and its owner setting done takes it back. None: a close waits on its owner alone.
+  wrapUps?: WrapUps;
   // The version of Tricot, which the server tells agents it is.
   version?: string;
   // What each tool call costs the agent, in sizes only (toolCosts.ts): every call is measured when given.
@@ -327,7 +334,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // How far its updates have reminded it to refresh the status, by board key.
   const standingReminded = new Map<string, number>();
   const told = new Shown();
-  const steered = steersFirst(store, getActor, connection.owns, told);
+  const steered = steersFirst(store, getActor, connection.owns, told, connection.startedAt);
   const agent = () => agentOfMcpClient(connection.clientName());
   // A Codex connected on its own is woken in its own session: its waits end its turn while Tricot holds it.
   const queued = options.codexWakes?.session(connection, getActor);

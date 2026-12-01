@@ -23,6 +23,7 @@
 import { EventEmitter } from 'node:events';
 import type { AgentRule } from '../core/agentRules';
 import { presenceRank, type PresenceState } from '../core/delivery';
+import { samePerson } from '../core/format';
 import type { CardKindName } from '../core/pins';
 import { handsOut, policyOf, type HeldLaunch, type SessionRole } from '../core/roles';
 import { coordinatorsOf } from '../core/whoAnswers';
@@ -53,6 +54,11 @@ export interface AgentSession {
   tool?: string;
   runsOn?: AgentRule;
   role?: SessionRole; // a coordinator's or an orchestrator's (core/roles.ts), as its address says
+  // When it started, on the server's clock: a restart said after it closes it, and is read by the session started
+  // again (server/sessions.ts). Given by the session, else when the server heard it start.
+  since?: number;
+  // The terminal that held it let it go (ended), and no session of its name has started since: it answers no longer.
+  ended?: true;
 }
 
 export interface AgentPresence {
@@ -130,12 +136,22 @@ export class Presence {
   }
 
   // Its MCP session started: what it says of the agent, in place of what
-  // an earlier one said.
+  // an earlier one said, and when it started.
   started(name: string, session: AgentSession): void {
     const key = name.toLowerCase();
     this.sessions.delete(key); // re-inserted last: the map runs oldest to newest
-    this.sessions.set(key, structuredClone(session));
+    const { ended: _ended, ...said } = structuredClone(session);
+    this.sessions.set(key, { ...said, since: session.since ?? this.now() });
     while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value!);
+  }
+
+  // The terminal holding these agents let them go (server/wakes.ts heldBy, from its view's `gone`): closed or ended, so
+  // their sessions answer no longer, until one of the name starts again.
+  ended(names: readonly string[]): void {
+    for (const name of names) {
+      const session = this.sessions.get(name.toLowerCase());
+      if (session) session.ended = true;
+    }
   }
 
   sessionOf(name: string): AgentSession | undefined {
@@ -298,6 +314,15 @@ export class Presence {
   hears(boardId: string, name: string): boolean {
     const waits = [...(this.boards.get(boardId) ?? [])].some(([agent, e]) => agent.toLowerCase() === name.toLowerCase() && e.waiting > 0);
     return waits || this.sleepers.held(boardId, name) !== undefined;
+  }
+
+  // Whether a session of this name answers on a board now: a terminal holds it to wake, or it is on the board, not away,
+  // and its terminal hasn't let it go since it started (ended). The one test of an owner running: Tricot's terminal starts
+  // a thread's owner by it (core/roles.ts launchesOn, sessions.ts launchesFor), a coordinator's open work marks an owner
+  // not running by it (core/threads.ts openWorkDigest), and close_thread and restart_thread say what they do by it.
+  answers(boardId: string, name: string): boolean {
+    if (this.sleepers.held(boardId, name)) return true;
+    return !this.sessions.get(name.toLowerCase())?.ended && this.list(boardId).some((agent) => agent.state !== 'away' && samePerson(agent.name, name));
   }
 
   // The card this agent last read or changed over MCP, on any board, within

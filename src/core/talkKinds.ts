@@ -1,6 +1,7 @@
-// What each kind of agents' talk in a thread an agent owns means, in one table (#18, #22, #25, #27): what its owner
-// says up to the coordinator, a tell or an ask, and what the coordinator says down to it, a steer, each kept in the
-// thread as a marked message (ThreadMessage.said, core/agentTalk.ts). Every place that reads a marked message asks its
+// What each kind of agents' talk in a thread an agent owns means, in one table (#18, #22, #25, #27, #29): what its owner
+// says up to the coordinator, a tell or an ask, and what the coordinator says down to it, a steer, a close (wrap up and
+// set the thread done) or a restart (its session started again, with a note to read first), each kept in the thread as
+// a marked message (ThreadMessage.said, core/agentTalk.ts). Every place that reads a marked message asks its
 // kind here and never compares its name: who may say it and to whom, and what it carries (store/threads.ts
 // postMarked, server/mcp/tools/roles.ts steer_thread); whether it waits on the agent it is for and what answers it
 // (threads.ts agentAsking, the open work); how it reaches that agent (server/mcp/steers.ts, #20); and the words the
@@ -32,6 +33,10 @@ export interface TalkKind {
   // agent's 👀 (`seenBy`). One it has seen waits on it no longer, nor wakes it (`mayWait`, concerns.ts, server/wakes.ts);
   // one it hasn't seen when its turn ends wakes it as an @-mention does.
   delivery: 'mention' | 'next-call';
+  // What it ends, said by the coordinator (#29): the thread's work (`work`, a close: once its owner or Tricot sets the
+  // thread done, its owner's session closes at once, server/sessions.ts), or the owner's session (`session`, a restart:
+  // the session that started before it closes and starts again, and only the new one reads it). None for the rest.
+  ends?: 'work' | 'session';
   words: {
     a: string; // what it is called: "a tell"
     did: string; // what the agent that said it did: "told"
@@ -84,6 +89,34 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     delivery: 'next-call',
     words: { a: 'a steer', did: 'steered', verb: 'Steered', what: (by, to) => `${by} steered ${to}'s work` },
   },
+  // The coordinator's word that the work of its owner's thread is to close (close_thread, server/mcp/tools/roles.ts):
+  // it reaches a running owner as a steer does, which stops its subagents and sets the thread done with what landed.
+  close: {
+    key: 'close',
+    direction: 'down',
+    from: 'parent',
+    waits: true,
+    asks: false,
+    answeredBy: nothing,
+    carries: {},
+    delivery: 'next-call',
+    ends: 'work',
+    words: { a: 'a close', did: 'stopped', verb: 'Stopped', what: (by, to) => `${by} asked ${to} to wrap up and close its thread` },
+  },
+  // The coordinator's note to an owner it starts again on the same thread (restart_thread), read first as a steer is:
+  // one waiting on an owner no session answers for starts it (roles.ts askedOwner).
+  restart: {
+    key: 'restart',
+    direction: 'down',
+    from: 'parent',
+    waits: true,
+    asks: false,
+    answeredBy: nothing,
+    carries: {},
+    delivery: 'next-call',
+    ends: 'session',
+    words: { a: 'a restart', did: 'restarted', verb: 'Restarted', what: (by, to) => `${by} restarted ${to} on its thread, with a note to read first` },
+  },
 };
 
 // Every kind, in the table's order.
@@ -124,10 +157,18 @@ export function seenBy(message: Pick<ThreadMessage, 'said' | 'reactions'>, agent
 
 // What a thread holds for this agent to read at the top of its next call, oldest first: the messages of a kind
 // delivered so that another agent said to it (it is the one they @-mention first), that the loop guard didn't hold,
-// which reads as news, and that it hasn't seen.
-export function nextCallFor(thread: Pick<Thread, 'messages'>, agent: string): ThreadMessage[] {
+// which reads as news, and that it hasn't seen. A session that started at `startedAt` is not given a word that ends the
+// session (a restart) said after it started: that word is for the session started again, which reads it first.
+export function nextCallFor(thread: Pick<Thread, 'messages'>, agent: string, startedAt?: number): ThreadMessage[] {
   return thread.messages.filter(
-    (m) => talkOf(m)?.delivery === 'next-call' && !m.held && !samePerson(m.author.name, agent) && m.mentions?.[0] !== undefined && samePerson(m.mentions[0], agent) && !seenBy(m, agent),
+    (m) =>
+      talkOf(m)?.delivery === 'next-call' &&
+      !m.held &&
+      !samePerson(m.author.name, agent) &&
+      m.mentions?.[0] !== undefined &&
+      samePerson(m.mentions[0], agent) &&
+      !seenBy(m, agent) &&
+      !(startedAt !== undefined && talkOf(m)?.ends === 'session' && Date.parse(m.at) > startedAt),
   );
 }
 

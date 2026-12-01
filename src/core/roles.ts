@@ -19,7 +19,7 @@
 //   the thread it owns (`thread=<id>`). Tricot's terminal starts it: the
 //   board tells each terminal holding a coordinator which threads have an
 //   owner no session of that name answers for, of the kinds it coordinates
-//   (server/wakes.ts), and the terminal starts each in a tab of its own, so
+//   (server/sessions.ts), and the terminal starts each in a tab of its own, so
 //   many at once for each coordinator (cli/switcher/host.ts). Its live steps, its subagents' too, go to its
 //   thread (server/steps.ts), and it says where its work stands with
 //   set_thread_status (Thread.status). It tells its coordinator a finding, or
@@ -69,9 +69,10 @@
 // Nothing here is a part's: threads are the core's, so Canvas has the roles too.
 import type { RuleRole } from './agentRules';
 import { samePerson } from './format';
-import type { Actor, Board, Thread, ThreadStatus } from './types';
+import { LIMITS } from './schemas/limits';
+import type { Actor, Board, Thread, ThreadMessage, ThreadStatus } from './types';
 import { parentOf } from './lineage';
-import { mayWait } from './talkKinds';
+import { mayWait, seenBy, talkOf } from './talkKinds';
 import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
 
 // ---- each role's policy ------------------------------------------------------------------
@@ -304,7 +305,8 @@ export function pairingName(agent: string, page: string, taken: string[]): strin
 }
 
 // How long after a thread is deleted its orchestrator is closed: past the undo toast's 10 s countdown (web/canvas/
-// undo.css), with room for the pointer resting on it, so an Undo finds its owner still there.
+// undo.css), with room for the pointer resting on it, so an Undo finds its owner still there. The server closes owners
+// by it and by QUIET_CLOSE_MS (server/sessions.ts CLOSE_RULES).
 export const CLOSE_AFTER_DELETE_MS = 60_000;
 
 // How long an orchestrator whose thread is done sleeps before it is closed, though its terminal has room: a word in its
@@ -312,8 +314,41 @@ export const CLOSE_AFTER_DELETE_MS = 60_000;
 // which reads the thread back.
 export const QUIET_CLOSE_MS = 60 * 60_000;
 
+// How long a running owner its coordinator asked to close its thread (close_thread, talkKinds.ts close, #29) has to stop
+// its subagents and set the thread done itself, with what landed and what didn't, before Tricot sets it done with the
+// coordinator's summary, as the coordinator. A person's word there meanwhile wins over the close.
+export const CLOSE_WAIT_MS = 3 * 60_000;
+
+// What a close asks of a running owner, in its coordinator's voice, ahead of that coordinator's summary: to stop its
+// subagents and set the thread done with what landed and what didn't, as Tricot does with the summary once
+// CLOSE_WAIT_MS have gone. Tricot reads the summary back from the close to set the thread done with it (closeSummaryOf).
+const CLOSE_ASK = `Wrap this thread up now: stop your subagents, then set it done with set_thread_status, with a summary of what landed and what didn't. If it isn't done within ${CLOSE_WAIT_MS / 60_000} minutes, Tricot sets it done with my summary:`;
+export const closeRequest = (summary: string): string => `${CLOSE_ASK}\n\n${summary.trim()}`;
+export const closeSummaryOf = (body: string): string => (body.startsWith(`${CLOSE_ASK}\n\n`) ? body.slice(CLOSE_ASK.length + 2) : body);
+// How long a close's summary may be, so the close, its words ahead of it, is still a message a thread takes.
+export const CLOSE_SUMMARY_LIMIT = LIMITS.message - closeRequest('').length;
+
+// The close a thread waits on (talkKinds.ts `ends: 'work'`): its latest, while no person has written there since, as a
+// person's word wins over a coordinator's (#23). Tricot sets the thread done with its summary once CLOSE_WAIT_MS have gone
+// (server/sessions.ts), and once the thread is done its owner's session closes at once.
+export function closeAsked(thread: Pick<Thread, 'messages'>): ThreadMessage | undefined {
+  const at = thread.messages.findLastIndex((m) => talkOf(m)?.ends === 'work');
+  if (at < 0 || thread.messages.slice(at + 1).some((m) => m.author.kind === 'human')) return undefined;
+  return thread.messages[at];
+}
+
+// The restart a thread's owner (`owner`) waits on, for its session that started at `since` (talkKinds.ts `ends:
+// 'session'`): its latest for that owner, said after that session started, which the loop guard didn't hold and the
+// owner hasn't seen, in work not done. That session closes and starts again; the one started again, after it, reads it
+// first, and is never closed for it.
+export function restartAsked(thread: Pick<Thread, 'messages' | 'status'>, owner: string, since: number): ThreadMessage | undefined {
+  if (!thread.status || thread.status === 'done') return undefined;
+  const note = thread.messages.findLast((m) => talkOf(m)?.ends === 'session' && m.mentions?.[0] !== undefined && samePerson(m.mentions[0], owner));
+  return note && !note.held && !seenBy(note, owner) && Date.parse(note.at) > since ? note : undefined;
+}
+
 // An orchestrator a terminal holds, and where the work of the thread it owns stands, as the board tells the terminal
-// (server/wakes.ts): it counts towards its coordinator's owners at once only while at work, and one done is the first
+// (server/sessions.ts): it counts towards its coordinator's owners at once only while at work, and one done is the first
 // to make room when the terminal has none, and is closed once it has slept QUIET_CLOSE_MS. One whose work waits for
 // review is kept: it commits once the person says so.
 export interface OwnerNow {
@@ -347,7 +382,7 @@ export function launchRoom(launch: Pick<Launch, 'agent' | 'pairing'>, atWork: re
 // older terminals read, a pairing session; any other, an orchestrator.
 export const launchedAs = (launch: Pick<Launch, 'pairing'>): Roles['pairing' | 'orchestrator'] => (launch.pairing ? ROLE_KINDS.pairing : ROLE_KINDS.orchestrator);
 
-// A thread whose owner Tricot's terminal starts, as the board tells it (server/wakes.ts): an orchestrator, or a pairing
+// A thread whose owner Tricot's terminal starts, as the board tells it (server/sessions.ts): an orchestrator, or a pairing
 // session (`pairing`: who pairs, and the page they pair on, none for the board context). `asked`: a word there waits
 // for it (`askedOwner`), so the terminal starts it before the others, past the owners it runs at once. `parent`: the
 // coordinator that hears what it tells or asks (whoAnswers.ts answeringCoordinator), its parent while that is on the

@@ -91,8 +91,9 @@ function instructionsByClient(server: McpServer, groups: ToolGroups | undefined,
 // does when its client can, and is told so the same way. `role`: a
 // coordinator's or an orchestrator's (core/roles.ts), as its address says.
 export function createMcpServer(store: Store, getActor: () => Actor, given: McpOptions, hangups?: Hangups, runsOn?: AgentRule, woken?: string, listenAt?: string, role?: SessionRole): McpServer {
-  // A coordinator's or an orchestrator's session has its role's tools and line besides (mcp/tools/roles.ts).
-  const options = role ? { ...given, groups: (given.groups ?? new ToolGroups()).with(roleGroup(role)) } : given;
+  // A coordinator's or an orchestrator's session has its role's tools and line besides (mcp/tools/roles.ts), and what
+  // it reads of who is on the board, as presence says.
+  const options = role ? { ...given, groups: (given.groups ?? new ToolGroups()).with(roleGroup(role, given.presence)) } : given;
   const server = new McpServer(
     { name: 'tricot', version: options.version ?? '0.0.0' },
     { instructions: instructionsFor(options.groups, Boolean(woken)) },
@@ -103,11 +104,14 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
   // Home can say so on a first run (presence.ts). Each call says so again.
   // Which agent it is (its client's name) and what it runs on are this
   // session's, for its panel: a new session says them again.
+  // When it started, which presence keeps and its steers are read by: a restart said after it is for the session
+  // started again (sessions.ts, steers.ts).
+  const startedAt = Date.now();
   server.server.oninitialized = () => {
     const name = getActor().name;
     options.presence?.connect(name);
     const tool = agentOfMcpClient(server.server.getClientVersion()?.name)?.id;
-    options.presence?.started(name, { ...(tool && { tool }), ...(runsOn && { runsOn }), ...(role && { role }) });
+    options.presence?.started(name, { ...(tool && { tool }), ...(runsOn && { runsOn }), ...(role && { role }), since: startedAt });
     // An agent connected on its own whose name coordinates a board, or did until moments ago, as after its client
     // connected again or Tricot restarted (leads.ts): this session holds the role with it, its tools listed from the
     // start and serving it at once, so they never leave a coordinator that stays one.
@@ -146,6 +150,7 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     ...(listenAt && { listenAt }),
     ...(!role && !woken && { lead }),
     ...(owns && { owns }),
+    startedAt,
   });
   // Its connection closed: a listener of its is told its session is gone
   // (server/listeners.ts), a Codex Tricot wakes is let go of (codexWake.ts),
