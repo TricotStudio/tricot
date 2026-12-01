@@ -12,6 +12,7 @@ import { clip, listNames, orNames, samePerson } from '../format';
 import { agentsIn, boardAgents, boardPeople } from '../mentions';
 import { refKinds } from '../refKinds';
 import { agentOnFile, onFiles } from '../fileThread';
+import { guardedTalk } from '../homePairing';
 import { requestCardsHeight, requestTitle } from '../requests';
 import { pageLens, pageName } from '../scratchPad';
 import { TALK_KINDS, talkKind, talkKinds } from '../talkKinds';
@@ -312,7 +313,8 @@ export class Threads {
     const to = marked?.for;
     const mentions = to ? [to, ...written.filter((name) => !samePerson(name, to))] : written;
     const via = this.people.viaSkill(thread.messages, actor);
-    const held = this.people.heldIn(board, thread.messages, actor, mentions);
+    // A pairing session's person writes in its thread as they ask on its page (core/homePairing.ts guardedTalk, #31).
+    const held = this.people.heldIn(board, guardedTalk(board, thread), actor, mentions);
     const mine = (p: { by: Actor }) => p.by.kind === actor.kind && samePerson(p.by.name, actor.name);
     const made = (thread.pending ?? []).filter(mine).map(({ by: _by, ...ref }) => ref);
     const pending = thread.pending?.filter((p) => !mine(p));

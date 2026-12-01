@@ -9,9 +9,9 @@ import type { Actor } from '../../core/types';
 // delivered with the owner's next call (core/talkKinds.ts `delivery`) that it hasn't seen opens the result of its next
 // Tricot call, whatever the call, whole, with who said it and that a person's word in the thread wins over it (#23).
 // Once shown it counts as seen: its 👀 on it, kept on the board, so it holds across calls and sessions, and a steer seen
-// while at work no longer wakes it (core/concerns.ts, server/wakes.ts). Only a session that owns a thread
-// (`owns`, Connection.owns: an orchestrator's, as its MCP address names it) is steered so; any other's calls go as they
-// are.
+// while at work no longer wakes it (core/concerns.ts, server/wakes.ts). Only a session that owns a thread under a
+// coordinator (`owns`, Connection.owns: an orchestrator's or a pairing session's, as its MCP address names it) is
+// steered so; any other's calls go as they are.
 //
 // What the call itself says of a steer it opens with (get_updates, get_board) says only that it has seen it
 // (core/threads.ts steeredYou). It is marked seen only once the call has answered, so a wait that ends its turn still

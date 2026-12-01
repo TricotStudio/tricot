@@ -32,7 +32,9 @@
 // idle as long. Both are wrap-ups, which the server's sessions module sets
 // done on its one clock (sessions.ts WrapUps): pairing arms them, takes one
 // back as a request comes or the person pairs there again, and finds them
-// again after a restart by its rule (leftAtWork). What runs the views and
+// again after a restart by its rule (leftAtWork). A close of its coordinator's
+// (#31) is a wrap-up of its own beside pairing's, which neither replaces nor
+// takes back: the first due sets the thread done. What runs the views and
 // pages stays here.
 
 import { randomUUID } from 'node:crypto';

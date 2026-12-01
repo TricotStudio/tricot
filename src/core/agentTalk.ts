@@ -40,7 +40,8 @@
 // A coordinator steers the owner with steer_thread, which is also how it
 // answers an ask (server/mcp/tools/roles.ts): the thread's parent, the agent
 // that sent it its work (lineage.ts), or the coordinator standing in for it
-// while it is gone (whoAnswers.ts maySay). The owner's session puts each
+// while it is gone, as the coordinator that started a pairing session, which
+// no agent sent work to, does for it (whoAnswers.ts maySay, #31). The owner's session puts each
 // steer it hasn't seen at the top of its next Tricot call's result, whatever
 // the call (server/mcp/steers.ts), and leaves its 👀 on it, kept on the
 // board: a steer its owner has seen no longer waits on it or wakes it

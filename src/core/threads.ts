@@ -24,7 +24,7 @@ import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skil
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
 import { parentOf } from './lineage';
-import { STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
+import { pairingThread, STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
 import { threadFile } from './fileThread';
 import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
@@ -558,8 +558,9 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 // ---- the open work, as a coordinator reads it back ---------------------------------------
 // What a coordinator picks the whole picture up from when it starts or restarts (#24): the work handed out and not
 // done, read from its threads as they are, with no store or log of its own. Each thread with a status other than done
-// whose parent is an agent (core/lineage.ts parentOf), so not a pairing session's, whose parent is the person pairing
-// and which no coordinator hands out or steers, with its owner and where its work stands, then what its owner and the
+// that has a parent (core/lineage.ts parentOf): the agent that sent it its work, or, for a pairing session's, which no
+// agent sent work to, the coordinator that started it (#31), whose line says whose pairing it is and on which page, so the
+// coordinator knows a person is in it. Each with its owner and where its work stands, then what its owner and the
 // coordinator said to each other there, marked (core/agentTalk.ts): the asks still open first, then the latest of the
 // rest, the tells and steers, each as its kind says (core/talkKinds.ts). A thread whose owner no session answers for on
 // the board now is marked not running, so the coordinator tells work whose owner stopped from work under way (#29).
@@ -593,8 +594,17 @@ function markedLine(board: Board, message: ThreadMessage, kind: TalkKind, viewer
 const NOT_RUNNING = 'not running';
 const NOT_RUNNING_HOW = 'A thread marked not running has no session of its owner on the board: close it with close_thread if its work is over, or restart it with restart_thread.';
 
-// A thread of the open work: its line, marked where its owner is not running, its open asks, then its latest tells and
-// steers, at most OPEN_WORK_SAID of them.
+// Whose pairing a pairing session's thread is (roles.ts pairingThread), and on which page: a Sketchbook page or Files,
+// by its id, else the board's own canvas. None for any other thread.
+function pairingWhere(board: Board, thread: Thread): string {
+  if (!pairingThread(thread)) return '';
+  const page = thread.pageId ? board.pages?.find((p) => p.id === thread.pageId) : undefined;
+  const where = thread.pageId ? `${page ? pageName(page) : 'Sketchbook page'} [page id: ${thread.pageId}]` : "the board's own canvas";
+  return ` · ${thread.startedBy.name}'s pairing on ${where}`;
+}
+
+// A thread of the open work: its line, with whose pairing it is where it is one, marked where its owner is not running,
+// its open asks, then its latest tells and steers, at most OPEN_WORK_SAID of them.
 function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], viewer: string | undefined, stopped: boolean): string[] {
   const marked = thread.messages.flatMap((message) => {
     const kind = talkOf(message);
@@ -605,7 +615,7 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
   const latest = talk.slice(Math.max(0, talk.length - (OPEN_WORK_SAID - asked.length)));
   const more = marked.length - asked.length - latest.length;
   return [
-    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}${stopped ? ` · ${NOT_RUNNING}` : ''}`,
+    `- ${named(thread)} · ${thread.owner ? `${thread.owner}, ` : ''}${STATUS_WORDS[thread.status!]}${pairingWhere(board, thread)}${stopped ? ` · ${NOT_RUNNING}` : ''}`,
     ...[...asked, ...latest].map(({ message, kind }) => `  - ${markedLine(board, message, kind, viewer)}`),
     ...(more > 0 ? [`  - (${more} more said there: get_thread)`] : []),
   ];
@@ -617,7 +627,7 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
 // the how line say what to do with one. With none given, nothing is marked.
 export function openWorkDigest(board: Board, viewer?: string, answering?: (name: string) => boolean): string | undefined {
   const open = (board.threads ?? [])
-    .filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread)?.kind === 'agent')
+    .filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread) !== undefined)
     .map((thread) => ({ thread, asks: openAsks(thread), stopped: Boolean(answering && thread.owner && !answering(thread.owner)) }));
   if (open.length === 0) return undefined;
   open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));

@@ -3,6 +3,7 @@ import { saidMark, type SaidMark } from '../../core/agentTalk';
 import { inWindow } from '../../core/delivery';
 import { barPlaceholder, barSends, doorName } from '../../core/doors';
 import { agentOnFile, type OpenFile } from '../../core/fileThread';
+import { guardedTalk } from '../../core/homePairing';
 import { listNames, samePerson } from '../../core/format';
 import { splitLensCommand } from '../../core/lensCommand';
 import { boardAgents, splitQuestion } from '../../core/mentions';
@@ -913,7 +914,7 @@ export const Conversation = memo(function Conversation(props: {
       ) : (
         <p className="threads-intro">Start a thread to work something through with agents. @ an agent to ask that one.</p>
       )}
-      {thread && <LoopLine board={board} items={thread.messages} className="threads-quiet" />}
+      {thread && <LoopLine board={board} items={guardedTalk(board, thread)} className="threads-quiet" />}
       {!readOnly && !speaking && <Listening board={board} thread={thread} />}
       {children}
     </div>

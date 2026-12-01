@@ -30,9 +30,9 @@ import { kindOf } from './blocks/registry';
 import { fileOfBlock } from './fileThread';
 import { clip, samePerson } from './format';
 import { pinPart } from './pins';
-import { pairingThreadsOf } from './roles';
+import { pairingThread, pairingThreadsOf } from './roles';
 import { FILES_NAME, isFilesPage } from './scratchPad';
-import type { Block, Board, Canvas, Comment, Pin, ScratchPage, Thread } from './types';
+import type { Block, Board, Canvas, Comment, Pin, ScratchPage, Thread, ThreadMessage } from './types';
 
 // The piece a pairing is on, and how Home reaches it: its pin, its block, the
 // Sketchbook page or the Files canvas it is on (none on the board context),
@@ -94,6 +94,26 @@ export function pairedPlace(board: Partial<Pick<Board, 'canvas' | 'pages'>>, blo
   if (board.canvas?.blocks.some((b) => b.id === blockId)) return {};
   const page = board.pages?.find((p) => p.canvas.blocks.some((b) => b.id === blockId));
   return page && { pageId: page.id };
+}
+
+// When the person pairing last asked a pairing session of its own (core/roles.ts pairingThread) something on its page:
+// their latest comment on a pin there that @-mentions its owner, since its thread began, which core/store/pairing.ts
+// request takes to it. None for any other thread.
+export function pairingAskedAt(board: Partial<Pick<Board, 'canvas' | 'pages'>>, thread: Thread): string | undefined {
+  if (!pairingThread(thread)) return undefined;
+  const canvas = thread.pageId ? board.pages?.find((p) => p.id === thread.pageId)?.canvas : board.canvas;
+  const asks = (canvas?.pins ?? []).flatMap((pin) => pin.discussion?.thread ?? []).filter(
+    (c) => c.author.kind === 'human' && samePerson(c.author.name, thread.startedBy.name) && c.createdAt >= thread.startedAt && c.mentions?.some((m) => samePerson(m, thread.owner!)),
+  );
+  return asks.reduce<string | undefined>((latest, c) => (!latest || c.createdAt > latest ? c.createdAt : latest), undefined);
+}
+
+// A thread's messages as the loop guard reads them (core/agentTalk.ts): for a pairing session's, those said since its
+// person last asked on its page, as a request there is their word in its thread (#31), though the thread keeps nothing
+// of it; for any other, all of them.
+export function guardedTalk(board: Partial<Pick<Board, 'canvas' | 'pages'>>, thread: Thread): ThreadMessage[] {
+  const asked = pairingAskedAt(board, thread);
+  return asked ? thread.messages.filter((m) => m.at > asked) : thread.messages;
 }
 
 // A page as a pairing session is named after it: its title, Files, or the board context.

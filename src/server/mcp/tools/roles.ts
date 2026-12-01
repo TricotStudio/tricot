@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
-import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, inConversation, orchestratorName, ownedThreadOf, pairingThread, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
+import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, inConversation, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
 import { parentOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
 import { closingRefusal } from '../../../core/store/threads';
@@ -41,8 +41,9 @@ const IN_REVIEW =
   "Set in-review in place of done when your work is finished but waits on a person's OK before you commit it: put what changed on the board first (a diff block, screenshots) with your thread_id so the review shows it, and summarise what changed. After their OK, commit and set done; if they send it back, it is working again. Work with nothing to commit goes straight to done.";
 
 // Sets where the work of a thread stands, and says so to whoever set it: for done, that the coordinator tells the person
-// when the thread's parent is another agent (core/lineage.ts), which hears it is done (core/concerns.ts), and not when
-// its parent is the agent itself or a person, as a pairing session's is; for in review, what comes next.
+// when the thread's parent is another agent that sent it its work (core/lineage.ts), which hears it is done
+// (core/concerns.ts), and not when its parent is the agent itself, or the coordinator that started it, as a pairing
+// session's is, whose done is its person's to read on Home; for in review, what comes next.
 function setStatus(store: Store, threadId: string, status: ThreadStatus, actor: Actor, summary?: string): string {
   const thread = store.setThreadStatus(threadId, status, actor, summary);
   const parent = parentOf(store.getThread(thread.id).board, thread);
@@ -108,19 +109,28 @@ interface RouteWords {
   brief: string;
 }
 
+// What a role whose thread has a coordinator for a parent says in tell_coordinator and ask_coordinator: each one's part
+// of the guide, as who its coordinator is, and whom it answers to besides, are its own.
+interface TalkWords {
+  tell: string;
+  ask: string;
+}
+
 interface RoleWords {
   group?: GroupWords;
   status?: StatusWords;
   route?: RouteWords;
+  talk?: TalkWords;
 }
 
 // Each role's words, as its policy calls for them: a group where an address names it, set_thread_status's where it
-// owns work, route_to_thread's where it routes. A role added to the table without the words its policy needs is a
-// mistake the typecheck finds here.
+// owns work, route_to_thread's where it routes, tell_coordinator's and ask_coordinator's where its thread has a
+// coordinator. A role added to the table without the words its policy needs is a mistake the typecheck finds here.
 type Roles = typeof ROLE_KINDS;
 type WordsFor<R> = (R extends { addressed: true } ? { group: GroupWords } : { group?: undefined }) &
   (R extends { ownsThread: string } ? { status: StatusWords } : unknown) &
-  (R extends { mayRoute: true } ? { route: RouteWords } : unknown);
+  (R extends { mayRoute: true } ? { route: RouteWords } : unknown) &
+  (R extends { parent: string } ? { talk: TalkWords } : unknown);
 
 const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
   coordinator: {
@@ -160,16 +170,28 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
       ].join('\n'),
       summary: 'What to say in the thread first, in Markdown and about three sentences: for in-review and done, what changed and how to see it',
     },
+    talk: {
+      tell: [
+        "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files. The other owners it sent work to read it in their updates when it names a file their work touches, as you read theirs that name one of yours.",
+        'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the agent that sent you this work, or, once it has been gone five minutes, the coordinator seen last; your first message names it.',
+      ].join('\n'),
+      ask: [
+        "Ask your coordinator, the agent that sent you this work, what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
+        "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask people there if the work waits on it.",
+        "The answer comes as a steer, as does any word of your coordinator's on your work: it opens the result of your next Tricot call, or wakes you if your turn has ended. Act on it as you go. Where a steer and what a person said in the thread disagree, follow the person: say in the thread where the two disagree, and ask them.",
+      ].join('\n'),
+    },
   },
   // A pairing session's (core/roles.ts): it owns the thread of one person's pairing on one page, acts on a small request
-  // itself and hands a big one to a background agent of its own, replies on each request's pin, and sets its thread
-  // done once the pairing ends.
+  // itself and hands a big one to a background agent of its own, replies on each request's pin, tells and asks the
+  // coordinator that started it, its parent (#31), whose steer its person's word wins over, and sets its thread done
+  // once the pairing ends.
   pairing: {
     group: {
       topic: 'pairing',
-      about: 'pairing with a person on one page: acting on a small request yourself, handing a big one to a background agent, replying on its pin, and closing the thread when the pairing ends',
+      about: "pairing with a person on one page: acting on a small request yourself, handing a big one to a background agent, replying on its pin, telling and asking its coordinator, and closing the thread when the pairing ends",
       line: (thread) =>
-        `This session pairs with one person on one page and owns its thread [thread id: ${thread}], over any role below: do small requests yourself, hand big ones to a background agent, reply on each request's pin, and set the thread done when the pairing ends. read_guide pairing says how.`,
+        `This session pairs with one person on one page and owns its thread [thread id: ${thread}], over any role below: do small requests yourself, hand big ones to a background agent, reply on each pin, tell_coordinator findings, ask_coordinator what they needn't answer, and set the thread done once they leave. read_guide pairing says how.`,
     },
     status: {
       description: `Say where the pairing you own stands: done once it ended, with a summary of what changed (which done needs); working again on a new request. A summary goes in the thread first.`,
@@ -182,6 +204,17 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
       summary: 'What to say in the thread first, in Markdown and a sentence or two: for done, what changed on the page',
       // Its summary is its one Done line on Home: done says what changed.
       doneNeeds: 'Pass summary with done: what changed on the page, in a sentence or two, for the person to read on Home.',
+    },
+    talk: {
+      tell: [
+        "Your coordinator is the one that started you: no agent sent you this work, your person did, but the coordinator keeps the whole picture of the board's work, so people needn't. Tell it a finding as soon as you have it when other work needs it: something another thread's work depends on or would clash with, a change your person asked for that reaches past the page. Pass files, the paths your work touches, so it can keep owners off each other's files. The owners it sent work to read it in their updates when it names a file their work touches.",
+        "A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: answer your person on their pins, not in tells. Your coordinator is the one of your agent kind on the board, which started you, else the one seen last; your first message names it.",
+      ].join('\n'),
+      ask: [
+        "Ask your coordinator what it knows and your person needn't answer: what another thread settled or is changing, where something lives, whether to wait on other work. For a choice, an answer or an OK only your person can give, ask them on the request's pin instead.",
+        "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask your person if the work waits on it.",
+        "The answer comes as a steer, as does any word of your coordinator's on your work, and it may also close your thread or start you again: a steer opens the result of your next Tricot call, or wakes you if your turn has ended. Act on it as you go. Your person's word wins over a steer: where the two disagree, follow your person, say so on their pin, and ask them.",
+      ].join('\n'),
     },
   },
   // The lead's (core/roles.ts LEAD_WORDS): listed once it takes the role on a board by listening there (mcp.ts), never
@@ -209,9 +242,9 @@ const guideOf = (words: RoleWords, text: string | undefined): { guide?: { topic:
 // ---- what a seat gives ------------------------------------------------------------------
 
 // What a session can do, from where it sits: each capability follows from its role's policy, and gives its tools, listed
-// in this order whatever the role. A coordinator routes, steers, and closes or restarts the work it handed out; an
-// orchestrator owns its thread and talks with its coordinator; a pairing session owns its thread; the lead routes and
-// owns what it routes, so it steers, closes and restarts no one.
+// in this order whatever the role. A coordinator routes, steers, and closes or restarts the work it handed out and the
+// pairing sessions it answers; an orchestrator and a pairing session own their thread and talk with their coordinator;
+// the lead routes and owns what it routes, so it steers, closes and restarts no one.
 interface Capability {
   gives(role: RoleKind): boolean;
   tools(context: ToolContext, seat: Seat, words: RoleWords): Tool[];
@@ -222,8 +255,8 @@ const CAPABILITIES: readonly Capability[] = [
   { gives: (role) => role.mayRoute, tools: (context, seat, words) => [routeToThread(context, seat, words.route!)] },
   // Owning a thread's work (ownsThread): it says where that work stands.
   { gives: (role) => role.ownsThread !== undefined, tools: (context, seat, words) => [setThreadStatus(context, seat, words)] },
-  // Having an agent for its thread's parent: it tells and asks that agent, its coordinator.
-  { gives: (role) => role.parent === 'agent', tools: (context, seat, words) => coordinatorTalk(context, seat, words) },
+  // Having a coordinator for its thread's parent: it tells and asks that coordinator.
+  { gives: (role) => role.parent !== undefined, tools: (context, seat, words) => coordinatorTalk(context, seat, words.talk!) },
   // Handing work out to owners of its own (handsOut): it steers them, answers what they ask, and closes their work or
   // starts them again (#29).
   { gives: handsOut, tools: (context, seat, words) => [steerThread(context, words), closeThread(context, words), restartThread(context, words)] },
@@ -361,9 +394,11 @@ function markedWords(owned: Thread, kind: TalkKind, to: string | undefined): str
 }
 
 // Tells or asks the coordinator of the thread the seat owns (core/agentTalk.ts), chosen as it is said: its parent, the
-// agent that sent it its work (core/lineage.ts), while that is on the board, else the coordinator seen last; none with
-// none on the board (core/whoAnswers.ts).
-function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, words: RoleWords): Tool[] {
+// agent that sent it its work (core/lineage.ts), while that is on the board, or, for a pairing session, which no agent
+// sent work to, the one of its agent kind that started it; else the coordinator seen last; none with none on the board
+// (core/whoAnswers.ts). Each tool's part of the guide is its role's (`said`).
+function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, said: TalkWords): Tool[] {
+  const words = wordsOf(seat.role);
   const thread = seat.thread!;
   const toCoordinator = (kind: TalkKind, body: string, files?: string[]): string => {
     const { board, thread: owned } = store.getThread(thread);
@@ -377,13 +412,7 @@ function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, 
       title: 'Tell the coordinator',
       description:
         'Tell your coordinator a finding that matters beyond your thread (what other work depends on, a change of plan), with the files your work touches. Kept in your thread; it wakes the coordinator and asks for no reply.',
-      ...guideOf(
-        words,
-        [
-          "Your coordinator sent this work to you and keeps the whole picture of the board, so people needn't. Tell it a finding as soon as you have it when it matters beyond your thread: something another thread's work depends on or would clash with, a change of plan, work that turned out bigger or smaller than the brief said. Pass files, the paths your work touches, so it can keep owners off each other's files. The other owners it sent work to read it in their updates when it names a file their work touches, as you read theirs that name one of yours.",
-          'A tell asks for nothing, so nothing waits on it. Keep to what the coordinator needs: report your progress to people in the thread with reply_in_thread, not as tells. Your coordinator is the agent that sent you this work, or, once it has been gone five minutes, the coordinator seen last; your first message names it.',
-        ].join('\n'),
-      ),
+      ...guideOf(words, said.tell),
       schema: {
         body: fields.message.describe('The finding, in Markdown and a sentence or two'),
         files: z.array(fields.toldFile).optional().describe('The files your work touches, as paths in the repository'),
@@ -395,14 +424,7 @@ function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, 
       title: 'Ask the coordinator',
       description:
         "Ask your coordinator a question people needn't answer (a detail of the brief, what another thread settled). Kept in your thread; it returns at once, and the answer comes to you in your thread.",
-      ...guideOf(
-        words,
-        [
-          "Ask your coordinator, the agent that sent you this work, what it knows and people needn't answer: a detail of the brief, what another thread settled, where something lives, whether to wait on other work. For a choice, an answer or an OK only a person can give, ask people in the thread instead and set needs-you.",
-          "It returns at once: carry on with what doesn't wait on the answer, which comes to you in your thread and wakes you if your turn has ended. With no coordinator on the board, a tell or an ask is kept in your thread and wakes no one: ask people there if the work waits on it.",
-          "The answer comes as a steer, as does any word of your coordinator's on your work: it opens the result of your next Tricot call, or wakes you if your turn has ended. Act on it as you go. Where a steer and what a person said in the thread disagree, follow the person: say in the thread where the two disagree, and ask them.",
-        ].join('\n'),
-      ),
+      ...guideOf(words, said.ask),
       schema: {
         body: fields.message.describe('The question, in Markdown and a sentence or two'),
       },
@@ -424,6 +446,7 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
       [
         "Steer a thread's owner when you know something its work needs and it can't see: what another thread settled or is changing, a change of plan, files another owner is in. Answer what an owner asks you (ask_coordinator) the same way, never with reply_in_thread. A person's follow-up is theirs to say: send it on with route_to_thread.",
         "Keep a steer to a few sentences: what to do, and why. Its owner reads it at the top of its next Tricot call while it works, and is woken for it only if its turn ends first. What people said in the thread outweighs it: where the two disagree, the owner follows them and asks them.",
+        "A person's pairing session you started is yours to steer, close or restart too, though you sent it nothing: Open work says whose pairing it is and on which page. Its person leads it, and their word wins over yours; it sets its thread done itself once they leave the page.",
       ].join('\n'),
     ),
     schema: {
@@ -455,9 +478,10 @@ const CLOSING: SpeakingWords = { verb: 'close', done: 'closed', noOwner: 'has no
 const RESTARTING: SpeakingWords = { verb: 'restart', done: 'restarted', noOwner: 'has no owner to restart', yours: 'restart_thread is for work another agent owns' };
 
 // The thread a coordinator's word to its owner names (a steer, a close, a restart: core/talkKinds.ts), where it may say
-// it: one an agent other than the caller owns, that is work (not a quick question of the board's conversation) and no
-// pairing session's, whose coordinator the caller is: its parent, or the coordinator standing in for it while that is
-// gone (core/whoAnswers.ts maySay), as its owner tells and asks that one. Any other is refused in the tool's words.
+// it: one an agent other than the caller owns, that is work (not a quick question of the board's conversation), whose
+// coordinator the caller is: its parent, or the coordinator that answers it while that is gone or where no agent sent
+// it work, for a pairing session's the one that started it (core/whoAnswers.ts maySay, #31), as its owner tells and
+// asks that one. Any other is refused in the tool's words.
 function ownerToSpeakTo({ store, getActor, options }: ToolContext, threadId: string, kind: TalkKind, said: SpeakingWords): { board: Board; thread: Thread & { owner: string } } {
   const actor = getActor();
   const { board, thread } = store.getThread(threadId);
@@ -465,12 +489,11 @@ function ownerToSpeakTo({ store, getActor, options }: ToolContext, threadId: str
   if (!thread.owner) throw new BoardError(`${where} ${said.noOwner}: write there with reply_in_thread.`);
   if (inConversation(thread)) throw new BoardError(`${where} is a quick question of the board's conversation, not work: answer it there with reply_in_thread.`);
   if (samePerson(thread.owner, actor.name)) throw new BoardError(`${where} is yours: ${said.yours}.`);
-  if (pairingThread(thread)) throw new BoardError(`${where} is ${thread.startedBy.name}'s pairing with ${thread.owner}, which answers them alone: leave it to them.`);
   const present = options.presence?.list(boardKey(board)) ?? [];
   if (!maySay(kind, board, thread, actor.name, present)) {
     const parent = parentOf(board, thread);
     const who = answeringCoordinator(board, thread, present) ?? (parent?.kind === 'agent' ? parent.name : undefined);
-    throw new BoardError(who ? `${where} is ${who}'s to ${said.verb}, as the coordinator its owner tells and asks: leave it to ${who}.` : `${where} is ${said.done} by the coordinator that sent it its work, not you.`);
+    throw new BoardError(who ? `${where} is ${who}'s to ${said.verb}, as the coordinator its owner tells and asks: leave it to ${who}.` : `${where} is ${said.done} by the coordinator its owner tells and asks, not you.`);
   }
   return { board, thread: thread as Thread & { owner: string } };
 }

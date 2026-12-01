@@ -76,9 +76,12 @@ export interface Connection {
   // As it sleeps by `tricot listen` on a board: takes the coordinator's role there (core/roles.ts), and says whether it
   // took it now, to be told so. None for a session that has a role, or that Tricot's terminal wakes.
   lead?(boardKey: string, extra: Extra): Promise<boolean>;
-  // The thread its session owns under an agent for a parent, an orchestrator's (core/roles.ts ROLE_KINDS `parent`): its
-  // updates carry what is for it (ownersRead), and its parent's steers open its calls' results (steers.ts).
+  // The thread its session owns under a coordinator, an orchestrator's or a pairing session's (core/roles.ts ROLE_KINDS
+  // `parent`): its coordinator's steers open its calls' results (steers.ts).
   owns?: string;
+  // Whether its updates carry only what is for the thread it owns (ownersRead), as its role keeps to that thread's work
+  // (ROLE_KINDS `reads`): an orchestrator's. A pairing session's read the whole board, for its person's whole page.
+  ownNews?: boolean;
   // When the session started, on the server's clock (presence.ts AgentSession.since): a restart said after it is for the
   // session started again, not this one (steers.ts).
   startedAt?: number;
@@ -214,8 +217,9 @@ function updatesPage(read: BoardEvent[], boardSeq: number): { events: BoardEvent
 }
 
 // The events a session reads, in its updates and in the Unread count its tool results carry, and those it leaves out:
-// in the session of a thread's owner (Connection.owns), what is for it (core/ownerNews.ts, #19), the files its work
-// changed taken from its steps and its helpers' (steps.ts); any other session reads them all.
+// in the session of a thread's owner that keeps to its thread (Connection.ownNews, an orchestrator's), what is for it
+// (core/ownerNews.ts, #19), the files its work changed taken from its steps and its helpers' (steps.ts); any other
+// session reads them all.
 function ownersRead(owns: string | undefined, steps: Steps | undefined, name: () => string) {
   return (board: Board, events: BoardEvent[]): { kept: BoardEvent[]; left: BoardEvent[] } => {
     if (!owns) return { kept: events, left: [] };
@@ -359,7 +363,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     }
   };
 
-  const readable = ownersRead(connection.owns, options.steps, () => getActor().name);
+  const readable = ownersRead(connection.ownNews ? connection.owns : undefined, options.steps, () => getActor().name);
 
   // A board's updates after a cursor, from events read up to one past a page:
   // the page, then what still waits on the agent. A wait (`waited`) adds that

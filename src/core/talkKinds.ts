@@ -16,7 +16,8 @@ export interface TalkKind {
   // Which way it goes: up from the thread's owner to its coordinator, which it names while one is on the board, or
   // down from the coordinator to the owner, which it always names.
   direction: 'up' | 'down';
-  // Who may say it: the thread's owner, or the agent that sent the owner its work (its parent, the coordinator).
+  // Who may say it: the thread's owner, or its parent, the coordinator: the agent that sent the owner its work, or, for a
+  // pairing session's, which no agent sent work to, the one that started it (whoAnswers.ts maySay).
   from: 'owner' | 'parent';
   // Whether it waits on the agent it is for, as any @-mention does, until that agent writes there. One that does not
   // asks nothing of it: it reads it once, as told, with nothing to answer.

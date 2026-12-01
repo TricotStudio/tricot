@@ -139,9 +139,12 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     }
     return took || listing;
   };
-  // The thread it owns under an agent for a parent (core/roles.ts ROLE_KINDS `parent`), an orchestrator's: its parent's
-  // steers open its calls' results, and its updates carry what is for it.
-  const owns = policyOf(role)?.parent === 'agent' ? ownedThreadOf(role) : undefined;
+  // The thread it owns under a coordinator (core/roles.ts ROLE_KINDS `parent`), an orchestrator's or a pairing session's:
+  // its coordinator's steers open its calls' results; and, where its role keeps to that thread's work (`reads`), an
+  // orchestrator's, its updates carry what is for it.
+  const policy = policyOf(role);
+  const owns = policy?.parent ? ownedThreadOf(role) : undefined;
+  const ownNews = Boolean(owns && policy?.reads === 'thread');
   const session = createSession(store, getActor, options, {
     clientName: () => client()?.name,
     clientVersion: () => client()?.version,
@@ -150,6 +153,7 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     ...(listenAt && { listenAt }),
     ...(!role && !woken && { lead }),
     ...(owns && { owns }),
+    ...(ownNews && { ownNews }),
     startedAt,
   });
   // Its connection closed: a listener of its is told its session is gone

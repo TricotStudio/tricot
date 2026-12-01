@@ -19,6 +19,9 @@
 //   had its time to (WrapUps), on one clock, each source taking its own back
 //   when what it waited for comes, and finding them again from what the board
 //   stored once the server restarts (adopt), as the wrap-ups live in memory.
+//   A thread may wait on one of each source at once, as a pairing session's
+//   on its pairing's end and on its coordinator's close (#31): the first due
+//   sets it done, and the other then finds it done.
 //
 // The policy each decision applies (how long after a delete, how long quiet,
 // what a launch carries and says) is core/roles.ts's, pure and the page's
@@ -154,10 +157,12 @@ export interface WrapUp {
 // the board stored, at `now`.
 export type WrapUpRule = (store: Store, now: number) => WrapUp[];
 
-// The wrap-ups the server waits on, by thread, on one clock: a thread waits on one at a time, the one armed last.
-// They live in memory alone, so each source gives the rule that finds its own again after a restart (`adopt`).
+// The wrap-ups the server waits on, by thread and source, on one clock: a thread waits on one of each source at a time,
+// the one it armed last, so no source's takes another's place or takes it back. Whichever comes due first sets the
+// thread done; each says it only while the thread isn't done already, so the rest then do nothing. They live in memory
+// alone, so each source gives the rule that finds its own again after a restart (`adopt`).
 export class WrapUps {
-  private waiting = new Map<string, WrapUp>();
+  private waiting = new Map<string, WrapUp>(); // by thread and source (`keyOf`)
   private timer: NodeJS.Timeout;
 
   constructor(
@@ -168,14 +173,14 @@ export class WrapUps {
     this.timer.unref();
   }
 
-  // A thread to set done at its time, in place of what it waited on before.
+  // A thread to set done at its time, in place of what its source armed for it before.
   wrapUp(wrapUp: WrapUp): void {
-    this.waiting.set(wrapUp.thread, wrapUp);
+    this.waiting.set(keyOf(wrapUp.thread, wrapUp.by), wrapUp);
   }
 
-  // What the source waited for came (its owner's word, a person's): the thread's wrap-up goes, if it is that source's.
+  // What the source waited for came (its owner's word, a person's): the thread's wrap-up of that source goes.
   takeBack(thread: string, by: string): void {
-    if (this.waiting.get(thread)?.by === by) this.waiting.delete(thread);
+    this.waiting.delete(keyOf(thread, by));
   }
 
   // A source's wrap-ups, found again from what the board stored: run once, as the source starts with the server.
@@ -183,12 +188,12 @@ export class WrapUps {
     for (const wrapUp of rule(this.store, this.now())) this.wrapUp(wrapUp);
   }
 
-  // Each wrap-up whose time has come is set done, once, and goes.
+  // Each wrap-up whose time has come is set done, once, and goes, the earliest due first.
   sweep(): void {
     const now = this.now();
-    for (const [thread, wrapUp] of [...this.waiting]) {
+    for (const [key, wrapUp] of [...this.waiting].sort(([, a], [, b]) => a.at - b.at)) {
       if (now < wrapUp.at) continue;
-      this.waiting.delete(thread);
+      this.waiting.delete(key);
       try {
         wrapUp.done(this.store);
       } catch {
@@ -201,6 +206,9 @@ export class WrapUps {
     clearInterval(this.timer);
   }
 }
+
+// A wrap-up's key: its thread and its source.
+const keyOf = (thread: string, by: string): string => `${thread}\u0000${by}`;
 
 // ---- the coordinator's close ------------------------------------------------------
 

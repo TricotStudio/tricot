@@ -55,7 +55,7 @@
 import type { WakeTraits } from '../../core/agents/agent';
 import { samePerson } from '../../core/format';
 import { DEFAULT_AT_ONCE } from '../../core/agentRules';
-import { launchedAs, launchRoom, type HeldLaunch, type Launch, type OwnerNow, type RoleName } from '../../core/roles';
+import { launchedAs, launchRoom, type HeldLaunch, type Launch, type OwnerNow, type RoleKind, type RoleName } from '../../core/roles';
 import type { ThreadStatus } from '../../core/types';
 import type { Answers } from './answers';
 import { InputRouter, ARM_MS, type HostAction, type SwitchKey } from './keys';
@@ -680,9 +680,9 @@ export function startHost(options: HostOptions): Host {
   //
   // A pairing session of its own (core/roles.ts) starts the same way, counted
   // apart (launchRoom: each role counts its own): a long build never holds one
-  // back, and a person pairing waits for it. One held back whose parent is the
-  // person waiting (ROLE_KINDS `parent`), as many being at work as run at once
-  // or the tabs full, is said with the terminal's next view (wake.ts holdBack),
+  // back, and a person pairing waits for it. One held back whose role a person
+  // waits on (ROLE_KINDS `waitedOn`), as many being at work as run at once or
+  // the tabs full, is said with the terminal's next view (wake.ts holdBack),
   // and the page tells the person why where they wait.
   //
   // An owner a word waits for in its thread (a person's reply, whatever its
@@ -694,8 +694,8 @@ export function startHost(options: HostOptions): Host {
     const atWork = (a: Agent) => a.thread !== undefined && a.state !== 'ended' && !a.closing && (ownerStatus.get(a.name.toLowerCase()) ?? 'working') === 'working';
     const running = (wanted: string) => launching.has(wanted) || list.some((l) => l.thread === wanted && agents.some((a) => a.state !== 'ended' && samePerson(a.name, l.name)));
     const held: HeldLaunch[] = [];
-    // A person waits for the owner of a thread they are the parent of: one held back says so where they wait.
-    const waitedFor = (wanted: Launch) => launchedAs(wanted).parent === 'person';
+    // A person waits for the owner of a thread whose role they wait on, the one pairing: one held back says so where they wait.
+    const waitedFor = (wanted: Launch) => (launchedAs(wanted) as RoleKind).waitedOn === 'person';
     for (const wanted of list) roles.set(wanted.thread, launchedAs(wanted).kind);
     // One it heard of in no list reads as a launch that says nothing more would.
     const roleOf = (thread: string): RoleName => roles.get(thread) ?? launchedAs({}).kind;
