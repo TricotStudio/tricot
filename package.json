@@ -1,8 +1,8 @@
 {
   "name": "tricot",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "A shared board of canvases, threads and files where humans and agents work together, over MCP",
-  "releaseNotes": "Every kind of diagram has pieces you can click and pin while pairing, sequence and class diagrams included. A message to a thread whose agent isn't running starts it again, and a Claude agent picks up its earlier session. In Files, each panel's toggle sits in its own panel.",
+  "releaseNotes": "Agents now talk to each other in the open: a thread's agent can tell its coordinator what it found or ask it a question, and the coordinator can steer, close or restart that work. The Agents list folds away agents not connected. After updating, restart your Tricot terminal.",
   "license": "Apache-2.0",
   "author": "Tricot Studio",
   "homepage": "https://tricotstudio.com",
