@@ -44,7 +44,9 @@
   cursor: pointer;
 }
 .user-agent:hover,
-.user-agent:focus-visible {
+.user-agent:focus-visible,
+.user-agents-fold:hover,
+.user-agents-fold:focus-visible {
   background: var(--surface-2);
 }
 .user-agent .actor-mark {
@@ -94,6 +96,36 @@
 .user-agent-dot.is-working,
 .user-agent-dot.is-idle {
   background: var(--open);
+}
+
+/* The agents not connected, folded at the foot under a line quieter than a
+   row: closed, its chevron points at the line; open, down at the rows. */
+.user-agents-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--faint);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.user-agents-twist {
+  transform: rotate(-90deg);
+  transition: transform 0.12s;
+}
+.user-agents-fold[aria-expanded='true'] .user-agents-twist {
+  transform: none;
+}
+.user-agents-absent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
 }
 
 /* ---- an agent's panel ---------------------------------------------------------- */

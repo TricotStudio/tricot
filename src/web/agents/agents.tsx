@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { runningWords, type AgentRule, type AgentRules } from '../../core/agentRules';
 import { samePerson } from '../../core/format';
@@ -74,28 +74,48 @@ const skillCount = (agent: AgentSkills) => `${agent.skills.length} skill${agent.
 // ---- the user menu's list -------------------------------------------------------
 
 // Each agent, how it is, and how many skills it can be asked to run; a click opens its panel.
+// Those not connected fold under a line at the foot, closed each time the menu opens.
+// Open, they are rows as the others: people still open their panel, edit their skills and ask them.
 export function AgentsMenu({ onOpen }: { onOpen: (agent: string) => void }) {
   const { agents } = useAgents();
+  const [showAbsent, setShowAbsent] = useState(false);
+  const absentId = useId();
   if (agents === null) return null;
+  const here = agents.filter((agent) => agent.state !== 'absent');
+  const absent = agents.filter((agent) => agent.state === 'absent');
+  const row = (agent: AgentSkills) => (
+    <button key={agent.name} type="button" className="user-agent" onClick={() => onOpen(agent.name)} aria-haspopup="dialog">
+      <ActorBadge actor={{ kind: 'agent', name: agent.name }} showName={false} />
+      <span className="user-agent-text">
+        <span className="user-agent-name">{agent.name}</span>
+        <span className="user-agent-state">
+          <span className={`user-agent-dot is-${agent.state}`} aria-hidden />
+          {agentStatus(agent)}
+        </span>
+      </span>
+      <span className="user-agent-count">{skillCount(agent)} ›</span>
+    </button>
+  );
   return (
     <div className="user-agents">
       <div className="user-agents-head">Agents</div>
       {agents.length === 0 ? (
         <p className="user-agents-empty">No agent has connected yet. Once one has, its skills are here, and type / in a comment or a thread to call them.</p>
       ) : (
-        agents.map((agent) => (
-          <button key={agent.name} type="button" className="user-agent" onClick={() => onOpen(agent.name)} aria-haspopup="dialog">
-            <ActorBadge actor={{ kind: 'agent', name: agent.name }} showName={false} />
-            <span className="user-agent-text">
-              <span className="user-agent-name">{agent.name}</span>
-              <span className="user-agent-state">
-                <span className={`user-agent-dot is-${agent.state}`} aria-hidden />
-                {agentStatus(agent)}
-              </span>
-            </span>
-            <span className="user-agent-count">{skillCount(agent)} ›</span>
-          </button>
-        ))
+        <>
+          {here.map(row)}
+          {absent.length > 0 && (
+            <button type="button" className="user-agents-fold" aria-expanded={showAbsent} aria-controls={absentId} onClick={() => setShowAbsent(!showAbsent)}>
+              <Icon name="chevron-down" className="user-agents-twist" />
+              Not connected ({absent.length})
+            </button>
+          )}
+          {showAbsent && (
+            <div className="user-agents-absent" id={absentId} role="group" aria-label="Agents not connected">
+              {absent.map(row)}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
