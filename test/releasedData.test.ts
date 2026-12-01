@@ -35,6 +35,7 @@ const RELEASES: [version: string, dataVersion: number, blocksOn: 'board' | 'page
   ['0.0.5', 21, 'page'],
   ['0.0.6', 21, 'page'],
   ['0.0.7', 21, 'page'],
+  ['0.0.8', 23, 'page'],
 ];
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const planner: Actor = { kind: 'agent', name: 'Planner' };
