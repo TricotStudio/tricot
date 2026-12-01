@@ -339,7 +339,7 @@ button.live-label:hover,
   color: var(--muted);
 }
 .live-group.is-needs-you .live-group-head {
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
 }
 .live-count {
   font-weight: 500;

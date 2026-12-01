@@ -31,17 +31,23 @@
 // A word that reaches it with its next call (a coordinator's steer to a
 // thread's owner, talkKinds.ts) concerns it until it has seen it, at the top
 // of a call's result: one it read while at work no longer wakes it.
+//
+// An agent that reads only the thread it owns (cardReading.ts Reader
+// `thread`, an orchestrator's) is concerned by what is for it alone: none of
+// the above that concerns every agent on the board (a message or a request to
+// any agent, a sync, and what the reading says is for every agent), so it
+// neither reads nor is woken for it.
 
 import { discussionAt, type Said } from './answering';
 import { eventCardsLeading, cardOf } from './cards';
-import { cardEventConcerns } from './cardReading';
+import { cardEventConcerns, type Reader } from './cardReading';
 import { meantFor, type Where } from './delivery';
 import { samePerson } from './format';
 import { parentOf, sentOnBy } from './lineage';
 import { eventComment, isAnswer, reactionIn } from './reactions';
-import { requestFor } from './requests';
+import { requestFor, requestTo } from './requests';
 import { pairingThread } from './roles';
-import { nextCallAt, seenBy } from './talkKinds';
+import { nextCallAt, seenBy, talkOf } from './talkKinds';
 import { isThreadEvent } from './threads';
 import type { Actor, Board, BoardEvent } from './types';
 
@@ -55,23 +61,26 @@ export function forReader(event: Pick<BoardEvent, 'forAgent' | 'mentions'>, read
 
 export const isAgent = (actor: Actor | undefined, agent: string) => actor?.kind === 'agent' && samePerson(actor.name, agent);
 
-// Whether an event concerns this agent (by name), as the list above says.
-// Never its own, one for another agent alone, an agent's message the loop
-// guard holds (agentTalk.ts), or a word for its next call it has seen.
-export function concernsAgent(event: BoardEvent, board: Board, agent: string): boolean {
+// Whether an event concerns this agent (by name), as the list above says, for
+// what it reads of the board (`reader`). Never its own, one for another agent
+// alone, an agent's message the loop guard holds (agentTalk.ts), or a word for
+// its next call it has seen.
+export function concernsAgent(event: BoardEvent, board: Board, agent: string, reader: Reader = {}): boolean {
   const me = (actor: Actor | undefined) => isAgent(actor, agent);
   if (me(event.actor) || event.held || !forReader(event, { kind: 'agent', name: agent })) return false;
   const nextCall = nextCallAt(event, board);
   if (nextCall && seenBy(nextCall, agent)) return false;
   const person = event.actor.kind === 'human';
+  // What concerns every agent on the board concerns one that reads only its thread not at all.
+  const anyAgent = reader.reads !== 'thread';
   switch (event.type) {
     case 'comment_added':
     case 'thread_started':
     case 'thread_replied':
-      return messageConcerns(event, board, agent);
+      return messageConcerns(event, board, agent, anyAgent);
     case 'request_asked': {
       const request = board.requests?.find((r) => r.id === event.itemId);
-      return request?.status === 'open' && requestFor(request, agent);
+      return request?.status === 'open' && (anyAgent ? requestFor(request, agent) : requestTo(request, agent));
     }
     case 'pairing_started':
       return Boolean(event.forAgent && samePerson(event.forAgent, agent));
@@ -84,25 +93,26 @@ export function concernsAgent(event: BoardEvent, board: Board, agent: string): b
     case 'thread_status_changed':
       return doneWhereItSent(event, board, agent);
     case 'sync_requested':
-      return Boolean(board.syncRequest);
+      return anyAgent && Boolean(board.syncRequest);
     case 'comment_reacted': {
       const reaction = reactionIn(event);
       return Boolean(reaction?.on && isAnswer(reaction.emoji) && me(eventComment(event, board)?.item.author));
     }
     default:
       // The events of the cards (a decision resolved, a task planned...) are the reading's to weigh (cardReading.ts).
-      return cardEventConcerns(event, board, agent, person) ?? false;
+      return cardEventConcerns(event, board, agent, person, reader) ?? false;
   }
 }
 
-// A comment or thread message: for it or for any agent (meantFor), or a
-// reply from whoever it @-mentioned there last.
-function messageConcerns(event: BoardEvent, board: Board, agent: string): boolean {
+// A comment or thread message: for it or, where it hears what is for every
+// agent (`anyAgent`), for any agent (meantFor), or a reply from whoever it
+// @-mentioned there last.
+function messageConcerns(event: BoardEvent, board: Board, agent: string, anyAgent: boolean): boolean {
   const where = placeOf(event, board);
   if (!where) return false;
   const found = discussionAt(event, board);
   const meant = meantFor(board, where, found?.said ?? { author: event.actor, mentions: event.mentions });
-  if (meant && (meant.length === 0 || meant.some((name) => samePerson(name, agent)))) return true;
+  if (meant && ((anyAgent && meant.length === 0) || meant.some((name) => samePerson(name, agent)))) return true;
   return Boolean(found && answersIt(found.discussion.items, found.said, agent));
 }
 
@@ -132,8 +142,12 @@ function doneWhereItSent(event: BoardEvent, board: Board, agent: string): boolea
 }
 
 // Whether a message answers what this agent asked: its last message before
-// it there @-mentions whoever wrote it, and the loop guard didn't hold that.
+// it there @-mentions whoever wrote it, the loop guard didn't hold that, and
+// it asks something: of the agents' talk, a steer, a close, a restart or a
+// tell asks nothing (talkKinds.ts `asks`), so what is said after it answers
+// nothing of this agent's.
 function answersIt(items: Said[], said: Said, agent: string): boolean {
   const asked = items.slice(0, items.indexOf(said)).findLast((m) => isAgent(m.author, agent));
-  return Boolean(asked && !asked.held && asked.mentions?.some((name) => samePerson(name, said.author.name)));
+  const talk = asked && talkOf(asked);
+  return Boolean(asked && !asked.held && !(talk && !talk.asks) && asked.mentions?.some((name) => samePerson(name, said.author.name)));
 }

@@ -4,6 +4,7 @@
 import type { AgentBrowserHalf } from './agents/agent';
 import { answerContext, discussionAt, quote, type Shown } from './answering';
 import { blockLabel, blockPerson } from './canvas';
+import type { Reader } from './cardReading';
 import { BoardCard, boardCardKindNamed, eventCards, findCard, namedCards } from './cards';
 import { clip, peopleOn } from './format';
 import { canvasesOf, pinAsk, pinComments, pinLost, pinPart, pinTarget, placePin, threadCanvases } from './pins';
@@ -15,6 +16,7 @@ import { threadGroupHeading } from './threadSelection';
 import { commentLensNote, isThreadEvent, threadEventLine, threadsDigest, threadsSection } from './threads';
 import { agentsIn, mentionEventLine, mentionsDigest, peopleIn } from './mentions';
 import { reactionEventLine } from './reactions';
+import { answersPerson } from './talkKinds';
 import { saying, type Told } from './words';
 import type {
   Actor,
@@ -71,8 +73,9 @@ export function boardListDigest(boards: BoardSummary[], told?: Told): string {
 // `told` is what a tool group says of the board here (core/words.ts): the chief of staff's cue, the areas, the board
 // context's line, the status, the comment threads waiting on it, a sync of it, the requests asked on it, the first looks,
 // refreshes and commits waiting on the agent, the open work a coordinator reads back (core/threads.ts openWorkDigest),
-// and the decisions and tasks, which a board read with none says nothing of.
-export function boardDigest(board: Board, viewer?: string, now = Date.now(), shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string {
+// and the decisions and tasks, which a board read with none says nothing of. `reader` is what the agent reads of the
+// board (cardReading.ts): one that reads only the thread it owns is named no request or message for any agent.
+export function boardDigest(board: Board, viewer?: string, now = Date.now(), shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}): string {
   const lead = viewer ? told?.part('delegate', board, viewer) : undefined;
   const lines = [...(lead ? [lead, ''] : []), `# ${board.title} [id: ${board.id}]`];
   if (board.archived) {
@@ -110,9 +113,9 @@ export function boardDigest(board: Board, viewer?: string, now = Date.now(), sho
   if (mentioned) lines.push(mentioned);
   const sync = told?.part('sync', board, viewer);
   if (sync) lines.push(sync);
-  const asked = requestsDigest(board, viewer, kind, told);
+  const asked = requestsDigest(board, viewer, kind, told, reader);
   if (asked) lines.push(asked);
-  const talk = threadsDigest(board, viewer, shown, kind, told);
+  const talk = threadsDigest(board, viewer, shown, kind, told, reader);
   if (talk) lines.push(talk);
   const looks = told?.part('first-looks', board, viewer, { now });
   if (looks) lines.push(looks);
@@ -342,7 +345,8 @@ export function canvasDigest(board: Board, canvas: Canvas, held?: CanvasCard, pa
 // threadEventLine say those): whole, with the call that answers it and what
 // its session needs to (answering.ts). Not one for people (it @-mentions
 // them), on a card (the group that has cards says how to reply: its `card-reply` part, which
-// is none on another agent's task), or that an agent has answered since: those read as logged.
+// is none on another agent's task), or that an agent has answered since (of the agents' talk to each other,
+// agentTalk.ts, what talkKinds.ts answersPerson reads as an answer): those read as logged.
 function personLine(e: BoardEvent, board: Board, viewer: string | undefined, shown: Shown | undefined, target: string, logged: string, told?: Told): string | undefined {
   if (e.actor.kind !== 'human' || !viewer || (e.type !== 'comment_added' && !isThreadEvent(e))) return undefined;
   if (agentsIn(board, e.mentions).length || peopleIn(board, e.mentions).length) return undefined;
@@ -350,7 +354,7 @@ function personLine(e: BoardEvent, board: Board, viewer: string | undefined, sho
   if (!found) return undefined;
   const { discussion, said } = found;
   if (said.paired) return undefined; // a pairing session's summary asks nothing
-  if (discussion.items.slice(discussion.items.indexOf(said) + 1).some((m) => m.author.kind === 'agent')) return undefined;
+  if (discussion.items.slice(discussion.items.indexOf(said) + 1).some((m) => m.author.kind === 'agent' && answersPerson(m, said))) return undefined;
   const onCard = eventCards(e).length > 0;
   const cardReply = onCard ? told?.part('card-reply', board, viewer, { events: [e] }) : undefined;
   if (onCard && !cardReply) return undefined;

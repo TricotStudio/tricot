@@ -13,6 +13,7 @@
 
 import { LENSES, lensAsked } from '../../hooks/tricot-lenses.mjs';
 import { answerContext, quote, threadDiscussion, type Discussion, type Shown } from './answering';
+import type { Reader } from './cardReading';
 import { cardOf, cardsOf, findCard, type BoardCard } from './cards';
 import { blockLabel } from './canvas';
 import { deletedCard } from './deletedCards';
@@ -24,16 +25,17 @@ import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skil
 import type { AgentBrowserHalf } from './agents/agent';
 import { pageName } from './scratchPad';
 import { parentOf } from './lineage';
-import { pairingThread, STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
+import { closeSummaryOf, pairingThread, STATUS_WORDS, threadAgent, VERDICT_WORDS } from './roles';
 import { threadFile } from './fileThread';
 import { blocksGone, blocksWords } from './threadSelection';
 import { answeredBy, reactionsLine } from './reactions';
 import { refKinds } from './refKinds';
-import { mayWait, stillAsks, talkOf, type TalkKind } from './talkKinds';
+import { answersPerson, mayWait, saidTo, stillAsks, TALK_KINDS, talkOf, type TalkKind } from './talkKinds';
 import { threadTopics } from './topics';
 import { LIMITS } from './schemas/limits';
 import type { Actor, Block, Board, BoardEvent, Comment, FromThread, MessageLens, ScratchPage, Thread, ThreadLens, ThreadMessage, ThreadRef } from './types';
 import type { Told } from './words';
+import { maySay, type AgentHereNow } from './whoAnswers';
 
 export const THREAD_TEXT_LIMIT = LIMITS.message;
 // About two lines in the threads list; a title was cut at 60 before.
@@ -273,7 +275,10 @@ export function fromThreadLine(board: Board, from: FromThread | undefined): stri
 // What a thread waits on from agents: a person's latest message, until the
 // agents it's for (messageAgents) write after it or answer it with a 👍 or 👎
 // (core/reactions.ts), or for one that's for no agent in particular, until any
-// agent does. One that asks only people waits on them, not agents.
+// agent does. One that asks only people waits on them, not agents. Of the
+// agents' talk to each other (agentTalk.ts), only a coordinator's word to an
+// owner answers a person, one who @-mentioned that coordinator: an owner's
+// tell or ask to it answers no one's (talkKinds.ts answersPerson).
 export interface Waiting {
   message: ThreadMessage;
   agents: string[]; // the agents it's for; none: any agent
@@ -283,7 +288,7 @@ export function threadWaiting(board: Board, thread: Thread): Waiting | undefined
   const at = thread.messages.findLastIndex((m) => m.author.kind === 'human');
   if (at < 0) return undefined;
   const message = thread.messages[at];
-  const since = thread.messages.slice(at + 1).filter((m) => m.author.kind === 'agent');
+  const since = thread.messages.slice(at + 1).filter((m) => m.author.kind === 'agent' && answersPerson(m, message));
   const answered = (agent: string) => since.some((m) => samePerson(m.author.name, agent)) || answeredBy(message, agent);
   const agents = messageAgents(board, thread, message);
   if (agents.length) {
@@ -397,8 +402,10 @@ function forAnyAgent(board: Board, thread: Thread, message: ThreadMessage, viewe
 // agent reading it. With the agent's session (`shown`), one it has read says
 // so instead of saying it again, and one an update above gave is left out.
 // Another agent's message asking the agent reading it waits on it the same
-// way, until it writes there or answers it with a 👍 or 👎 (agentAsking).
-export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
+// way, until it writes there or answers it with a 👍 or 👎 (agentAsking). An
+// agent that reads only the thread it owns (`reader`, cardReading.ts) is not
+// named a message for any agent: it is none of its work.
+export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}): string | undefined {
   const lines = (board.threads ?? []).flatMap((thread) => {
     const waiting = threadWaiting(board, thread);
     const fromAgent = viewer ? agentAsking(board, thread, viewer) : undefined;
@@ -415,7 +422,7 @@ export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind
     if (!waiting || shown?.inThisResult(waiting.message.id)) return agentLine;
     const { message, agents } = waiting;
     const by = message.author.name;
-    if (agents.length === 0) return [...withContext(message, `${by} wrote in ${forAnyAgent(board, thread, message, viewer, shown, told)}`), ...agentLine];
+    if (agents.length === 0) return reader.reads === 'thread' ? agentLine : [...withContext(message, `${by} wrote in ${forAnyAgent(board, thread, message, viewer, shown, told)}`), ...agentLine];
     if (viewer && waitsOn(waiting, viewer)) return [...withContext(message, `${by} ${askedYou(board, thread, message, viewer, shown, kind, told)}`), ...agentLine];
     return viewer ? agentLine : [`${by} asked ${listNames(agents)} in ${named(thread)}: ${said(board, message)}. For ${listNames(agents)} only.`];
   });
@@ -567,7 +574,8 @@ export function threadsSection(board: Board, viewer?: string, now = Date.now(), 
 // which the coordinator reuses as it routes more work, then what its owner and the coordinator said to each other there,
 // marked (core/agentTalk.ts): the asks still open first, then the latest of the rest, the tells and steers, each as its
 // kind says (core/talkKinds.ts). A thread whose owner no session answers for on the board now is marked not running, so
-// the coordinator tells work whose owner stopped from work under way (#29).
+// the coordinator tells work whose owner stopped from work under way (#29), where it is that coordinator's to close or
+// restart: another coordinator's work is listed as it stands, and left to it.
 // Only a coordinator's get_board says it (the part `open-work`, which its role's group gives, server/mcp/tools/roles.ts).
 
 // How many of a thread's marked messages are listed under it: the rest are a get_thread away, and counted.
@@ -580,14 +588,14 @@ function openAsks(thread: Thread): ThreadMessage[] {
   return thread.messages.filter((_, i) => stillAsks(thread.messages, i));
 }
 
-// One marked message, as the open work lists it: who said it to whom, what it says, and the files it carries. One said
-// up to the coordinator names whom it was said to, one said down to the owner which coordinator said it; one that asks
-// is listed only while open.
+// One marked message, as the open work lists it: who said it to whom, what it says (a close, its summary, after the
+// words that ask its owner to wrap up), and the files it carries. One said up to the coordinator names whom it was said
+// to, one said down to the owner which coordinator said it; one that asks is listed only while open.
 function markedLine(board: Board, message: ThreadMessage, kind: TalkKind, viewer: string | undefined): string {
   const you = (name: string) => (viewer && samePerson(name, viewer) ? 'you' : name);
-  const body = said(board, message, 140);
+  const body = said(board, kind.ends === 'work' ? { ...message, body: closeSummaryOf(message) } : message, 140);
   if (kind.direction === 'down') return `${you(message.author.name)} ${kind.words.did}: ${body}`;
-  const to = you(message.mentions?.[0] ?? 'the coordinator');
+  const to = you(saidTo(message) ?? 'the coordinator');
   const files = kind.carries.files ? (message.files ?? []) : [];
   const list = files.join(', ');
   const touched = files.length ? ` (${list.length <= SHORT_FILES ? list : `${files.length} files`})` : '';
@@ -632,13 +640,15 @@ function openWorkLines(board: Board, thread: Thread, asks: ThreadMessage[], view
 }
 
 // The open work, those with an open ask first, then the latest worked on; none while there is none. `answering`: whether
-// a session of a name answers on the board now, the test Tricot's terminal starts an owner by (roles.ts launchesOn),
-// which the server makes from who is on the board. A thread whose owner none answers for is marked, and only then does
-// the how line say what to do with one. With none given, nothing is marked.
-export function openWorkDigest(board: Board, viewer?: string, answering?: (name: string) => boolean): string | undefined {
+// a session of a name answers on the board now, the test Tricot's terminal starts an owner by (launches.ts launchesOn),
+// which the server makes from who is on the board, as it lists them (`present`). A thread whose owner none answers for is
+// marked where the viewer may close and restart it, as close_thread and restart_thread ask (whoAnswers.ts maySay), and
+// only then does the how line say what to do with one. With none given, nothing is marked.
+export function openWorkDigest(board: Board, viewer?: string, answering?: (name: string) => boolean, present: readonly AgentHereNow[] = []): string | undefined {
+  const closes = (thread: Thread) => viewer !== undefined && maySay(TALK_KINDS.close, board, thread, viewer, present);
   const open = (board.threads ?? [])
     .filter((thread) => thread.status && thread.status !== 'done' && parentOf(board, thread) !== undefined)
-    .map((thread) => ({ thread, asks: openAsks(thread), stopped: Boolean(answering && thread.owner && !answering(thread.owner)) }));
+    .map((thread) => ({ thread, asks: openAsks(thread), stopped: Boolean(answering && thread.owner && !answering(thread.owner) && closes(thread)) }));
   if (open.length === 0) return undefined;
   open.sort((a, b) => Number(b.asks.length > 0) - Number(a.asks.length > 0) || b.thread.updatedAt.localeCompare(a.thread.updatedAt));
   const marked = open.some(({ stopped }) => stopped) ? ` ${NOT_RUNNING_HOW}` : '';

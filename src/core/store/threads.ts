@@ -9,18 +9,18 @@ import type { BoardRepository } from './repository';
 import { guardArchived, LIMITS, limited, optional, randomId, required } from './validate';
 import { boardCardKindNamed, boardCardKinds, cardOf, cardsOfKind } from '../cards';
 import { clip, listNames, orNames, samePerson } from '../format';
-import { agentsIn, boardAgents, boardPeople } from '../mentions';
+import { agentsIn, boardAgents, boardPeople, peopleIn } from '../mentions';
 import { refKinds } from '../refKinds';
 import { agentOnFile, onFiles } from '../fileThread';
-import { guardedTalk } from '../homePairing';
+import { guardedTalk, pairingAskedAt } from '../homePairing';
 import { requestCardsHeight, requestTitle } from '../requests';
 import { pageLens, pageName } from '../scratchPad';
 import { TALK_KINDS, talkKind, talkKinds } from '../talkKinds';
 import { topicWord } from '../topics';
 import { onBoardNow } from '../whoAnswers';
 import { blocksWords, selectionBlocks, selectionGroup, selectionPage, threadCards } from '../threadSelection';
-import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWork } from '../threads';
-import { CLOSE_SUMMARY_LIMIT, closeAsked, inConversation, STATUS_WORDS, verdictMessage, type ReviewVerdict } from '../roles';
+import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, THREAD_TEXT_LIMIT, TITLE_LENGTH, lensName, presetLens, sameLens, showsWork, threadTitle, threadWaiting, threadWork, waitsOn } from '../threads';
+import { CLOSE_SUMMARY_LIMIT, closeAnswered, closeStands, inConversation, STATUS_WORDS, verdictMessage, type ReviewVerdict } from '../roles';
 import { type Actor, type Block, type Board, type Group, type MessageLens, type SaidAs, type ScratchPage, type Thread, type ThreadDoor, type ThreadLens, type ThreadMessage, type ThreadRef, type ThreadStatus, boardKey } from '../types';
 
 // How a thread starts besides its message and lens: as the board's General
@@ -39,10 +39,14 @@ export interface ThreadStart {
   messageLens?: LensInput | null;
   // One a coordinator sends work to (routeToThread): its title, and the agent
   // that owns it, where its work stands and which agent Tricot starts as it,
-  // and the topics of its work (core/topics.ts), as topicsOf keeps them.
+  // and the topics of its work (core/topics.ts), as topicsOf keeps them; and
+  // how its first message is marked: the coordinator's hand-off of what a
+  // person asked to that owner (core/talkKinds.ts send), when it is another
+  // agent.
   title?: string;
   owner?: { name: string; status?: ThreadStatus; launch?: string };
   topics?: string[];
+  said?: SaidAs;
 }
 
 // Where a coordinator sends a person's message on to (core/roles.ts): a thread
@@ -64,22 +68,30 @@ export interface Routed {
 // coordinator's steer to its owner. `for`: the agent it is said to; none for
 // an owner's tell or ask with no coordinator on the board to hear it, which is
 // kept and wakes no one. `files` and `topics`: a tell's, the files the work it
-// tells of touches and what it is about (core/topics.ts).
+// tells of touches and what it is about (core/topics.ts). `summary`: a close's,
+// which Tricot sets the work done with if its owner doesn't (core/roles.ts).
+// The coordinator's hand-off of a person's words to the owner (send,
+// routeToThread) is marked with no `for`: it hands their words on
+// (core/talkKinds.ts `handsOn`), @-mentions only whom they name, and is said to
+// the thread's owner.
 export interface Marked {
   said: SaidAs;
   for?: string;
   files?: string[];
   topics?: string[];
+  summary?: string;
 }
 
 // What a message in a thread is besides its text (postToThread): a
 // coordinator's word that it sent a message on (`routed`), a person's message
-// a coordinator moved here from the thread it was asked in (`movedFrom`), or
-// one agent's word to another, marked (`marked`).
+// a coordinator moved here from the thread it was asked in (`movedFrom`), one
+// agent's word to another, marked (`marked`), or the summary a coordinator
+// closes the work with (`closing`, closeThread).
 export interface PostedAs {
   routed?: { sent: NonNullable<ThreadMessage['sent']>; summary: string };
   movedFrom?: string;
   marked?: Marked;
+  closing?: true;
 }
 
 // Whether a thread holds nothing but the person's message sent on, as one the chat bar starts does until it is
@@ -120,6 +132,32 @@ function quickQuestionWords(thread: Thread): string {
   return `Thread "${clip(thread.title, 60)}" is a quick question in the board's conversation, so it has no status to set: work goes in a thread of its own. ${send}, then say where the work stands in the thread it goes to.`;
 }
 
+// How each of a coordinator's words to a thread's owner (a steer, a close, a restart: core/talkKinds.ts) refuses a thread
+// that isn't its to say it in (speakingRefusal, and server/mcp/tools/roles.ts ownerToSpeakTo): what it does, in its
+// tool's words.
+export interface SpeakingWords {
+  verb: string; // "steer": "Router's to steer"
+  done: string; // "steered": "steered by the coordinator that sent it its work"
+  noOwner: string; // after the thread: "has no owner to steer"
+  yours: string; // after "is yours: "
+}
+
+export const STEERING: SpeakingWords = { verb: 'steer', done: 'steered', noOwner: 'has no owner to steer', yours: "a steer is for another agent that owns a thread's work" };
+export const CLOSING: SpeakingWords = { verb: 'close', done: 'closed', noOwner: 'has no owner, so it has no work to close', yours: 'close_thread is for work another agent owns' };
+export const RESTARTING: SpeakingWords = { verb: 'restart', done: 'restarted', noOwner: 'has no owner to restart', yours: 'restart_thread is for work another agent owns' };
+
+// Why an agent (`agent`, by name) can't say a coordinator's word to a thread's owner there, whoever's coordinator it is:
+// the thread has no owner, is a quick question of the board's conversation and not work, or is its own. None when it
+// can. One check for each place that takes such a word, in the words of the tool that says it (`said`): whether the
+// agent is that thread's coordinator is asked where it is said, from who is on the board (whoAnswers.ts maySay).
+export function speakingRefusal(thread: Pick<Thread, 'title' | 'owner' | 'status'>, agent: string, said: SpeakingWords): string | undefined {
+  const where = `Thread "${clip(thread.title, 80)}"`;
+  if (!thread.owner) return `${where} ${said.noOwner}: write there with reply_in_thread.`;
+  if (inConversation(thread)) return `${where} is a quick question of the board's conversation, not work: answer it there with reply_in_thread.`;
+  if (samePerson(thread.owner, agent)) return `${where} is yours: ${said.yours}.`;
+  return undefined;
+}
+
 // Why a thread's coordinator can't close its work or start its owner again (#29: core/talkKinds.ts close, restart), as
 // its work stands: done already, as a follow-up of done work goes on as new work; or, for a close, waiting for a person's
 // review, as done means landed. None when it can.
@@ -156,7 +194,7 @@ export class Threads {
   // file, or its lens's, where that is one, else the one seen last; one that
   // @-mentions another agent, or goes to an agent that coordinates nothing, is
   // no coordinator's.
-  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, title, owner: given, topics }: ThreadStart = {}): Thread {
+  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, title, owner: given, topics, said }: ThreadStart = {}): Thread {
     const board = this.repo.getBoard(boardId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
@@ -201,7 +239,7 @@ export class Threads {
       startedBy: actor,
       startedAt: now,
       updatedAt: now,
-      messages: [{ id: randomId(8), author: actor, body: text, at: now, ...(own ? { lens: own } : {}), ...(mentions.length ? { mentions } : {}), ...(skill ? { skill } : {}) }],
+      messages: [{ id: randomId(8), author: actor, body: text, at: now, ...(own ? { lens: own } : {}), ...(mentions.length ? { mentions } : {}), ...(skill ? { skill } : {}), ...(said && { said }) }],
     };
     const first = thread.messages[0];
     board.threads = [...(board.threads ?? []), thread];
@@ -327,8 +365,9 @@ export class Threads {
   // it there: only their verdict sets it back (reviewThread).
   // `routed`: a coordinator's word that it sent a message on.
   // `movedFrom`: a person's message a coordinator moved here, from the thread it was asked in.
-  // `marked`: one agent's word to another (postMarked), which @-mentions that agent first.
-  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked }: PostedAs = {}): Thread {
+  // `marked`: one agent's word to another (postMarked), which @-mentions that agent first, or a coordinator's hand-off
+  // of a person's words to the owner (routeToThread), which reads as the plain message it was but for its mark.
+  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing }: PostedAs = {}): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
@@ -336,11 +375,17 @@ export class Threads {
     const named = refs.map((raw) => this.threadRefOf(board, raw));
     const now = new Date().toISOString();
     const { mentions: written, skill } = this.people.requestIn(board, text, actor);
-    const to = marked?.for;
-    const mentions = to ? [to, ...written.filter((name) => !samePerson(name, to))] : written;
+    // The agents' talk to each other, marked; never a hand-off, which hands a person's words on (core/talkKinds.ts).
+    const kind = marked && TALK_KINDS[marked.said];
+    const talk = kind && !kind.handsOn ? marked : undefined;
+    const to = talk?.for;
+    // The agents' talk @-mentions the agent it is said to first; one said to no agent, an owner's tell or ask with no
+    // coordinator on the board, @-mentions only the people its text names, never an agent, and is marked so (toNoOne):
+    // its first mention is no one it is said to (core/talkKinds.ts saidTo). A hand-off @-mentions whom its words name.
+    const mentions = !talk ? written : to ? [to, ...written.filter((name) => !samePerson(name, to))] : peopleIn(board, written);
     const via = this.people.viaSkill(thread.messages, actor);
     // A pairing session's person writes in its thread as they ask on its page (core/homePairing.ts guardedTalk, #31).
-    const held = this.people.heldIn(board, guardedTalk(board, thread), actor, mentions);
+    const held = this.people.heldIn(board, guardedTalk(board, thread), actor, mentions, marked?.said);
     const mine = (p: { by: Actor }) => p.by.kind === actor.kind && samePerson(p.by.name, actor.name);
     const made = (thread.pending ?? []).filter(mine).map(({ by: _by, ...ref }) => ref);
     const pending = thread.pending?.filter((p) => !mine(p));
@@ -379,19 +424,23 @@ export class Threads {
       ...(routed && { sent: routed.sent }),
       ...(movedFrom && { movedFrom }),
       ...(marked && { said: marked.said }),
-      ...(marked?.files?.length && { files: marked.files }),
-      ...(marked?.topics?.length && { topics: marked.topics }),
+      ...(talk && !to && { toNoOne: true as const }),
+      ...(talk?.files?.length && { files: talk.files }),
+      ...(talk?.topics?.length && { topics: talk.topics }),
+      ...(talk?.summary && { summary: talk.summary }),
+      ...(closing && { closing }),
     };
     thread.messages.push(message);
     thread.updatedAt = now;
     if (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done')) thread.status = 'working';
-    // A tell or an ask no coordinator is there to hear is left in the thread, for no one.
-    const kind = marked && TALK_KINDS[marked.said];
-    const replied = !kind ? 'replied in' : to ? `${kind.words.did} ${to} in` : `left ${kind.words.a} in`;
-    const unheard = marked && !to ? ', with no coordinator to hear it' : '';
+    // A tell or an ask no coordinator is there to hear is left in the thread, for no one. A hand-off is logged as the
+    // plain reply it was.
+    const said = talk && kind;
+    const replied = !said ? 'replied in' : to ? `${said.words.did} ${to} in` : `left ${said.words.a} in`;
+    const unheard = talk && !to ? ', with no coordinator to hear it' : '';
     const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}${unheard}: "${clip(text, 200)}"`;
     this.repo.record(board, actor, routed ? 'thread_routed' : 'thread_replied', summary, { item: thread.id }, { at: now, mentions, commentId: message.id, held: Boolean(held) });
-    if (marked && held) this.heldForPeople(board, thread, actor, held);
+    if (talk && held) this.heldForPeople(board, thread, actor, held);
     return thread;
   }
 
@@ -403,12 +452,15 @@ export class Threads {
   // (delivery.ts meantFor), and the loop guard counts it; past the guard's
   // limit it is held, wakes no one, and the work waits on people until a
   // person writes there (heldForPeople). An owner's tell or ask for no one, as
-  // no coordinator is on the board, is kept there and wakes no one.
+  // no coordinator is on the board, is kept there, @-mentions no agent, whoever
+  // its text names, and wakes no one: only the people its text names. A
+  // hand-off is no talk between them, and only routeToThread sends one.
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread {
     if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
     const { board, thread } = this.repo.getThread(threadId);
     const kind = talkKind(marked.said);
-    if (!kind) throw new BoardError(`A marked message is ${orNames(talkKinds().map((k) => k.words.a))}, not "${clip(String(marked.said), 20)}".`);
+    if (kind?.handsOn) throw new BoardError(`${kind.words.a.charAt(0).toUpperCase()}${kind.words.a.slice(1)} sends a person's message on: use route_to_thread.`);
+    if (!kind) throw new BoardError(`A marked message is ${orNames(talkKinds().filter((k) => !k.handsOn).map((k) => k.words.a))}, not "${clip(String(marked.said), 20)}".`);
     const said = kind.words.a;
     if (!thread.owner) throw new BoardError(`Thread "${clip(thread.title, 60)}" has no owner: ${said} is said in a thread an agent owns.`);
     // Its owner says one up to the coordinator, which it names while one is on the board; the coordinator says one
@@ -423,7 +475,25 @@ export class Threads {
     }
     const files = this.toldFiles(marked);
     const topics = marked.topics?.length ? topicsOf(this.carried(kind.key, 'topics', marked.topics)) : undefined;
-    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }) } });
+    // A word that ends the work (a close) keeps the summary Tricot sets it done with, apart from its words (core/roles.ts).
+    const summary = kind.ends === 'work' ? limited(required(marked.summary, 'A summary'), CLOSE_SUMMARY_LIMIT, 'A summary') : undefined;
+    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }), ...(summary && { summary }) } });
+  }
+
+  // The owner an agent's plain reply in a thread speaks to when it is a steer in all but name, to be kept as one
+  // (postMarked; reply_in_thread, server/mcp/tools/threads.ts): the work's coordinator (`maySteer`: whoAnswers.ts
+  // maySay, which the server asks of who is on the board) to the agent that owns it, as steer_thread would
+  // (speakingRefusal), @-mentioning that owner and no one else, so it is said to no person, while nothing a person
+  // said there waits on it or on any agent, so it answers no one's question. None for any other reply, which is posted
+  // as it is: what answers a person, or names one, or tells the coordinator something, stays a plain reply.
+  steeredOwner(threadId: string, body: string, actor: Actor, maySteer: (board: Board, thread: Thread) => boolean): string | undefined {
+    if (actor.kind !== 'agent') return undefined;
+    const { board, thread } = this.repo.getThread(threadId);
+    if (!thread.owner || speakingRefusal(thread, actor.name, STEERING)) return undefined;
+    const named = this.people.mentionsIn(board, body, actor);
+    if (named.length !== 1 || !samePerson(named[0], thread.owner)) return undefined;
+    if (waitsOn(threadWaiting(board, thread), actor.name)) return undefined;
+    return maySteer(board, thread) ? thread.owner : undefined;
   }
 
   // What a marked message keeps besides its text, of a kind that carries it (core/talkKinds.ts), else refused.
@@ -461,7 +531,9 @@ export class Threads {
   // A coordinator sends a person's message on (core/roles.ts): to a thread of
   // the board, as its message quoting the person's, or to a new one that an
   // orchestrator owns, which it starts with that quote and the coordinator's
-  // brief. Where it was asked, the coordinator says where it went, which
+  // brief. Either is its hand-off to the agent that owns the work, marked
+  // (core/talkKinds.ts send), which reads as the plain message it was but for
+  // its mark. Where it was asked, the coordinator says where it went, which
   // answers it there, and which the page follows (Thread.messages' `sent`).
   // A follow-up asked in a thread of its own that holds nothing else, as the
   // chat bar starts one, moves to the thread it follows up, as the person's
@@ -481,6 +553,9 @@ export class Threads {
     const topics = topicsOf(target.topics);
     const quoted = clip(message.body, QUOTED).split('\n').map((line) => `> ${line}`).join('\n');
     const asked = `${message.author.name} asked in "${clip(from.title, 60)}":\n\n${quoted}`;
+    // Sent on to another agent that owns the work, it is the coordinator's hand-off, marked so (core/talkKinds.ts send);
+    // to a thread no agent owns, or its own, it is its plain message.
+    const handOff = (owner: string | undefined) => (owner && !samePerson(owner, actor.name) ? TALK_KINDS.send.key : undefined);
     let to: Thread;
     let started = false;
     if ('threadId' in target) {
@@ -497,10 +572,12 @@ export class Threads {
       }
       // A follow-up sets its work back to work, as the person's own message would; one waiting for review stays there.
       if (to.status && to.status !== 'working' && to.status !== 'in-review') to.status = 'working';
-      this.postToThread(to.id, asked, actor);
+      const said = handOff(to.owner);
+      this.postToThread(to.id, asked, actor, [], undefined, said ? { marked: { said } } : {});
     } else {
       const brief = optional(target.brief);
-      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch }, topics });
+      const said = handOff(target.owner);
+      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch }, topics, ...(said && { said }) });
       started = true;
     }
     const summary = `sent ${message.author.name}'s message in thread "${clip(from.title, 60)}" on to thread "${clip(to.title, 60)}"`;
@@ -526,22 +603,22 @@ export class Threads {
     return thread;
   }
 
-  // The thread's coordinator closes its work (close_thread, #29): its summary goes in the thread as its message, and the
-  // work is done, set by the coordinator, as when its owner is gone and can't say so itself. Who may close it is checked
-  // where it is asked (whoAnswers.ts maySay), as a steer's sayer is: here, that an agent other than its owner closes
-  // work that isn't done already or waiting for a person's review (closingRefusal). A person's word there later sets it
-  // back to work (postToThread), as after any done.
+  // The thread's coordinator closes its work (close_thread, #29): its summary goes in the thread as its message, marked as
+  // the one that closes it (`closing`), so it takes no close of its back (core/roles.ts closeStands), and the work is
+  // done, set by the coordinator, as when its owner is gone and can't say so itself. Whether the agent is its
+  // coordinator is checked where it is asked (whoAnswers.ts maySay), as a steer's sayer is: here, by the check
+  // close_thread makes first, that it is work an agent other than this one owns (speakingRefusal), and that it isn't done
+  // already or waiting for a person's review (closingRefusal). A person's word there later sets it back to work
+  // (postToThread), as after any done.
   closeThread(threadId: string, summary: string, actor: Actor): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
-    const where = `Thread "${clip(thread.title, 60)}"`;
     if (actor.kind !== 'agent') throw new BoardError("Only a thread's coordinator closes its work: a person says so in the thread.");
-    if (!thread.owner) throw new BoardError(`${where} has no owner, so it has no work to close.`);
-    if (samePerson(actor.name, thread.owner)) throw new BoardError(`${where} is yours: say where its work stands with set_thread_status.`);
-    if (inConversation(thread)) throw new BoardError(`${where} is a quick question of the board's conversation, not work: it has nothing to close.`);
+    const notHere = speakingRefusal(thread, actor.name, CLOSING);
+    if (notHere) throw new BoardError(notHere);
     const refused = closingRefusal(thread, 'close');
     if (refused) throw new BoardError(refused, 'conflict');
-    this.postToThread(thread.id, limited(required(summary, 'A summary'), CLOSE_SUMMARY_LIMIT, 'A summary'), actor);
+    this.postToThread(thread.id, limited(required(summary, 'A summary'), CLOSE_SUMMARY_LIMIT, 'A summary'), actor, [], undefined, { closing: true });
     thread.status = 'done';
     this.repo.record(board, actor, 'thread_status_changed', `closed thread "${clip(thread.title, 60)}", its work ${STATUS_WORDS.done}`, { item: thread.id });
     return thread;
@@ -566,22 +643,14 @@ export class Threads {
     return this.closeWaitingIn(board, thread);
   }
 
-  // Its standing close (core/roles.ts closeAsked: no person has written since), in work neither done nor waiting for a
-  // person's review, while the work hasn't gone on after it: its status hasn't changed since (a needs-you leaves it for
-  // the person; the one the loop guard set as it held the close itself is the close's own), and the coordinator that
-  // said it has said nothing else there since (a steer, a restart, a follow-up it sent on). Work that went on after a
-  // close is no longer the close's to end.
+  // Its close while it stands (core/roles.ts closeStands: no person's word since, a pairing's person's request on its
+  // page included, nor any other word of the coordinator that said it), in work neither done nor waiting for a person's
+  // review, which its owner didn't answer by asking people (closeAnswered: it set needs-you and wrote there since, which
+  // the loop guard's hold doesn't count as). Work that went on after a close is no longer the close's to end.
   private closeWaitingIn(board: Board, thread: Thread): ThreadMessage | undefined {
     if (!thread.status || thread.status === 'done' || thread.status === 'in-review') return undefined;
-    const close = closeAsked(thread);
-    if (!close) return undefined;
-    const after = thread.messages.slice(thread.messages.indexOf(close) + 1);
-    if (after.some((m) => m.author.kind === close.author.kind && samePerson(m.author.name, close.author.name))) return undefined;
-    const said = this.repo.events(board, { types: ['thread_replied'], itemId: thread.id, after: close.at, order: 'asc' }).find((e) => e.commentId === close.id);
-    if (!said) return undefined;
-    const changed = this.repo.events(board, { types: ['thread_status_changed'], itemId: thread.id, order: 'desc', limit: 1 })[0];
-    const ownHold = close.held !== undefined && changed?.seq === said.seq + 1;
-    return changed && changed.seq > said.seq && !ownHold ? undefined : close;
+    const close = closeStands(thread, pairingAskedAt(board, thread));
+    return close && !closeAnswered(thread, close) ? close : undefined;
   }
 
   // A person's verdict on work waiting for their review (core/roles.ts): it looks good and is to be committed, or it needs

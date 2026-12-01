@@ -24,7 +24,8 @@
 //   sets it done, and the other then finds it done.
 //
 // The policy each decision applies (how long after a delete, how long quiet,
-// what a launch carries and says) is core/roles.ts's, pure and the page's
+// what a launch's owner reads first) is core/roles.ts's, and which owners
+// start and what a launch carries core/launches.ts's, pure and the page's
 // too; this is where the server applies it to the sessions it knows. What runs
 // a source's own sessions stays the source's: pairing's views and pages
 // (pairing.ts), which arm a wrap-up here as the pairing on a page ends.
@@ -38,7 +39,9 @@
 
 import { samePerson } from '../core/format';
 import type { Deletion } from '../core/deletions';
-import { CLOSE_AFTER_DELETE_MS, CLOSE_WAIT_MS, closeAsked, closeSummaryOf, handsOut, launchesOn, ownedThreadOf, policyOf, QUIET_CLOSE_MS, restartAsked, type Launch, type OwnerNow } from '../core/roles';
+import { pairingAskedAt } from '../core/homePairing';
+import { launchesOn, type Launch } from '../core/launches';
+import { CLOSE_AFTER_DELETE_MS, CLOSE_WAIT_MS, closeStands, closeSummaryOf, handsOut, ownedThreadOf, policyOf, QUIET_CLOSE_MS, restartAsked, type OwnerNow } from '../core/roles';
 import type { Store } from '../core/store';
 import { boardKey, type Board, type Thread, type ThreadMessage } from '../core/types';
 import type { Presence } from './presence';
@@ -48,7 +51,7 @@ const SWEEP_MS = 30_000;
 
 // ---- which owners start ---------------------------------------------------------
 
-// The owners a terminal starts, of those it holds (`held`, by name; core/roles.ts launchesOn): those of the agent
+// The owners a terminal starts, of those it holds (`held`, by name; core/launches.ts launchesOn): those of the agent
 // kinds of the coordinators it holds that hand work out (handsOut), each kind from its own coordinator's terminal; and
 // one of a kind no coordinator on the board is, from the terminal holding the coordinator seen last. So a thread's
 // owner is started by one terminal, however many hold coordinators. An owner is answered for, and started by none,
@@ -69,9 +72,10 @@ export function launchesFor(presence: Presence, board: Board, held: readonly str
 
 // An owner a terminal holds, as the rules weigh it: its record (sleepers.ts: asleep or not since `at`, and what is due
 // for it, wakes.ts dueFor), the thread its session owns as its address says (core/roles.ts ownedThreadOf), that thread
-// while it is on the board, and once it is gone, its deletion while the board keeps it to restore; and when its session
-// of now started (`sessionSince`, presence.ts AgentSession.since), none once its terminal let it go and none of its name
-// has started since. Not the record's `since`, which is where what is due for it is read from.
+// while it is on the board, and once it is gone, its deletion while the board keeps it to restore; when its session
+// of now started (`sessionSince`, presence.ts AgentSession.since: when its launch's process first connected, else when
+// it connected), none once its terminal let it go and none of its name has started since. Not the record's `since`, which is where what is due for it is read from. And, for a pairing
+// session's thread, when its person last asked on its page (`asked`, core/homePairing.ts pairingAskedAt), their word there.
 export interface HeldOwner {
   name: string;
   asleep: boolean;
@@ -81,6 +85,7 @@ export interface HeldOwner {
   thread?: Thread;
   deleted?: Deletion;
   sessionSince?: number;
+  asked?: string;
 }
 
 // Why the board tells a terminal to close an owner it holds. Each is told in a list of the reply of its own
@@ -100,14 +105,18 @@ export const CLOSE_RULES: readonly CloseRule[] = [
   // Its thread deleted, once its undo is past (CLOSE_AFTER_DELETE_MS), so an Undo finds its owner still there; or gone
   // from the board altogether, with no deletion kept.
   { why: 'deleted', closes: (owner, now) => !owner.thread && (!owner.deleted || now - Date.parse(owner.deleted.at) >= CLOSE_AFTER_DELETE_MS) },
-  // Its coordinator restarted it (restart_thread, #29): a restart for it, which it hasn't seen, said after its session
-  // started, in work not done (core/roles.ts restartAsked). It closes, even on show, and starts again at once on the same
-  // thread, as the restart waiting on it starts it (launchesOn); the session started again began after the restart, so
-  // it is never closed for it, nor is one whose terminal let it go before one of its name started again.
+  // Its coordinator restarted it (restart_thread, #29): a restart for it said after its session started, which that
+  // session never reads (core/talkKinds.ts heldFromSession), in work not done (core/roles.ts restartAsked). It closes,
+  // even on show, and starts again at once on the same thread, as the restart waiting on it starts it (launchesOn); the
+  // session started again was launched after the restart, so it is never closed for it, nor is one whose terminal let
+  // it go before one of its name started again, nor one whose process first connected after a restart said while it was
+  // starting; the process of the one it closes, connecting again meanwhile, carries its launch on its address, so it is
+  // still that session, and still closed.
   { why: 'restart', closes: (owner) => Boolean(owner.thread && owner.sessionSince !== undefined && restartAsked(owner.thread, owner.name, owner.sessionSince)) },
-  // Its coordinator closed its thread (close_thread): done, with the close still standing, as no person has written there
-  // since (core/roles.ts closeAsked). It closes at once, with no wait for its quiet hour.
-  { why: 'closed', closes: (owner) => owner.thread?.status === 'done' && closeAsked(owner.thread) !== undefined },
+  // Its coordinator closed its thread (close_thread): done, with the close still standing, as nothing said since took it
+  // back (core/roles.ts closeStands, the one rule the close's wrap-up reads too). It closes at once, with no wait for its
+  // quiet hour.
+  { why: 'closed', closes: (owner) => owner.thread?.status === 'done' && closeStands(owner.thread, owner.asked) !== undefined },
   // Its thread done, and it asleep for QUIET_CLOSE_MS with nothing due for it, as its record says: a coordinator's word
   // in a done thread doesn't set it back to work, so an owner whose wake for it failed is kept, or the word would be
   // lost with no fresh owner to read it. One at work, waiting on people or in review is never closed so.
@@ -133,7 +142,8 @@ export function ownersNow(
     const thread = board.threads?.find((t) => t.id === threadId);
     const deleted = thread ? undefined : board.deleted?.find((d) => d.kind === 'thread' && d.id === threadId);
     const sessionSince = session && !session.ended ? session.since : undefined;
-    const owner: HeldOwner = { ...record, threadId, ...(thread && { thread }), ...(deleted && { deleted }), ...(sessionSince !== undefined && { sessionSince }) };
+    const asked = thread && pairingAskedAt(board, thread);
+    const owner: HeldOwner = { ...record, threadId, ...(thread && { thread }), ...(deleted && { deleted }), ...(sessionSince !== undefined && { sessionSince }), ...(asked && { asked }) };
     if (thread?.status) owners.push({ name: record.name, status: thread.status });
     const rule = rules.find((r) => r.closes(owner, now));
     if (rule) closing.push({ name: record.name, why: rule.why });
@@ -216,10 +226,12 @@ const keyOf = (thread: string, by: string): string => `${thread}\u0000${by}`;
 const CLOSE = 'close';
 
 // A thread its coordinator asked its running owner to close (`close`, the request: core/roles.ts closeRequest), set done
-// CLOSE_WAIT_MS after it with the coordinator's summary, as that coordinator, while its work still waits on that close
-// (Store.closeWaiting): read again from the stored thread as it comes due, so work that went on after it (its owner set
-// it done or in review, its status changed, a person wrote, or the coordinator said anything else there, a follow-up it
-// sent on included) is left alone. It covers a close the loop guard held too, which never reached the owner.
+// CLOSE_WAIT_MS after it with the summary the close keeps (closeSummaryOf, which reads one stored before it kept one from
+// its words), as that coordinator, while its work still waits on that close (Store.closeWaiting, core/roles.ts
+// closeStands): read again from the stored thread as it comes due, so work that went on after it (its owner set it done
+// or in review, or asked people and set it waiting on them, a person wrote, or the coordinator said anything else there,
+// a follow-up it sent on included) is left alone. It covers a close the loop guard held too, which never reached the
+// owner. The summary it posts is marked as closing the work, so the close still stands for the owner's session (`closed`).
 export function closeWrapUp(threadId: string, close: Pick<ThreadMessage, 'id' | 'at'>): WrapUp {
   return {
     thread: threadId,
@@ -228,7 +240,7 @@ export function closeWrapUp(threadId: string, close: Pick<ThreadMessage, 'id' | 
     done: (store) => {
       const waiting = store.closeWaiting(threadId);
       if (waiting?.id !== close.id) return;
-      store.closeThread(threadId, closeSummaryOf(waiting.body), waiting.author);
+      store.closeThread(threadId, closeSummaryOf(waiting), waiting.author);
     },
   };
 }

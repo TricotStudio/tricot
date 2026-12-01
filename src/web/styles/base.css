@@ -34,6 +34,13 @@
   --status-done: var(--decided);
   --status-done-bg: var(--decided-bg);
   --status-done-ink: var(--decided-ink);
+  /* Needs you: what waits on the viewer, in the amber of everything that
+     does (the heading and words of a thread or a card waiting on them, a
+     held message, a count of what waits, an agent's request for their OK).
+     A thread's square and strand in Home's Work take in review's, as above. */
+  --status-needs-you: var(--open);
+  --status-needs-you-bg: var(--open-bg);
+  --status-needs-you-ink: var(--open-ink);
 
   --radius: 10px;
   --radius-sm: 6px;

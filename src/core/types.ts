@@ -441,9 +441,12 @@ export interface ThreadMessage {
   held?: number; // an agent's mention of another agent that the loop guard holds (Comment.held)
   sent?: { threadId: string; messageId: string }; // a coordinator's word that it sent this thread's message (messageId) on to another thread
   movedFrom?: string; // a person's message a coordinator moved here from the thread it was asked in, which held nothing else and is gone
-  said?: SaidAs; // marked as said by one agent to another in the owner's thread (core/agentTalk.ts): for the agent it @-mentions first
+  said?: SaidAs; // marked as said by one agent to another in the owner's thread (core/agentTalk.ts): for the agent it @-mentions first, or a coordinator's hand-off to the thread's owner
+  toNoOne?: true; // a marked message said to no agent, an owner's tell or ask with no coordinator on the board: it @-mentions only the people its text names (core/talkKinds.ts saidTo)
   files?: string[]; // a tell's: the files the work it tells of touches
   topics?: string[]; // a tell's: what it is about, in the board's topics (core/topics.ts)
+  summary?: string; // a close's: its coordinator's summary, which Tricot sets the work done with if its owner doesn't (core/roles.ts closeRequest)
+  closing?: true; // the summary its coordinator closed the work with, or Tricot did for it (store/threads.ts closeThread): it takes no close back (core/roles.ts closeStands)
 }
 
 // How a marked message was said between agents in the thread an agent owns
@@ -451,8 +454,10 @@ export interface ThreadMessage {
 // question, and the coordinator steers the owner, asks it to wrap up and close
 // the thread (close), or starts it again with a note to read first (restart).
 // Kept in the thread, for the one agent it is said to, and counted by the loop
-// guard.
-export type SaidAs = 'tell' | 'ask' | 'steer' | 'close' | 'restart';
+// guard. The coordinator's hand-off (send: route_to_thread's message, which
+// quotes what a person asked) is marked too, and reads as the plain message it
+// was everywhere but its mark (core/talkKinds.ts `handsOn`).
+export type SaidAs = 'tell' | 'ask' | 'steer' | 'close' | 'restart' | 'send';
 
 // A card a thread's message led to: a card of a registered kind (a decision, a task: a part adds them), a
 // block, or a comment on one of those cards (`on`).

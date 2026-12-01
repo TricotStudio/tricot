@@ -248,11 +248,14 @@ export const wakes = z.object({
     )
     .max(20),
   gone: z.array(actorName).max(20).optional(),
-  // The pairing sessions it was told to start and holds back for now, and why (core/roles.ts HeldLaunch).
+  // The pairing sessions it was told to start and holds back for now, and why (core/launches.ts HeldLaunch).
   held: z
     .array(z.object({ thread: z.string().trim().min(1).max(80), why: z.enum(['busy', 'full']) }))
     .max(20)
     .optional(),
+  // The close lists of the reply it acts on (core/wakeWire.ts hearsOf): any word, so a newer terminal's list this board
+  // doesn't know is passed over rather than refused; none from a terminal too old to say, which acts on 0.0.7's.
+  hears: z.array(z.string().max(40)).max(20).optional(),
 });
 
 // What `tricot listen` sends (server/listeners.ts): the word the

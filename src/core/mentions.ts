@@ -38,19 +38,8 @@ export interface Mention {
   tag?: AgentTag; // `@Claude:opus:high`, for a name among the agents given
 }
 
-// The board's agents, by name: those present now first, in the order given,
-// then the others who wrote its events, most recent first. Spelled as presence
-// has them, else as their latest event does.
-export function boardAgents(board: Pick<Board, 'activity'>, present: string[] = []): string[] {
-  const names: string[] = [];
-  const add = (name: string) => {
-    const trimmed = name.trim();
-    if (trimmed && !names.some((n) => samePerson(n, trimmed))) names.push(trimmed);
-  };
-  present.forEach(add);
-  for (const { actor } of board.activity.actors) if (actor.kind === 'agent') add(actor.name);
-  return names;
-}
+// The board's agents, by name (whoAnswers.ts, where it sits beside agentsOf, so that module imports none of this one).
+export { boardAgents } from './whoAnswers';
 
 // What an agent is doing, in a word or three, as the Live indicator says it:
 // beside its name in the page's @ list and the Tricot tab's. `presence`: its

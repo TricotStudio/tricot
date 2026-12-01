@@ -9,7 +9,7 @@
   gap: 8px;
   min-width: 0;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--open) 45%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--status-needs-you) 45%, var(--border));
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
@@ -34,7 +34,7 @@
 }
 .approval-mark {
   flex: none;
-  color: var(--open);
+  color: var(--status-needs-you);
 }
 .approval-who {
   min-width: 0;
@@ -84,8 +84,8 @@
   margin-right: 8px;
   padding: 0 7px;
   border-radius: 9px;
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
   font-size: 11.5px;
   font-weight: 500;
   line-height: 18px;
@@ -106,8 +106,8 @@
   background: var(--surface-2);
 }
 .approval-option.is-picked {
-  border-color: color-mix(in srgb, var(--open) 55%, var(--border));
-  background: var(--open-bg);
+  border-color: color-mix(in srgb, var(--status-needs-you) 55%, var(--border));
+  background: var(--status-needs-you-bg);
 }
 .approval-option input[type='radio'],
 .approval-option input[type='checkbox'] {
@@ -237,8 +237,8 @@
   display: grid;
   gap: 10px;
   padding: 12px 24px;
-  border-bottom: 1px solid color-mix(in srgb, var(--open) 30%, var(--open-bg));
-  background: var(--open-bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--status-needs-you) 30%, var(--status-needs-you-bg));
+  background: var(--status-needs-you-bg);
 }
 
 /* On a lane card: a pill in the amber tint, its words and mark in the ink. */
@@ -250,8 +250,8 @@
   max-width: 100%;
   padding: 2px 9px 2px 6px;
   border-radius: 11px;
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
@@ -305,10 +305,10 @@ body:has(.chat-float .chat-bar) .approval-toasts {
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border: 1px solid color-mix(in srgb, var(--open) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-needs-you) 40%, transparent);
   border-radius: var(--radius-sm);
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -317,7 +317,7 @@ body:has(.chat-float .chat-bar) .approval-toasts {
   transition: background 0.12s;
 }
 .chat-approval:hover {
-  background: color-mix(in srgb, var(--open) 16%, var(--open-bg));
+  background: color-mix(in srgb, var(--status-needs-you) 16%, var(--status-needs-you-bg));
 }
 @media (max-width: 600px) {
   .chat-approval-text {

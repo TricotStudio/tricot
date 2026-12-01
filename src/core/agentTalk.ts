@@ -60,10 +60,17 @@
 //
 // What each kind means, and the words said of it, is one table
 // (talkKinds.ts), which every reader of a marked message asks.
+//
+// The coordinator's hand-off (route_to_thread: what a person asked, quoted,
+// sent on to the owner of the thread its work belongs to) is marked as well
+// (talkKinds.ts send), and its mark is drawn as the rest are, but it carries
+// a person's words, not the agents' own: the guard never counts it, nor
+// holds it, and every other reader reads it as the plain message it was
+// (talkKinds.ts `handsOn`, talkOf).
 
 import { listNames, samePerson } from './format';
-import { talkOf, type TalkKind } from './talkKinds';
-import type { Actor, ThreadMessage } from './types';
+import { markOf, saidTo, type TalkKind } from './talkKinds';
+import type { Actor, SaidAs, ThreadMessage } from './types';
 
 export const AGENT_LOOP_LIMIT = 4;
 
@@ -72,6 +79,7 @@ export interface Talk {
   author: Actor;
   mentions?: string[];
   held?: number;
+  said?: SaidAs;
 }
 
 // The agents among a message's mentions (mentions.ts agentsIn, for a board).
@@ -84,13 +92,19 @@ export function toAgents(said: Talk, agentsOf: AgentsOf): string[] {
   return agentsOf(said.mentions).filter((name) => !samePerson(name, said.author.name));
 }
 
+// The agents a message @-mentions as the guard counts them (toAgents): none
+// for a hand-off, which hands on a person's words, whoever they name.
+function guarded(said: Talk, agentsOf: AgentsOf): string[] {
+  return markOf(said)?.handsOn ? [] : toAgents(said, agentsOf);
+}
+
 // How many agent-to-agent mentions a discussion ends with: those since the
 // last person's message there.
 export function loopRun(items: Talk[], agentsOf: AgentsOf): number {
   let run = 0;
   for (const item of items) {
     if (item.author.kind === 'human') run = 0;
-    else if (toAgents(item, agentsOf).length) run++;
+    else if (guarded(item, agentsOf).length) run++;
   }
   return run;
 }
@@ -99,7 +113,7 @@ export function loopRun(items: Talk[], agentsOf: AgentsOf): number {
 // place in the run (5 for the fifth in a row) when it is past the limit, else
 // nothing. Only an agent's message to another agent is ever held.
 export function heldRun(items: Talk[], next: Talk, agentsOf: AgentsOf): number | undefined {
-  if (!toAgents(next, agentsOf).length) return undefined;
+  if (!guarded(next, agentsOf).length) return undefined;
   const run = loopRun(items, agentsOf) + 1;
   return run > AGENT_LOOP_LIMIT ? run : undefined;
 }
@@ -112,7 +126,7 @@ export function loopAgents(items: Talk[], agentsOf: AgentsOf): string[] | undefi
   if (!since.some((item) => item.held)) return undefined;
   const names: string[] = [];
   for (const item of since) {
-    const named = toAgents(item, agentsOf);
+    const named = guarded(item, agentsOf);
     if (!named.length) continue;
     for (const name of [item.author.name, ...named]) if (!names.some((n) => samePerson(n, name))) names.push(name);
   }
@@ -148,20 +162,21 @@ export function sentNote(said: Talk, agentsOf: AgentsOf): string | undefined {
 
 // A marked message as a thread draws it, the page's and the terminal's alike
 // (web/threads/threads.tsx MessageRow, cli/switcher/chatView.ts): what its
-// author did, said to the agent it @-mentions first ("Told Claude", "Asked
-// Claude", "Steered Claude · Diagrams"), and whether it waits for a person:
+// author did, said to the agent it is for (talkKinds.ts saidTo: "Told
+// Claude", "Asked Claude", "Steered Claude · Diagrams", and a hand-off to the
+// thread's `owner`, "Sent Claude · Pies"), or to no one, with no coordinator
+// on the board to hear it ("Told no one"), and whether it waits for a person:
 // the loop guard held it and no person has written in the thread since
 // (`answered`), as the line at the foot says (loopAgents). Nothing for a
 // message that is not marked, nor for a mark this Tricot has no word for.
 export interface SaidMark {
   kind: TalkKind; // its words: "Told" (talkKinds.ts)
-  to: string; // the agent it is said to
+  to: string; // the agent it is said to, or "no one"
   waits: boolean;
 }
 
-export function saidMark(message: Pick<ThreadMessage, 'said' | 'mentions' | 'held'>, answered = false): SaidMark | undefined {
-  const kind = talkOf(message);
-  const to = message.mentions?.[0];
-  if (!kind || !to) return undefined;
-  return { kind, to, waits: Boolean(message.held) && !answered };
+export function saidMark(message: Pick<ThreadMessage, 'said' | 'mentions' | 'held' | 'toNoOne'>, answered = false, owner?: string): SaidMark | undefined {
+  const kind = markOf(message);
+  if (!kind) return undefined;
+  return { kind, to: saidTo(message, owner) ?? 'no one', waits: Boolean(message.held) && !answered };
 }

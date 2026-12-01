@@ -1,5 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { StepLabels } from '../../../hooks/tricot-describe.mjs';
+import type { Reader } from '../../core/cardReading';
 import { CORE_TOPICS, type GuideTopic } from './guide';
 import type { Contribution, InstructionLine } from './instructions';
 import { wordedBy, type Extra, type Tool } from './tool';
@@ -34,7 +35,10 @@ import { Phrases, type Phrasing } from './words';
 //   (server/mcp/words.ts): pieces it places among the core's named pieces of
 //   a description, a guide or an argument's description, arguments it adds to
 //   a board tool, and sentences it makes for a call. The core says what is
-//   true without it, and a server with the group reads as it did before;
+//   true without it, and a server with the group reads as it did before.
+//   `instructions` and `phrasing` are built for each session with what it
+//   reads of the board (`Reader`), so a group can leave out what is not for
+//   a session that keeps to the thread it owns;
 // - `answers`: what it answers of a board tool's call that carries an argument
 //   it added (get_board's area), built for each session as `tools` is. The
 //   board's own handler answers every other call;
@@ -52,6 +56,12 @@ import { Phrases, type Phrasing } from './words';
 // board's own handler then does.
 export type ToolAnswer = (args: Record<string, any>, extra: Extra) => Promise<CallToolResult | undefined>;
 
+// What a session reads of its board, as its role's policy says (core/roles.ts ROLE_KINDS `reads`): `thread`, only what is
+// for the thread it owns, as an orchestrator keeps to that thread's work (its events, core/ownerNews.ts); none, the whole
+// board's, as any other session reads it. The core's own (core/cardReading.ts), which its digests and what concerns an
+// agent read by.
+export type { Reader };
+
 export interface ToolGroup {
   // What the registry knows it by, and names it by when it refuses one.
   id: string;
@@ -60,10 +70,10 @@ export interface ToolGroup {
   // By the name of a board tool.
   answers?(context: ToolContext): Record<string, ToolAnswer>;
   after?: string;
-  // Built for each session's instructions, as `tools` is for its tools.
-  instructions?(): InstructionLine[];
-  // Built for each session, as `instructions` is.
-  phrasing?(): Phrasing;
+  // Built for each session's instructions, as `tools` is for its tools, for what that session reads of the board.
+  instructions?(reader: Reader): InstructionLine[];
+  // Built for each session, as `instructions` is: its parts of a digest are said for what that session reads.
+  phrasing?(reader: Reader): Phrasing;
   stepLabels?: StepLabels;
 }
 
@@ -77,6 +87,8 @@ export class ToolGroups {
   private readonly all: ToolGroup[] = [];
   // The failures that have been said, by what failed and the group, so one that fails in every session says so once.
   private readonly said = new Set<string>();
+  // What the session these groups are for reads of its board: the whole board's, unless `with` says otherwise.
+  private reader: Reader = {};
 
   // Adds a group, in the order the app builds them. A second group of one id, or a topic that is the core's or
   // another group's, is a mistake in Tricot, not in what a person did, so it is refused where it is made.
@@ -94,10 +106,12 @@ export class ToolGroups {
     return this.all;
   }
 
-  // These groups and one more, for one session: its role's (mcp/tools/roles.ts).
-  with(group: ToolGroup): ToolGroups {
+  // These groups and one more, for one session: its role's (mcp/tools/roles.ts), and what that session reads of its
+  // board, which each group's lines and phrasing are built for.
+  with(group: ToolGroup, reader: Reader = {}): ToolGroups {
     const more = new ToolGroups();
     for (const added of [...this.all, group]) more.add(added);
+    more.reader = reader;
     return more;
   }
 
@@ -117,15 +131,15 @@ export class ToolGroups {
     return { tools: of('tools'), cards: of('cards') };
   }
 
-  // The lines the groups add to the instructions, in the order the groups were added (composeInstructions puts them
-  // where they say). A group whose lines can't be built is left out of that session, and the rest are served, as
-  // with its tools: the failure is said once in the server's output.
+  // The lines the groups add to the instructions, for what the session reads, in the order the groups were added
+  // (composeInstructions puts them where they say). A group whose lines can't be built is left out of that session, and
+  // the rest are served, as with its tools: the failure is said once in the server's output.
   instructionLines(): Contribution[] {
     const contributed: Contribution[] = [];
     for (const group of this.all) {
       if (!group.instructions) continue;
       try {
-        contributed.push({ group: group.id, lines: group.instructions() });
+        contributed.push({ group: group.id, lines: group.instructions(this.reader) });
       } catch (error) {
         this.say(`instructions ${group.id}`, `The tool group ${group.id} could not build its instruction lines, so no session is told them:`, error);
       }
@@ -133,14 +147,15 @@ export class ToolGroups {
     return contributed;
   }
 
-  // What the groups say in the board's own texts, for a session: a group whose phrasing can't be built is left out, as
-  // with its lines, and the failure is said once. A mistake in what a group says is refused where the text is made.
+  // What the groups say in the board's own texts, for a session and what it reads: a group whose phrasing can't be built
+  // is left out, as with its lines, and the failure is said once. A mistake in what a group says is refused where the
+  // text is made.
   phrases(): Phrases {
     const contributions: { group: string; phrasing: Phrasing }[] = [];
     for (const group of this.all) {
       if (!group.phrasing) continue;
       try {
-        contributions.push({ group: group.id, phrasing: group.phrasing() });
+        contributions.push({ group: group.id, phrasing: group.phrasing(this.reader) });
       } catch (error) {
         this.say(`phrasing ${group.id}`, `The tool group ${group.id} could not build its phrasing, so no session is told it:`, error);
       }

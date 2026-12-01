@@ -30,9 +30,8 @@
 
 import type { PresenceState } from './delivery';
 import { samePerson } from './format';
-import type { HeldLaunch } from './roles';
+import type { HeldLaunch } from './launches';
 import { parentOf, type Placed } from './lineage';
-import { boardAgents } from './mentions';
 import type { TalkKind } from './talkKinds';
 import type { Board } from './types';
 
@@ -50,6 +49,22 @@ export interface BoardAgent {
 
 // An agent on the board now, as presence lists it.
 export type AgentHereNow = Pick<BoardAgent, 'name' | 'lastSeen' | 'coordinator' | 'starts' | 'holds'> & { state: PresenceState };
+
+// The board's agents, by name: those present now first, in the order given,
+// then the others who wrote its events, most recent first. Spelled as presence
+// has them, else as their latest event does. Here, not in mentions.ts, which
+// reads the threads: this module and what it reads (lineage.ts, roles.ts)
+// stay out of any import loop.
+export function boardAgents(board: Pick<Board, 'activity'>, present: string[] = []): string[] {
+  const names: string[] = [];
+  const add = (name: string) => {
+    const trimmed = name.trim();
+    if (trimmed && !names.some((n) => samePerson(n, trimmed))) names.push(trimmed);
+  };
+  present.forEach(add);
+  for (const { actor } of board.activity.actors) if (actor.kind === 'agent') add(actor.name);
+  return names;
+}
 
 // The board's agents: those on it now first, as presence lists them, then
 // those its activity has seen.

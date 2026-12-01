@@ -7,7 +7,8 @@
 //   (`CardReading.addressed`).
 // - An event about one of the cards (a decision posted or resolved, a task planned, updated, brought back, a first look
 //   run out) concerns an agent where the reading says so (`CardReading.eventConcerns` and, for a task, `concerns`, read by
-//   concerns.ts); with none, it concerns nobody.
+//   concerns.ts); with none, it concerns nobody. The reading is told what the agent reads of the board (`Reader`): one
+//   that keeps to the thread it owns is concerned by none of what concerns every agent there, which the reading names.
 // - What an agent's events say of its work, which usage counts (`CardReading.work`, agentActivity.ts).
 //
 // The reading is one for the process, set by whatever builds the Store (a StorePart's `reading`, store/storePart.ts)
@@ -19,7 +20,14 @@ import type { AgentWork } from './agentActivity';
 import type { BoardCard } from './cards';
 import { samePerson } from './format';
 import { agentsIn, boardAgents, resolveMentions } from './mentions';
+import type { RoleKind } from './roles';
 import type { Board, BoardEvent, Comment } from './types';
+
+// What an agent reads of its board, as its session's role says (roles.ts ROLE_KINDS `reads`): `thread`, only what is for
+// the thread it owns, its work and its peers' findings (ownerNews.ts), as an orchestrator keeps to that thread's work, so
+// what concerns every agent on the board (a request or a message to any agent, and what the reading says is any agent's)
+// neither reaches nor wakes it; none, the whole board's, as any other session reads it.
+export type Reader = Pick<RoleKind, 'reads'>;
 
 // What the core reads of a card of the reading's: its text and its discussion.
 export interface ReadCard {
@@ -31,11 +39,12 @@ export interface ReadCard {
 export interface CardReading {
   // The agents a person addressed a card to, ahead of those its text and comments @-mention, in the order they count.
   addressed(task: ReadCard): string[];
-  // Whether an event about this task concerns the agent: `person` is whether a person caused the event.
-  concerns(board: Board, task: ReadCard, agent: string, person: boolean): boolean;
+  // Whether an event about this task concerns the agent: `person` is whether a person caused the event, and `reader`
+  // what the agent reads of the board, which keeps one that reads its thread alone out of what is for every agent.
+  concerns(board: Board, task: ReadCard, agent: string, person: boolean, reader?: Reader): boolean;
   // Whether an event of the cards' own (the ones the core's rules do not cover) concerns the agent, or none when the reading
-  // does not know the event.
-  eventConcerns?(event: BoardEvent, board: Board, agent: string, person: boolean): boolean | undefined;
+  // does not know the event; `reader` as for `concerns`.
+  eventConcerns?(event: BoardEvent, board: Board, agent: string, person: boolean, reader?: Reader): boolean | undefined;
   // What the agent's own events say of its work: the cards it took up and finished, and what it posted.
   work?: AgentWork;
 }
@@ -71,13 +80,13 @@ export function backlogAgents(board: Board, task: ReadCard, viewer?: string): st
 export const cardBacklogAgents = (board: Board, card: BoardCard, viewer?: string): string[] => backlogAgents(board, card.card as ReadCard, viewer);
 
 // Whether an event about a task concerns the agent, by the reading in force.
-export function taskConcerns(board: Board, task: ReadCard, agent: string, person: boolean): boolean {
-  return reading?.concerns(board, task, agent, person) ?? false;
+export function taskConcerns(board: Board, task: ReadCard, agent: string, person: boolean, reader: Reader = {}): boolean {
+  return reading?.concerns(board, task, agent, person, reader) ?? false;
 }
 
 // Whether an event of the cards' own concerns the agent, by the reading in force: none when it is not one the reading knows.
-export function cardEventConcerns(event: BoardEvent, board: Board, agent: string, person: boolean): boolean | undefined {
-  return reading?.eventConcerns?.(event, board, agent, person);
+export function cardEventConcerns(event: BoardEvent, board: Board, agent: string, person: boolean, reader: Reader = {}): boolean | undefined {
+  return reading?.eventConcerns?.(event, board, agent, person, reader);
 }
 
 // What the agent's events say of its work, by the reading in force.

@@ -107,7 +107,7 @@
   color: var(--muted);
 }
 .tl-group.is-waiting .tl-group-head {
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
 }
 .tl-rows {
   list-style: none;
@@ -229,7 +229,7 @@
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--open);
+  background: var(--status-needs-you);
 }
 
 /* The board's conversation, first and set apart: not a thread among the
@@ -510,7 +510,8 @@
 }
 
 /* What a thread's owner and its coordinator say to each other there, marked
-   (a tell, an ask or a steer: MessageRow): an aside to the people's talk,
+   (a tell, an ask, a steer, or the coordinator's hand-off of a person's
+   words: MessageRow): an aside to the people's talk,
    which keeps the reading size and ink. Its words a size down, in muted ink,
    set in by a hairline, its lead no heavier than the rest, its mentions with
    no chip; its author's name
@@ -539,17 +540,26 @@
 }
 /* The agent it is said to, @-mentioned first, is named by the mark already:
    its mentions keep their weight but lose the chip's blue. */
-.thread-message.is-said .md .mention {
+.thread-message.is-said .md .mention:not(blockquote .mention) {
   padding: 0;
   background: none;
   color: inherit;
+}
+/* A quote in it is someone else's words: in a hand-off ("Sent Claude ·
+   Pies"), what the person asked, which the coordinator's framing and brief
+   sit around. It keeps the look a quote has in any message, untouched by
+   the aside: the reading size of .thread-prose, its own rule and ink, and
+   its mentions their chip (above). */
+.thread-message.is-said .thread-prose blockquote {
+  font-size: 15px;
+  line-height: 1.6;
 }
 .thread-message.is-said.is-held .thread-message-head strong,
 .thread-message.is-said.is-held .thread-prose {
   color: var(--text);
 }
 .thread-message.is-said.is-held .thread-prose {
-  border-left-color: var(--open);
+  border-left-color: var(--status-needs-you);
 }
 .said-as {
   min-width: 0;
@@ -566,7 +576,7 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
   white-space: nowrap;
 }
 .said-held-square {
@@ -574,7 +584,7 @@
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--open);
+  background: var(--status-needs-you);
 }
 .said-files {
   margin: 6px 0 0;

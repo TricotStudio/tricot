@@ -63,12 +63,12 @@
   animation: work-pulse 1.6s var(--ease-out) infinite;
 }
 .work-pill.is-waiting {
-  border-color: color-mix(in srgb, var(--open) 45%, var(--border));
-  background: var(--open-bg);
-  color: var(--open-ink);
+  border-color: color-mix(in srgb, var(--status-needs-you) 45%, var(--border));
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
 }
 .work-pill.is-waiting .work-dot {
-  background: var(--open);
+  background: var(--status-needs-you);
 }
 /* Waiting for the viewer's review: the in-review colour, as its strand and its card on Home. */
 .work-pill.is-in-review {
@@ -166,8 +166,8 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .dock-owner.is-needs-you {
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
   box-shadow: none;
 }
 .dock-owner.is-in-review {

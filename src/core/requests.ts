@@ -24,6 +24,7 @@ import { boardCardKinds, cardOf } from './cards';
 import { blockName, GROUP_HEADER, GROUP_PADDING } from './canvas';
 import { clip, listNames, samePerson } from './format';
 import type { AgentBrowserHalf } from './agents/agent';
+import type { Reader } from './cardReading';
 import { asHeard, withoutLeadingMentions } from './mentions';
 import { pageName } from './scratchPad';
 import { LIMITS } from './schemas/limits';
@@ -178,6 +179,11 @@ export function requestFor(request: ContextRequest, agent: string): boolean {
   return !request.mentions?.length || request.mentions.some((m) => samePerson(m, agent));
 }
 
+// Whether a request @-mentions this agent by name: asked of it, not of any agent.
+export function requestTo(request: ContextRequest, agent: string): boolean {
+  return Boolean(request.mentions?.some((m) => samePerson(m, agent)));
+}
+
 // Why an agent can't take a request, or nothing if it can. Taking one it
 // already took is fine: it gets the same group back.
 export function takeRefusal(board: Board, request: ContextRequest, actor: Actor): string | undefined {
@@ -242,9 +248,12 @@ export function requestOfGroup(board: Board, groupId: string): ContextRequest | 
 // One about blocks on a Sketchbook page names them, and says how to answer
 // what it asks for. A request whose page is gone asks for nothing. A request on the
 // board context is named only where a tool group offers it, and one that asks for a card (a decision, tasks) only where
-// a group offers cards (`told`, core/words.ts): without them it is no request an agent can answer.
-export function requestsDigest(board: Board, viewer?: string, kind?: AgentBrowserHalf, told?: Told): string | undefined {
-  const lines = (board.requests ?? []).filter((r) => isActive(r) && answerable(r, told) && requestCanvas(board, r)).map((r) => {
+// a group offers cards (`told`, core/words.ts): without them it is no request an agent can answer. An agent that reads
+// only the thread it owns (`reader`, cardReading.ts) is named only those asked of it by name or that it is answering:
+// one for any agent or for others is none of its work.
+export function requestsDigest(board: Board, viewer?: string, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}): string | undefined {
+  const its = (r: ContextRequest) => reader.reads !== 'thread' || Boolean(viewer && (requestTo(r, viewer) || (r.takenBy?.kind === 'agent' && samePerson(r.takenBy.name, viewer))));
+  const lines = (board.requests ?? []).filter((r) => isActive(r) && answerable(r, told) && requestCanvas(board, r) && its(r)).map((r) => {
     const where = requestPlace(board, r);
     if (r.status === 'open') {
       const take = `Take it with take_request, ${answerHow(board, r, told)}`;

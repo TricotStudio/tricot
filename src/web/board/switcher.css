@@ -185,8 +185,8 @@
   flex: none;
 }
 .tag-needs {
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
 }
 .board-switch-agent {
   overflow: hidden;

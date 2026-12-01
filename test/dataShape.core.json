@@ -12,7 +12,7 @@
     "Link.weight": ["medium","thick"],
     "PinAnchor.kind": ["arrow","block","box","cells","doc","line","node","point","site","spot","text"],
     "RequestKind": [],
-    "SaidAs": ["ask","close","restart","steer","tell"],
+    "SaidAs": ["ask","close","restart","send","steer","tell"],
     "Status": ["decided","deferred","exploring","open","provisional","retired"],
     "ThreadDoor": ["canvas","threads"],
     "ThreadRef.kind": ["block","comment"],

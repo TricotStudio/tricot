@@ -61,7 +61,7 @@ export function usePinDelivery(pin: Pin): PinDelivery | undefined {
   // A request to a pairing session of its own whose agent Tricot's terminal is starting (core/roles.ts) waits for it.
   const place = said && delivery?.state === 'waiting' ? pairedPlace(canvas.board, pin.blockId) : undefined;
   const session = place ? canvas.board.threads?.find((t) => t.status === 'working' && pairingThread(t) && t.pageId === place.pageId && said!.mentions?.some((m) => samePerson(m, t.owner!))) : undefined;
-  // One the terminal holds back says why (core/roles.ts HeldLaunch).
+  // One the terminal holds back says why (core/launches.ts HeldLaunch).
   const held = session && agents.flatMap((a) => a.holds ?? []).find((h) => h.thread === session.id);
   const words = session
     ? held

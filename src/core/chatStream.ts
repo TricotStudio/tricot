@@ -70,16 +70,17 @@ export function threadChat(thread: Thread): ChatItem[] {
   const place: ChatPlace = { kind: 'thread', id: thread.id, title: shownTitle(thread), ...(lens && { lens }) };
   const lastPerson = thread.messages.findLastIndex((m) => m.author.kind === 'human');
   return thread.messages.map((message, i) => {
-    const said = saidWords(message, i < lastPerson);
+    const said = saidWords(message, i < lastPerson, thread.owner);
     return { key: `thread:${thread.id}:${message.id}`, id: message.id, author: message.author, body: message.body, at: message.at, ...(message.reactions?.length && { reactions: message.reactions }), place, ...(said && { said }) };
   });
 }
 
 // What an agent said to another in a thread, marked (core/agentTalk.ts saidMark), as the head of its message says it in
-// its kind's words (core/talkKinds.ts): "told Claude · 3 files", "steered Claude · Diagrams", and "waits for you" while
-// the loop guard holds it, until a person writes after it (`answered`).
-function saidWords(message: ThreadMessage, answered: boolean): string | undefined {
-  const mark = message.author.kind === 'agent' ? saidMark(message, answered) : undefined;
+// its kind's words (core/talkKinds.ts): "told Claude · 3 files", "steered Claude · Diagrams", a hand-off to the thread's
+// `owner` "sent Claude · Pies", and "waits for you" while the loop guard holds it, until a person writes after it
+// (`answered`).
+function saidWords(message: ThreadMessage, answered: boolean, owner: string | undefined): string | undefined {
+  const mark = message.author.kind === 'agent' ? saidMark(message, answered, owner) : undefined;
   if (!mark) return undefined;
   const files = mark.kind.carries.files ? (message.files?.length ?? 0) : 0;
   return [`${mark.kind.words.did} ${mark.to}`, files && `${files} file${files === 1 ? '' : 's'}`, mark.waits && 'waits for you'].filter(Boolean).join(' · ');

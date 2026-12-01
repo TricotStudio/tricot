@@ -4,9 +4,13 @@ import { LENSES, threadAsRead, threadDetail, workName } from '../../../core/thre
 import { tools } from '../../../core/schemas';
 import { listNames } from '../../../core/format';
 import { BoardError } from '../../../core/store';
+import { TALK_KINDS } from '../../../core/talkKinds';
+import { boardKey, type Board, type Thread } from '../../../core/types';
+import { maySay } from '../../../core/whoAnswers';
 import { AGENT_TALK, THEN_WAIT, toAgentsNote } from '../wording';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolContext } from './context';
+import { steeredWords } from './roles';
 import { agentBoard } from '../backlog';
 
 // What ^Name means in a person's message, for the guide: built from LENSES, so
@@ -26,7 +30,7 @@ const lensCommandGuide = () =>
     ...LENSES.filter((lens) => lens.brief).map((lens) => `^${lens.name}: ${lens.brief}`),
   ].join('\n');
 
-export function threadTools({ store, getActor, words, session: { told } }: ToolContext): Tool[] {
+export function threadTools({ store, getActor, words, options, session: { told, view } }: ToolContext): Tool[] {
   return [
     defineTool({
       name: 'get_thread',
@@ -46,10 +50,13 @@ export function threadTools({ store, getActor, words, session: { told } }: ToolC
       schema: tools.get_thread,
       readOnly: true,
       handler: async ({ thread_id }) => {
-        const { board, thread } = store.getThread(thread_id);
-        told.readAll(threadAsRead(board, thread, getActor().name, words));
-        const view = agentBoard(board, getActor().name);
-        return text(threadDetail(view, view.threads!.find((item) => item.id === thread.id)!, getActor().name, words));
+        // As this session reads the board: without a restart said to it after it started (steers.ts heldBack).
+        const found = store.getThread(thread_id);
+        const seen = view(found.board);
+        const thread = seen.threads!.find((item) => item.id === found.thread.id)!;
+        told.readAll(threadAsRead(seen, thread, getActor().name, words));
+        const shown = agentBoard(seen, getActor().name);
+        return text(threadDetail(shown, shown.threads!.find((item) => item.id === thread.id)!, getActor().name, words));
       },
     }),
 
@@ -93,12 +100,22 @@ export function threadTools({ store, getActor, words, session: { told } }: ToolC
       },
       schema: tools.reply_in_thread,
       handler: async ({ thread_id, body, refs }) => {
-        const thread = store.postToThread(thread_id, body, getActor(), refs);
+        // A coordinator's reply to the owner of work it sent, and to no one else, is a steer: kept as one, delivered,
+        // guarded and drawn as one (store/threads.ts steeredOwner).
+        const actor = getActor();
+        const maySteer = (board: Board, thread: Thread) => maySay(TALK_KINDS.steer, board, thread, actor.name, options.presence?.list(boardKey(board)) ?? []);
+        const owner = refs?.length ? undefined : store.steeredOwner(thread_id, body, actor, maySteer);
+        if (owner) {
+          const steered = store.postMarked(thread_id, body, actor, { said: TALK_KINDS.steer.key, for: owner });
+          told.read(steered.messages.at(-1)!.id);
+          return text(`${steeredWords(steered, owner)} It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`);
+        }
+        const thread = store.postToThread(thread_id, body, actor, refs);
         told.read(thread.messages.at(-1)!.id);
         const { board } = store.getThread(thread_id);
         const count = `${thread.messages.length} message${thread.messages.length === 1 ? '' : 's'}`;
         const shown = thread.messages.at(-1)!.refs ?? [];
-        const view = agentBoard(board, getActor().name);
+        const view = agentBoard(board, actor.name);
         const under = shown.length ? `, with ${listNames(shown.map((ref) => workName(view, ref)))} under it` : '';
         const asks = toAgentsNote(board, thread.messages.at(-1)!);
         return text(withAdvice(`Replied in thread "${thread.title}" (${count})${under}. People see it in the thread.${asks}`, peopleTextAdvice(body, 'reply', words)));

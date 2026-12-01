@@ -14,7 +14,8 @@ import { listNames, samePerson, shortDuration } from './format';
 import { agentsIn, peopleIn } from './mentions';
 import { answeredBy, isAnswer } from './reactions';
 import { threadAgent } from './roles';
-import type { Actor, Board, Reaction, Thread } from './types';
+import { answersPerson } from './talkKinds';
+import type { Actor, Board, Reaction, Thread, ThreadMessage } from './types';
 
 // How long a message keeps its line after it was sent. Past it the line has
 // nothing urgent to say; the comment's time and the thread's own "who
@@ -124,7 +125,7 @@ export interface DeliveryInput {
   board: Pick<Board, 'activity'>; // its lists of cards are read where it has them
   where: Where;
   said: Said;
-  after: { author: Actor }[]; // what came after it, in the same discussion
+  after: Pick<ThreadMessage, 'author' | 'said'>[]; // what came after it, in the same discussion
   agents: AgentNow[];
   steps: StepNow[];
 }
@@ -147,7 +148,9 @@ export interface DeliveryInput {
 export function deliveryOf({ board, where, said, after, agents, steps }: DeliveryInput): Delivery | undefined {
   const meant = meantFor(board, where, said);
   if (!meant) return undefined;
-  const replies = after.filter((m) => m.author.kind === 'agent');
+  // Of the agents' talk to each other (agentTalk.ts), only a coordinator's word to an owner may answer a person, one who
+  // @-mentioned that coordinator: an owner's tell or ask to its coordinator answers no one's (talkKinds.ts answersPerson).
+  const replies = after.filter((m) => m.author.kind === 'agent' && (said.author.kind !== 'human' || answersPerson(m, said)));
   const replied = (name: string) => replies.some((m) => samePerson(m.author.name, name)) || answeredBy(said, name);
   const open = meant.filter((name) => !replied(name));
   if (meant.length && open.length === 0) return { state: 'replied' };
@@ -371,8 +374,10 @@ export function inWindow(said: Pick<Said, 'at'>, now: number): boolean {
 
 // Replies from agents to this person's messages that a board has and the one
 // before it didn't: an agent's comment or thread message whose latest
-// person's message before it is theirs. The tab's title counts them while
-// the tab is hidden (web/notify.ts).
+// person's message before it is theirs, of the agents' talk to each other
+// (agentTalk.ts) only a coordinator's word to an owner that message
+// @-mentioned the coordinator for (talkKinds.ts answersPerson). The tab's
+// title counts them while the tab is hidden (web/notify.ts).
 export function newRepliesTo(me: string, before: Board, after: Board): number {
   const had = new Set(discussions(before).flatMap((items) => items.map((i) => i.id)));
   let count = 0;
@@ -380,13 +385,13 @@ export function newRepliesTo(me: string, before: Board, after: Board): number {
     items.forEach((item, i) => {
       if (had.has(item.id) || item.author.kind !== 'agent') return;
       const asked = items.slice(0, i).findLast((m) => m.author.kind === 'human');
-      if (asked && samePerson(asked.author.name, me)) count++;
+      if (asked && samePerson(asked.author.name, me) && answersPerson(item, asked)) count++;
     });
   }
   return count;
 }
 
-function discussions(board: Board): { id: string; author: Actor }[][] {
+function discussions(board: Board): Pick<ThreadMessage, 'id' | 'author' | 'said' | 'mentions'>[][] {
   return [...cardsOf(board).map((card) => card.comments), ...(board.threads ?? []).map((t) => t.messages)];
 }
 

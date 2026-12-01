@@ -55,8 +55,10 @@
 import type { WakeTraits } from '../../core/agents/agent';
 import { samePerson } from '../../core/format';
 import { DEFAULT_AT_ONCE } from '../../core/agentRules';
-import { launchedAs, launchRoom, type HeldLaunch, type Launch, type OwnerNow, type RoleKind, type RoleName } from '../../core/roles';
+import { launchedAs, launchRoom, type HeldLaunch, type Launch } from '../../core/launches';
+import type { RoleName } from '../../core/roles';
 import type { ThreadStatus } from '../../core/types';
+import type { CloseList, WakeReply } from '../../core/wakeWire';
 import type { Answers } from './answers';
 import { InputRouter, ARM_MS, type HostAction, type SwitchKey } from './keys';
 import type { LiveFeed } from './live';
@@ -191,6 +193,15 @@ interface Agent extends AgentNow {
 export const TRICOT_TAB = -1;
 export const MAX_AGENTS = 9; // as many as the switch key's digits pick
 const RELAUNCH_MS = 2 * 60_000; // a thread's owner that ended is started again after this, at the soonest
+// How this terminal closes an owner the board names in each close list of its reply (core/wakeWire.ts), and what it
+// says: whether it closes one while its tab shows, and whether it starts it again at once (`again`) rather than
+// RELAUNCH_MS later. Its reports name these lists (WakeReport.hears), so the board knows which of its reasons this
+// terminal acts on: a list the wire gains is heard here once it has its entry.
+const CLOSING: Record<CloseList, { said: string; onShow: boolean; again?: true }> = {
+  closes: { said: 'closed: its thread was deleted.', onShow: true },
+  quiet: { said: 'closed: its thread is done, and a word there starts it again.', onShow: false },
+  restarts: { said: 'closed to start again: its coordinator restarted it on its thread.', onShow: true, again: true },
+};
 const COLOUR_WAIT_MS = 500;
 const FLASH_MS = 2_500;
 const ANSWER_HINT_MS = 5_000;
@@ -254,7 +265,8 @@ export function startHost(options: HostOptions): Host {
     now,
     changed: () => schedule(),
     launches: (list) => launchOwners(list),
-    owners: (owners, closes, quiet, restarts) => tendOwners(owners, closes, quiet, restarts),
+    owners: (reply) => tendOwners(reply),
+    hears: Object.keys(CLOSING) as CloseList[],
   });
 
   const router = new InputRouter({
@@ -695,7 +707,7 @@ export function startHost(options: HostOptions): Host {
     const running = (wanted: string) => launching.has(wanted) || list.some((l) => l.thread === wanted && agents.some((a) => a.state !== 'ended' && samePerson(a.name, l.name)));
     const held: HeldLaunch[] = [];
     // A person waits for the owner of a thread whose role they wait on, the one pairing: one held back says so where they wait.
-    const waitedFor = (wanted: Launch) => (launchedAs(wanted) as RoleKind).waitedOn === 'person';
+    const waitedFor = (wanted: Launch) => launchedAs(wanted).waitedOn === 'person';
     for (const wanted of list) roles.set(wanted.thread, launchedAs(wanted).kind);
     // One it heard of in no list reads as a launch that says nothing more would.
     const roleOf = (thread: string): RoleName => roles.get(thread) ?? launchedAs({}).kind;
@@ -742,35 +754,23 @@ export function startHost(options: HostOptions): Host {
   }
 
   // What the board says of the orchestrators this terminal holds, as it decides it (server/sessions.ts): where their
-  // threads stand, and those to close, their thread deleted and its undo past, or done (asleep for an hour, core/roles.ts
-  // QUIET_CLOSE_MS, or closed by their coordinator), and those their coordinator restarted. Only a tab Tricot started to
-  // own a thread is ever closed so, and one done not while it shows: it closes on a later report, once the person looks
-  // elsewhere. One restarted closes even on show, and is started again as soon as it has had its time to close
-  // (closeMs), not RELAUNCH_MS later: the restart waiting on it starts it.
-  function tendOwners(owners: OwnerNow[], closes: string[], quiet: string[], restarts: string[] = []): void {
-    for (const { name, status } of owners) ownerStatus.set(name.toLowerCase(), status);
+  // threads stand, and those to close, in the close list of each one's reason (CLOSING): their thread deleted and its
+  // undo past, or done (asleep for an hour, core/roles.ts QUIET_CLOSE_MS, or closed by their coordinator), or restarted
+  // by their coordinator. Only a tab Tricot started to own a thread is ever closed so, and one done not while it shows:
+  // it closes on a later report, once the person looks elsewhere. One restarted closes even on show, and is started
+  // again as soon as it has had its time to close (closeMs), not RELAUNCH_MS later: the restart waiting on it starts it.
+  function tendOwners(reply: WakeReply): void {
+    for (const { name, status } of reply.owners ?? []) ownerStatus.set(name.toLowerCase(), status);
     const ownerOf = (name: string) => agents.find((a) => a.thread !== undefined && a.state !== 'ended' && !a.closing && samePerson(a.name, name));
-    for (const name of closes) {
-      const owner = ownerOf(name);
-      if (!owner) continue;
-      ownerStatus.delete(name.toLowerCase());
-      say(`${owner.name} closed: its thread was deleted.`, ANSWER_HINT_MS);
-      stopAgent(owner.index);
-    }
-    for (const name of quiet) {
-      const owner = ownerOf(name);
-      if (!owner || owner.index === visible) continue;
-      ownerStatus.delete(name.toLowerCase());
-      say(`${owner.name} closed: its thread is done, and a word there starts it again.`, ANSWER_HINT_MS);
-      stopAgent(owner.index);
-    }
-    for (const name of restarts) {
-      const owner = ownerOf(name);
-      if (!owner) continue;
-      ownerStatus.delete(name.toLowerCase());
-      launched.set(owner.thread!, now() - RELAUNCH_MS + closeMs);
-      say(`${owner.name} closed to start again: its coordinator restarted it on its thread.`, ANSWER_HINT_MS);
-      stopAgent(owner.index);
+    for (const [list, closing] of Object.entries(CLOSING) as [CloseList, (typeof CLOSING)[CloseList]][]) {
+      for (const name of reply[list] ?? []) {
+        const owner = ownerOf(name);
+        if (!owner || (!closing.onShow && owner.index === visible)) continue;
+        ownerStatus.delete(name.toLowerCase());
+        if (closing.again) launched.set(owner.thread!, now() - RELAUNCH_MS + closeMs);
+        say(`${owner.name} ${closing.said}`, ANSWER_HINT_MS);
+        stopAgent(owner.index);
+      }
     }
   }
 

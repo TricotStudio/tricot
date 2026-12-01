@@ -335,10 +335,19 @@ export const MIGRATIONS: Migration[] = [
   },
   {
     // 23: a marked message may also be the coordinator's word that closes the
-    // thread's work (`close`: its owner wraps up and sets it done) or starts its
-    // owner again (`restart`: with a note it reads first), core/talkKinds.ts.
-    // Nothing here changes: this version is so that a Tricot before it refuses
-    // a file that may hold such messages, rather than open it and misread them.
+    // thread's work (`close`: its owner wraps up and sets it done, and it keeps
+    // the summary Tricot sets it done with if the owner doesn't, `summary`; the
+    // summary a thread's work is closed with is marked so, `closing`) or
+    // starts its owner again (`restart`: with a note it reads first), and a
+    // tell or ask said with no coordinator on the board is said to no one
+    // (`toNoOne`), core/talkKinds.ts; a thread an agent owns may keep the topics of its work
+    // (Thread.topics), and a tell its own (ThreadMessage.topics), core/topics.ts,
+    // which came after 22 and ship with this version; and the coordinator's
+    // hand-off of what a person asked to the owner of the work (route_to_thread)
+    // is marked too (`send`), which reads as the plain message it was but for
+    // its mark. Nothing here changes:
+    // this version is so that a Tricot before it refuses a file that may hold
+    // such messages and threads, rather than open it and misread them.
     name: 'thread closes and restarts',
     up() {},
   },

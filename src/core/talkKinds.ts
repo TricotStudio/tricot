@@ -5,8 +5,10 @@
 // kind here and never compares its name: who may say it and to whom, and what it carries (store/threads.ts
 // postMarked, server/mcp/tools/roles.ts steer_thread); whether it waits on the agent it is for and what answers it
 // (threads.ts agentAsking, the open work); how it reaches that agent (server/mcp/steers.ts, #20); and the words the
-// agents, the page and the terminal say of it. A plain table, not a registry a part fills, and it imports nothing of
-// Node's: the page reads it too.
+// agents, the page and the terminal say of it. The coordinator's hand-off of a person's words to the thread's owner
+// (send, route_to_thread) is marked too, for the page and the terminal to draw it as they draw the rest (saidMark), but
+// it is no talk between them: it reads everywhere else as the plain message it was (`handsOn`, talkOf). A plain table,
+// not a registry a part fills, and it imports nothing of Node's: the page reads it too.
 
 import { samePerson } from './format';
 import type { Board, BoardEvent, SaidAs, Thread, ThreadMessage } from './types';
@@ -26,7 +28,7 @@ export interface TalkKind {
   // lists it as open, and once answered it waits on no one.
   asks: boolean;
   // Whether a message said after one of this kind (`said`) answers it. A kind that asks no question has nothing to answer.
-  answeredBy(later: Pick<ThreadMessage, 'author'>, said: Pick<ThreadMessage, 'mentions'>): boolean;
+  answeredBy(later: Pick<ThreadMessage, 'author'>, said: Pick<ThreadMessage, 'author' | 'said' | 'mentions' | 'toNoOne'>): boolean;
   // What it keeps besides its text: `files`, the files the work it tells of touches, and `topics`, what it is about
   // (topics.ts), by which the owners of other work read it (ownerNews.ts).
   carries: { files?: true; topics?: true };
@@ -39,22 +41,35 @@ export interface TalkKind {
   // thread done, its owner's session closes at once, server/sessions.ts), or the owner's session (`session`, a restart:
   // the session that started before it closes and starts again, and only the new one reads it). None for the rest.
   ends?: 'work' | 'session';
+  // Whether it hands a person's words on to the thread's owner (a hand-off: what route_to_thread posts, which quotes
+  // what they asked, then the coordinator's brief), rather than say the agent's own. It is no talk between the agents,
+  // only marked: every reader of their talk (talkOf) reads it as the plain message it was, a reply as any agent's
+  // message is, shown in Home and left out of the open work as before, and the loop guard never counts it
+  // (agentTalk.ts); it @-mentions only whom the person's words name, and is said to the thread's owner (saidTo), which
+  // its mark names (saidMark). The fields above say what such a message is, though no reader asks them of it.
+  handsOn?: true;
   words: {
     a: string; // what it is called: "a tell"
     did: string; // what the agent that said it did: "told"
     verb: string; // the same at the head of its message, the page's and the terminal's: "Told"
     what: (by: string, to: string) => string; // what it was, said in full: "Claude told Router what it found"
+    aside: string; // what its words are, after what it was, as the page's mark says: "the agents' talk to each other…"
   };
 }
+
+// What the agents' talk is, as the page's mark says.
+const TALK_ASIDE = "the agents' talk to each other, kept here for you to read";
 
 // Nothing answers a kind that asks no question.
 const nothing = (): boolean => false;
 
-// An ask is answered by a later message from the agent it was asked of (its first mention), a plain reply or a steer
-// alike, or by a person's message there.
+// An ask is answered by a later message from the agent it was asked of (saidTo), a plain reply or a steer alike, or by a
+// person's message there. One asked of no one, as no coordinator was on the board, is answered by any agent's but its
+// own: the coordinator that answers it once one is there.
 const byItsAgentOrAPerson: TalkKind['answeredBy'] = (later, said) => {
-  const to = said.mentions?.[0];
-  return later.author.kind === 'human' || (to !== undefined && samePerson(later.author.name, to));
+  if (later.author.kind === 'human') return true;
+  const to = saidTo(said);
+  return to !== undefined ? samePerson(later.author.name, to) : !samePerson(later.author.name, said.author.name);
 };
 
 export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
@@ -67,7 +82,7 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     answeredBy: nothing,
     carries: { files: true, topics: true },
     delivery: 'mention',
-    words: { a: 'a tell', did: 'told', verb: 'Told', what: (by, to) => `${by} told ${to} what it found` },
+    words: { a: 'a tell', did: 'told', verb: 'Told', what: (by, to) => `${by} told ${to} what it found`, aside: TALK_ASIDE },
   },
   ask: {
     key: 'ask',
@@ -78,7 +93,7 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     answeredBy: byItsAgentOrAPerson,
     carries: {},
     delivery: 'mention',
-    words: { a: 'an ask', did: 'asked', verb: 'Asked', what: (by, to) => `${by} asked ${to} a question` },
+    words: { a: 'an ask', did: 'asked', verb: 'Asked', what: (by, to) => `${by} asked ${to} a question`, aside: TALK_ASIDE },
   },
   steer: {
     key: 'steer',
@@ -89,7 +104,7 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     answeredBy: nothing,
     carries: {},
     delivery: 'next-call',
-    words: { a: 'a steer', did: 'steered', verb: 'Steered', what: (by, to) => `${by} steered ${to}'s work` },
+    words: { a: 'a steer', did: 'steered', verb: 'Steered', what: (by, to) => `${by} steered ${to}'s work`, aside: TALK_ASIDE },
   },
   // The coordinator's word that the work of its owner's thread is to close (close_thread, server/mcp/tools/roles.ts):
   // it reaches a running owner as a steer does, which stops its subagents and sets the thread done with what landed.
@@ -103,10 +118,10 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     carries: {},
     delivery: 'next-call',
     ends: 'work',
-    words: { a: 'a close', did: 'stopped', verb: 'Stopped', what: (by, to) => `${by} asked ${to} to wrap up and close its thread` },
+    words: { a: 'a close', did: 'stopped', verb: 'Stopped', what: (by, to) => `${by} asked ${to} to wrap up and close its thread`, aside: TALK_ASIDE },
   },
   // The coordinator's note to an owner it starts again on the same thread (restart_thread), read first as a steer is:
-  // one waiting on an owner no session answers for starts it (roles.ts askedOwner).
+  // one waiting on an owner no session answers for starts it (launches.ts askedOwner).
   restart: {
     key: 'restart',
     direction: 'down',
@@ -117,7 +132,24 @@ export const TALK_KINDS: Readonly<Record<SaidAs, TalkKind>> = {
     carries: {},
     delivery: 'next-call',
     ends: 'session',
-    words: { a: 'a restart', did: 'restarted', verb: 'Restarted', what: (by, to) => `${by} restarted ${to} on its thread, with a note to read first` },
+    words: { a: 'a restart', did: 'restarted', verb: 'Restarted', what: (by, to) => `${by} restarted ${to} on its thread, with a note to read first`, aside: TALK_ASIDE },
+  },
+  // The coordinator's hand-off (route_to_thread, store/threads.ts routeToThread): what a person asked, quoted, sent on to
+  // the agent that owns the thread its work belongs to, as the first message of a thread it starts for new work, with
+  // its brief after the quote, or as a follow-up in one already there. It hands their words on (`handsOn`), so it reads
+  // as the plain message it was everywhere but its mark: it waits on the owner and starts it as any word for it does
+  // (launches.ts askedOwner), asks nothing that stays open, and ends nothing.
+  send: {
+    key: 'send',
+    direction: 'down',
+    from: 'parent',
+    waits: true,
+    asks: false,
+    answeredBy: nothing,
+    carries: {},
+    delivery: 'mention',
+    handsOn: true,
+    words: { a: 'a hand-off', did: 'sent', verb: 'Sent', what: (by, to) => `${by} sent ${to} work`, aside: "what a person asked, quoted as they said it" },
   },
 };
 
@@ -129,9 +161,37 @@ export function talkKind(said: string | undefined): TalkKind | undefined {
   return said !== undefined && Object.hasOwn(TALK_KINDS, said) ? TALK_KINDS[said as SaidAs] : undefined;
 }
 
+// A marked message's kind, a hand-off's included, as its mark draws it (agentTalk.ts saidMark): none for one that is not
+// marked, nor for a mark this Tricot has no kind for.
+export const markOf = (message: Pick<ThreadMessage, 'said'>): TalkKind | undefined => talkKind(message.said);
+
 // A message's kind of talk: none for one that is not marked, which is not the agents' talk to each other, nor for a
-// mark this Tricot has no kind for.
-export const talkOf = (message: Pick<ThreadMessage, 'said'>): TalkKind | undefined => talkKind(message.said);
+// hand-off, which hands a person's words on (`handsOn`) and reads as the plain message it was, nor for a mark this
+// Tricot has no kind for.
+export function talkOf(message: Pick<ThreadMessage, 'said'>): TalkKind | undefined {
+  const kind = markOf(message);
+  return kind?.handsOn ? undefined : kind;
+}
+
+// The agent a marked message is said to: the one it @-mentions first (store/threads.ts postToThread), or, for a
+// hand-off, which @-mentions only whom the person's words name, the thread's owner (`owner`). None for one said to no
+// one, an owner's tell or ask with no coordinator on the board (`toNoOne`), whose mentions are only the people its text
+// names, nor for a message that is not marked.
+export function saidTo(message: Pick<ThreadMessage, 'said' | 'mentions' | 'toNoOne'>, owner?: string): string | undefined {
+  const kind = markOf(message);
+  if (kind?.handsOn) return owner;
+  return kind && !message.toNoOne ? message.mentions?.[0] : undefined;
+}
+
+// Whether an agent's message said after a person's (`asked`) may be its answer to them: any but the agents' talk to each
+// other, and of that, a coordinator's word down to the thread's owner (a steer, a close, a restart) when the person
+// @-mentioned that coordinator, as what it does there is its answer. An owner's tell or ask up to its coordinator answers
+// no person, nor does a coordinator's word to the owner answer a person who asked the owner. One rule for each place
+// that reads whether a person's word was answered (threads.ts threadWaiting, delivery.ts, digest.ts, standing.ts).
+export function answersPerson(later: Pick<ThreadMessage, 'author' | 'said'>, asked: Pick<ThreadMessage, 'mentions'>): boolean {
+  const kind = talkOf(later);
+  return !kind || (kind.direction === 'down' && Boolean(asked.mentions?.some((name) => samePerson(name, later.author.name))));
+}
 
 // Whether a thread's message `i` asks a question that nothing said after it has answered: an open ask.
 export function stillAsks(messages: readonly ThreadMessage[], i: number): boolean {
@@ -159,8 +219,9 @@ export function seenBy(message: Pick<ThreadMessage, 'said' | 'reactions'>, agent
 
 // What a thread holds for this agent to read at the top of its next call, oldest first: the messages of a kind
 // delivered so that another agent said to it (it is the one they @-mention first), that the loop guard didn't hold,
-// which reads as news, and that it hasn't seen. A session that started at `startedAt` is not given a word that ends the
-// session (a restart) said after it started: that word is for the session started again, which reads it first.
+// which reads as news, and that it hasn't seen. A session that started at `startedAt` (roles.ts sessionSince: when its
+// launch's process first connected, else when it connected) is not given a word that ends the session (a restart) said
+// after it started: that word is for the session started again, which reads it first.
 export function nextCallFor(thread: Pick<Thread, 'messages'>, agent: string, startedAt?: number): ThreadMessage[] {
   return thread.messages.filter(
     (m) =>
@@ -170,8 +231,18 @@ export function nextCallFor(thread: Pick<Thread, 'messages'>, agent: string, sta
       m.mentions?.[0] !== undefined &&
       samePerson(m.mentions[0], agent) &&
       !seenBy(m, agent) &&
-      !(startedAt !== undefined && talkOf(m)?.ends === 'session' && Date.parse(m.at) > startedAt),
+      !heldFromSession(m, agent, startedAt),
   );
+}
+
+// Whether a word is held back from a session of `agent` that started at `startedAt` (roles.ts sessionSince: when its
+// launch's process first connected, which it stays however often that process connects again, else when it connected):
+// one that ends the session (a restart) said to it after it started. It is for the session started again, which reads it first; the session it
+// closes reads it nowhere, neither at the top of a call nor in its board or its updates, and leaves no 👀 on it
+// (server/mcp/steers.ts heldBack), so the restart still waits on its owner (roles.ts restartAsked, launches.ts askedOwner).
+export function heldFromSession(message: Pick<ThreadMessage, 'said' | 'at' | 'mentions'>, agent: string, startedAt: number | undefined): boolean {
+  const to = message.mentions?.[0];
+  return startedAt !== undefined && talkOf(message)?.ends === 'session' && to !== undefined && samePerson(to, agent) && Date.parse(message.at) > startedAt;
 }
 
 // The message a thread's event posted, when it is of a kind delivered with its agent's next call: one whose agent has

@@ -53,8 +53,8 @@
 .live-steps-line.is-needs-you {
   padding: 6px 8px;
   border-radius: var(--radius-sm);
-  background: var(--open-bg);
-  color: var(--open-ink);
+  background: var(--status-needs-you-bg);
+  color: var(--status-needs-you-ink);
 }
 .live-steps-line.is-needs-you strong {
   font-weight: 600;
@@ -311,6 +311,6 @@
   width: 7px;
   height: 7px;
   border-radius: 2px;
-  background: var(--open);
+  background: var(--status-needs-you);
   translate: 0 -1px;
 }

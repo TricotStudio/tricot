@@ -70,9 +70,10 @@ export function boardTools({ store, getActor, options, session, words }: ToolCon
         const renamed = board.id === board_id ? '' : `\n\nThis board was renamed: its id is now ${board.id}. The old one still works.`;
         const nudge = session.skillsReported ? '' : `\n\n${SKILLS_NUDGE}`;
         session.told.begin();
-        const view = agentBoard(board, getActor().name);
-        const digest = boardDigest(view, getActor().name, store.now(), session.told, session.agent(), words);
-        seeBoardComments(store, board, getActor(), undefined, words);
+        const seen = session.view(board);
+        const view = agentBoard(seen, getActor().name);
+        const digest = boardDigest(view, getActor().name, store.now(), session.told, session.agent(), words, session.reader);
+        seeBoardComments(store, seen, getActor(), undefined, words);
         const pairing = (options.pairing?.lines(boardKey(board), getActor().name) ?? []).map((line) => `\n\n${line}`).join('');
         return text(`${digest}${pairing}${renamed}${nudge}`);
       },

@@ -293,6 +293,8 @@ export class Store {
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens); }
   // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer, close or restart to its owner (core/agentTalk.ts).
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread { return this.threads.postMarked(threadId, body, actor, marked); }
+  // The owner a coordinator's plain reply speaks to when it is a steer in all but name, to keep it as one (reply_in_thread).
+  steeredOwner(threadId: string, body: string, actor: Actor, maySteer: (board: Board, thread: Thread) => boolean): string | undefined { return this.threads.steeredOwner(threadId, body, actor, maySteer); }
   threadOn(threadId: string, board: Board): Thread { return this.threads.threadOn(threadId, board); }
   addThreadWork(threadId: string, ref: ThreadRef, actor: Actor): void { return this.threads.addThreadWork(threadId, ref, actor); }
   threadGroup(threadId: string, actor: Actor): Group | undefined { return this.threads.threadGroup(threadId, actor); }

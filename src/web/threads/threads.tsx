@@ -980,7 +980,7 @@ export function MessageRow(props: {
     Boolean(other && other.author.kind === message.author.kind && samePerson(other.author.name, message.author.name) && Math.abs(Date.parse(other.at) - Date.parse(message.at)) < TURN_MS);
   const cont = turn(prev);
   const who = mine ? ' is-mine' : message.author.kind === 'agent' ? ' is-agent' : ' is-person';
-  const mark = message.author.kind === 'agent' ? saidMark(message, after.some((m) => m.author.kind === 'human')) : undefined;
+  const mark = message.author.kind === 'agent' ? saidMark(message, after.some((m) => m.author.kind === 'human'), thread.owner) : undefined;
   const aside = mark ? ` is-said${mark.waits ? ' is-held' : ''}` : '';
   const time = (
     <span className="thread-message-time" title={new Date(message.at).toLocaleString()}>
@@ -1079,13 +1079,14 @@ function MessageLensChip({ lens, thread }: { lens: MessageLens; thread: Thread }
 }
 
 // What a marked message is, beside its author (core/agentTalk.ts saidMark), in its kind's words (core/talkKinds.ts):
-// "Told Claude", "Asked Claude", "Steered Claude · Diagrams", quiet, a long name cut short. Once the loop guard held it,
-// that it waits for the person, with the needs-you square, as its thread's work does, until someone writes there.
+// "Told Claude", "Asked Claude", "Steered Claude · Diagrams", "Sent Claude · Pies", quiet, a long name cut short. Once
+// the loop guard held it, that it waits for the person, with the needs-you square, as its thread's work does, until
+// someone writes there.
 function SaidMarkChip({ mark, by }: { mark: SaidMark; by: string }) {
   const { words } = mark.kind;
   return (
     <>
-      <span className="said-as" title={`${words.what(by, mark.to)}: the agents' talk to each other, kept here for you to read.`}>
+      <span className="said-as" title={`${words.what(by, mark.to)}: ${words.aside}.`}>
         {words.verb} {mark.to}
       </span>
       {mark.waits && (

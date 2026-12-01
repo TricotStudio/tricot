@@ -87,8 +87,8 @@ export class Pairings {
   // A request in a session of its own: its thread made, by the first on its page (its first message what was asked,
   // the page what it is about), or set back to work by a later one once it was done. One while its coordinator's close
   // stands (close_thread, #31) is the person's word that the pairing goes on, as theirs in the thread is (#23): the close
-  // no longer ends it (store/threads.ts closeWaiting). None for a session with an agent of the board's, which has no
-  // thread.
+  // no longer ends it, as the request on the page says (core/roles.ts closeStands). None for a session with an agent of
+  // the board's, which has no thread.
   request(session: PairingSession, body: string): Thread | undefined {
     const { located } = this.piece(session.blockId, session.part);
     const board = located.board;
@@ -99,8 +99,6 @@ export class Pairings {
       if (before.status === 'done' || before.status === 'needs-you') {
         before.status = 'working';
         this.repo.record(board, person, 'thread_status_changed', `set the pairing of thread "${clip(before.title, 60)}" back to work`, { item: before.id });
-      } else if (this.threads.closeWaiting(before.id)) {
-        this.repo.record(board, person, 'thread_status_changed', `kept the pairing of thread "${clip(before.title, 60)}" at work, past its coordinator's close`, { item: before.id });
       }
       return before;
     }

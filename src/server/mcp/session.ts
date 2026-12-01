@@ -12,6 +12,7 @@ import { mentionsDigest } from '../../core/mentions';
 import { partAsks } from '../../core/parts';
 import { clip, samePerson } from '../../core/format';
 import { eventsDigest } from '../../core/digest';
+import type { Reader } from '../../core/cardReading';
 import { concernsAgent } from '../../core/concerns';
 import { leftOutLine, ownerNews } from '../../core/ownerNews';
 import type { AgentKind, ListenTraits } from '../../core/agents/agent';
@@ -36,7 +37,7 @@ import type { ToolGroups } from './toolGroups';
 import type { Sayer } from '../../core/words';
 import { Phrases } from './words';
 import { agentBoard, cardVisible, eventVisibleTo, hiddenBacklogTarget, seeBoardComments } from './backlog';
-import { steersFirst } from './steers';
+import { heldBack, postedHeld, steersFirst } from './steers';
 
 // The longest one wait lasts (wait_for_updates, or then_wait after a reply).
 // An idle agent wakes about this often, and each wake is a whole model turn
@@ -80,10 +81,12 @@ export interface Connection {
   // `parent`): its coordinator's steers open its calls' results (steers.ts).
   owns?: string;
   // Whether its updates carry only what is for the thread it owns (ownersRead), as its role keeps to that thread's work
-  // (ROLE_KINDS `reads`): an orchestrator's. A pairing session's read the whole board, for its person's whole page.
+  // (ROLE_KINDS `reads`): an orchestrator's. A pairing session's read the whole board, for its person's whole page. Its
+  // waits, and its terminal's wakes (wakes.ts), end only for what concerns it alone (core/concerns.ts Reader).
   ownNews?: boolean;
-  // When the session started, on the server's clock (presence.ts AgentSession.since): a restart said after it is for the
-  // session started again, not this one (steers.ts).
+  // When the session started, on the server's clock (presence.ts AgentSession.since): when its launch's process first
+  // connected, where Tricot's terminal started it for one, else when it connected (presence.ts sessionStart). A restart said after
+  // it is for the session started again, not this one (steers.ts).
   startedAt?: number;
 }
 
@@ -298,6 +301,9 @@ export interface Session {
   readonly told: Shown;
   // Whether this session has told Tricot its skills: until it has, get_board and wait_for_updates ask.
   skillsReported: boolean;
+  // The board as this session reads it in get_board and its updates: without a restart said to it after it started,
+  // which is for the session started again (steers.ts heldBack).
+  view(board: Board): Board;
   updates(board: Board, since: number, waited?: Waited): string;
   // Which agent this is, from its MCP client's name: what a tag asks of it
   // depends on what it can do (core/agentTags.ts). None for a client Tricot doesn't know.
@@ -309,13 +315,18 @@ export interface Session {
   handle(tool: Tool, args: Record<string, unknown>, extra: Extra): Promise<CallToolResult>;
   // Tricot's terminal started the agent to be woken: its tools say so.
   readonly woken: boolean;
+  // What it reads of its board (core/cardReading.ts Reader): only what is for the thread it owns, where its role keeps to
+  // it (Connection.ownNews), else the whole board's. get_board names what waits on it by it, as its updates do.
+  readonly reader: Reader;
   // Its connection closed: a `tricot listen` of its ends, and a Codex
   // Tricot wakes is let go of.
   close(): void;
 }
 
 export function createSession(store: Store, getActor: () => Actor, options: McpOptions, connection: Connection = { clientName: () => undefined }): Session {
-  // What the tool groups say of the board in what an agent reads (core/words.ts Told): the board context's parts of its updates.
+  // What the tool groups say of the board in what an agent reads (core/words.ts Told): the board context's parts of its
+  // updates, said for what the session reads (toolGroups.ts Reader), as its groups were built for it (mcp.ts), so an
+  // owner that keeps to its thread (`ownNews`) is told a part's asks of it alone, as it reads only its own events.
   const said = options.groups?.phrases() ?? new Phrases();
   const stepLabels = options.groups?.stepLabels() ?? {};
   // MCP can't push to an agent, so every call is a chance to tell it what it
@@ -340,6 +351,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   const standingReminded = new Map<string, number>();
   const told = new Shown();
   const steered = steersFirst(store, getActor, connection.owns, told, connection.startedAt);
+  const sessionView = (board: Board): Board => heldBack(board, getActor().name, connection.startedAt);
   const agent = () => agentOfMcpClient(connection.clientName());
   // A Codex connected on its own is woken in its own session: its waits end its turn while Tricot holds it.
   const queued = options.codexWakes?.session(connection, getActor);
@@ -354,6 +366,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // events of cards and the board context that a server with neither says nothing of, and its log stays as it is.
   const eventVisible = (board: Board, event: BoardEvent): boolean =>
     said.tells(event, board) &&
+    !postedHeld(event, board, getActor().name, connection.startedAt) &&
     eventVisibleTo(board, event, getActor().name, { has: (id) => knownTasks.has(taskKey(board, id)), add: (id) => knownTasks.add(taskKey(board, id)) });
   const visibleEvents = (board: Board, since: number) => {
     try {
@@ -365,6 +378,9 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   };
 
   const readable = ownersRead(connection.ownNews ? connection.owns : undefined, options.steps, () => getActor().name);
+  // What concerns it and waits on it, for what it reads: what concerns every agent on the board neither waits on nor
+  // wakes an owner that keeps to its thread (core/concerns.ts).
+  const reader: Reader = connection.ownNews && connection.owns ? { reads: 'thread' } : {};
 
   // A board's updates after a cursor, from events read up to one past a page:
   // the page, then what still waits on the agent. A wait (`waited`) adds that
@@ -375,7 +391,8 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     const { events, cursor, more } = updatesPage(read.kept, board.seq);
     if (more) pageEnd.set(boardKey(board), cursor);
     const viewer = getActor().name;
-    const view = agentBoard(board, viewer);
+    const seen = sessionView(board);
+    const view = agentBoard(seen, viewer);
     const kind = agent();
     told.begin();
     // An owner's updates say how many events they left out up to their cursor: with those alone, nothing new is for it.
@@ -391,8 +408,8 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
       standing, // about the events above
       ...(options.pairing?.lines(boardKey(board), viewer) ?? []),
       said.part('sync', view, viewer),
-      requestsDigest(view, viewer, kind, said),
-      threadsDigest(view, viewer, told, kind, said),
+      requestsDigest(view, viewer, kind, said, reader),
+      threadsDigest(view, viewer, told, kind, said, reader),
       mentionsDigest(view, viewer, told, kind, said),
       said.part('first-looks', view, viewer, { now: store.now() }),
       said.part('refresh', view, viewer),
@@ -402,7 +419,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     ].filter(Boolean);
     const asleep = waited?.words === 'asleep' || waited?.words === 'act' || (waited?.said !== undefined && waited.seconds === 0);
     const quiet = !waited || waited.heard || asleep ? '' : `\nNothing ${events.length || left ? 'new for you' : 'yet'} after ${waited.seconds}s; call again to keep waiting.`;
-    seeBoardComments(store, board, getActor(), events, said); // 👀 on what people wrote that reached it
+    seeBoardComments(store, seen, getActor(), events, said); // 👀 on what people wrote that reached it
     const words = waited?.said ?? (waited?.words ? (queued?.told ? CODEX_WAIT_WORDS : WAIT_WORDS)[waited.words] : undefined);
     return `${digest}${quiet}${pending.map((line) => `\n${line}`).join('')}${words ? `\n${words}` : ''}`;
   }
@@ -413,7 +430,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // new for it since, waits as any agent's does, so a model that keeps
   // calling it doesn't spin.
   let lastSleep: { key: string; cursor: number; at: number } | undefined;
-  const concerning = (board: Board, since: number) => visibleEvents(board, since).some((event) => concernsAgent(event, board, getActor().name));
+  const concerning = (board: Board, since: number) => visibleEvents(board, since).some((event) => concernsAgent(event, board, getActor().name, reader));
   function waitMode(board: Board): WaitMode {
     // Held by its terminal, or a Codex Tricot wakes through Codex;
     // otherwise `tricot listen` decides, where its client can.
@@ -628,7 +645,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
             extra.sendNotification({ method: 'notifications/progress', params }).catch(() => {});
           }, PROGRESS_EVERY_MS);
     try {
-      const concerns = (event: BoardEvent) => eventVisible(board, event) && concernsAgent(event, board, getActor().name);
+      const concerns = (event: BoardEvent) => eventVisible(board, event) && concernsAgent(event, board, getActor().name, reader);
       const heard = await store.waitForEvents(board.id, since, { timeoutMs: seconds * 1000, signal: extra.signal, exclude: getActor(), limit: 1, accept: concerns });
       store.sweepKinds(board); // one may have run out while it waited
       // A session that sleeps by `tricot listen` and spun is told so in its own words.
@@ -719,5 +736,5 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     listener.close();
     queued?.close();
   };
-  return { told, skillsReported: false, updates, agent, listen, handle: (tool, args, extra) => steered(() => handle(tool, args, extra)), woken: Boolean(connection.woken), close };
+  return { told, skillsReported: false, view: sessionView, updates, agent, listen, handle: (tool, args, extra) => steered(() => handle(tool, args, extra)), woken: Boolean(connection.woken), reader, close };
 }

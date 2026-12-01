@@ -131,7 +131,7 @@
   display: grid;
   gap: 8px;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--open) 45%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--status-needs-you) 45%, var(--border));
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
@@ -152,7 +152,7 @@
 }
 .admission-mark {
   flex: none;
-  color: var(--open);
+  color: var(--status-needs-you);
 }
 .admission-code {
   color: var(--text);

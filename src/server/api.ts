@@ -26,6 +26,7 @@ import { listProjectFiles, projectFolder, projectImage, readProjectFile, writePr
 import { ProjectWatches } from './projectWatch';
 import { searchProjectFiles } from './projectSearch';
 import { heldBy } from './wakes';
+import { hearsOf } from '../core/wakeWire';
 import { OLDEST_COMMAND, PROTOCOL } from '../core/protocol';
 import { routes } from '../core/routes';
 import { ApiParts, type ApiKit, type NeedsSource } from './apiParts';
@@ -471,10 +472,10 @@ export function createApiRouter(
       return;
     }
     if (!presence) throw new BoardError('Agents are not woken on this server.');
-    const { holder, agents, gone, held } = wakesBody.parse(req.body);
+    const { holder, agents, gone, held, hears } = wakesBody.parse(req.body);
     const board = store.getBoard(param(req, 'boardId'));
     presence.holdBack(boardKey(board), holder, held ?? []);
-    res.json(heldBy(store, presence, board, holder, agents, gone ?? []));
+    res.json(heldBy(store, presence, board, holder, agents, gone ?? [], Date.now(), hearsOf({ hears })));
   });
 
   // `tricot listen`, which an agent connected on its own runs in the

@@ -12,7 +12,7 @@
 //   wrote in it.
 // Its owner tells and asks its parent (whoAnswers.ts answeringCoordinator,
 // core/agentTalk.ts), Tricot's terminal names it in its first message
-// (roles.ts launchesOn, Launch.parent), the agent that sent it its work hears
+// (launches.ts launchesOn, Launch.parent), the agent that sent it its work hears
 // when its work is done (concerns.ts), and a coordinator reads back the open
 // work of the threads that have a parent (threads.ts openWorkDigest).
 //

@@ -738,7 +738,7 @@ a.timeline-tag:focus-visible {
 }
 /* Waiting on you: its square in review's violet, its words in the amber that says so, as Work's Needs you. */
 .timeline-sent-state.is-waiting {
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
   font-weight: 500;
 }
 /* Waiting for your review: square and words in the in-review colour, as Work's In review. */
@@ -1184,7 +1184,7 @@ body:has(.timeline-foot .chat-bar) .threads-toast {
   color: var(--muted);
 }
 .relay-group.is-needs-you {
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
 }
 .relay-row {
   display: grid;
@@ -1507,7 +1507,7 @@ body:has(.timeline-foot .chat-bar) .threads-toast {
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--open-ink);
+  background: var(--status-needs-you-ink);
   color: var(--surface);
   font-size: 12px;
   font-weight: 600;
@@ -1550,7 +1550,7 @@ body:has(.timeline-foot .chat-bar) .threads-toast {
   color: var(--muted);
 }
 .work-group.is-needs-you .work-group-head {
-  color: var(--open-ink);
+  color: var(--status-needs-you-ink);
 }
 .work-group.is-in-review .work-group-head {
   color: var(--status-in-review-ink);

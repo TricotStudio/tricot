@@ -25,7 +25,8 @@ import type { AgentRule } from '../core/agentRules';
 import { presenceRank, type PresenceState } from '../core/delivery';
 import { samePerson } from '../core/format';
 import type { CardKindName } from '../core/pins';
-import { handsOut, policyOf, type HeldLaunch, type SessionRole } from '../core/roles';
+import type { HeldLaunch } from '../core/launches';
+import { handsOut, launchedOf, ownedThreadOf, policyOf, sessionSince, type SessionRole } from '../core/roles';
 import { coordinatorsOf } from '../core/whoAnswers';
 import { Leads } from './leads';
 import { Listeners } from './listeners';
@@ -37,6 +38,7 @@ const LISTEN_GRACE_MS = 15_000; // agents re-call wait_for_updates back to back
 const SWEEP_MS = 15_000;
 export const FOCUS_MS = 60_000; // how long a card shows an agent after its last call about it
 const MAX_SESSIONS = 200; // the agents whose latest session's details are kept
+const MAX_LAUNCHES = 1_000; // the launches whose session's first connection is kept
 
 export type AgentState = PresenceState;
 
@@ -55,7 +57,9 @@ export interface AgentSession {
   runsOn?: AgentRule;
   role?: SessionRole; // a coordinator's or an orchestrator's (core/roles.ts), as its address says
   // When it started, on the server's clock: a restart said after it closes it, and is read by the session started
-  // again (server/sessions.ts). Given by the session, else when the server heard it start.
+  // again (server/sessions.ts). Given by the session: where Tricot's terminal started it for a launch, as its address
+  // says, when that launch's process first connected (sessionStart), else when it connected (core/roles.ts
+  // sessionSince); else when the server heard it start.
   since?: number;
   // The terminal that held it let it go (ended), and no session of its name has started since: it answers no longer.
   ended?: true;
@@ -92,6 +96,11 @@ export class Presence {
   private sessions = new Map<string, AgentSession>(); // its latest session's details, by name, lower-cased
   private shown = new Map<string, string>(); // board id -> last presence viewers were told about
   private heldBack = new Map<string, Map<string, HeldLaunch[]>>(); // board id -> terminal -> the pairing launches it holds back
+  // When the process Tricot's terminal started for each launch first connected, by the launch (its thread and when the
+  // board asked for it, which every connection of that process carries on its address), for the launches the board asked
+  // for since this server started (`startedAt`): the latest MAX_LAUNCHES (sessionStart).
+  private firstConnects = new Map<string, number>();
+  private readonly startedAt: number;
   private timer: NodeJS.Timeout;
   // The agents Tricot's terminals hold to wake, and whether each is asleep.
   readonly sleepers: Sleepers;
@@ -109,6 +118,7 @@ export class Presence {
     private readonly onSweep: () => void = () => {},
     private readonly leads: Leads = new Leads({ now }),
   ) {
+    this.startedAt = now();
     this.sleepers = new Sleepers(now, (boardId) => this.announce(boardId));
     this.timer = setInterval(() => this.sweep(), SWEEP_MS);
     this.timer.unref();
@@ -143,6 +153,23 @@ export class Presence {
     const { ended: _ended, ...said } = structuredClone(session);
     this.sessions.set(key, { ...said, since: session.since ?? this.now() });
     while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value!);
+  }
+
+  // When a session that connects at `connected` with this role (as its address says) started, as a restart reads it
+  // (core/roles.ts sessionSince): one Tricot's terminal started for a launch started when that launch's process first
+  // connected, now for its first connection, so one that connects again is still the session it was, while a restart
+  // said as it was starting, before it first connected, is for it. A launch the board asked for before this server
+  // started may have connected to the server before it: it started when the board asked for it.
+  sessionStart(role: SessionRole | undefined, connected: number): number {
+    const launched = launchedOf(role);
+    if (launched === undefined || launched < this.startedAt) return sessionSince(role, connected);
+    const launch = `${ownedThreadOf(role)} ${launched}`;
+    let first = this.firstConnects.get(launch);
+    if (first === undefined) {
+      this.firstConnects.set(launch, (first = connected));
+      while (this.firstConnects.size > MAX_LAUNCHES) this.firstConnects.delete(this.firstConnects.keys().next().value!);
+    }
+    return sessionSince(role, connected, first);
   }
 
   // The terminal holding these agents let them go (server/wakes.ts heldBy, from its view's `gone`): closed or ended, so
@@ -318,7 +345,7 @@ export class Presence {
 
   // Whether a session of this name answers on a board now: a terminal holds it to wake, or it is on the board, not away,
   // and its terminal hasn't let it go since it started (ended). The one test of an owner running: Tricot's terminal starts
-  // a thread's owner by it (core/roles.ts launchesOn, sessions.ts launchesFor), a coordinator's open work marks an owner
+  // a thread's owner by it (core/launches.ts launchesOn, sessions.ts launchesFor), a coordinator's open work marks an owner
   // not running by it (core/threads.ts openWorkDigest), and close_thread and restart_thread say what they do by it.
   answers(boardId: string, name: string): boolean {
     if (this.sleepers.held(boardId, name)) return true;

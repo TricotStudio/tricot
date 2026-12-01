@@ -71,14 +71,15 @@
 //   message was sent to, and the chat bar lists the threads at work and those
 //   waiting on them (web/threads/workStrip.tsx).
 //
-// Nothing here is a part's: threads are the core's, so Canvas has the roles too.
+// Nothing here is a part's: threads are the core's, so Canvas has the roles too. What builds and reads a launch, the
+// thread whose owner Tricot's terminal starts, is launches.ts, which reads this table and who a thread's coordinator is
+// (lineage.ts, whoAnswers.ts), as both of those read this table: this imports neither, nor launches.ts but its types.
 import type { RuleRole } from './agentRules';
 import { samePerson } from './format';
+import type { Launch } from './launches';
 import { LIMITS } from './schemas/limits';
 import type { Actor, Board, Thread, ThreadMessage, ThreadStatus } from './types';
-import { parentOf } from './lineage';
-import { mayWait, seenBy, talkOf } from './talkKinds';
-import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
+import { talkOf } from './talkKinds';
 
 // ---- each role's policy ------------------------------------------------------------------
 //
@@ -86,8 +87,8 @@ import { answeringCoordinator, type AgentHereNow } from './whoAnswers';
 // role, and the thread its address names), by one map of capabilities (server/mcp/tools/roles.ts seatTools). Every
 // place that asks a policy question of a role (is it the board's coordinator, does it hand work out, what does it start
 // on, how many run at once, what does it read first) asks it here and never compares its name; only what is said on
-// the wire, as a session's address and a launch's `pairing`, names one. A role's own words (its guide, its line, its
-// tools' descriptions) are where its tools are. A plain table, not a registry a part fills: safe for the page.
+// the wire, as a session's address and a launch's `role` and `pairing`, names one. A role's own words (its guide, its
+// line, its tools' descriptions) are where its tools are. A plain table, not a registry a part fills: safe for the page.
 export interface RoleKind {
   kind: string;
   // Whether a session's address names it (`role=<kind>`, roleUrl): the lead's never does, as an agent connected on its
@@ -105,14 +106,14 @@ export interface RoleKind {
   // board's, as a pairing session keeps its person's whole page in mind.
   reads?: 'thread';
   // Who waits where they asked for its session to start (`person`: the one who started its thread, pairing), and is
-  // told there when Tricot's terminal holds it back (HeldLaunch).
+  // told there when Tricot's terminal holds it back (launches.ts HeldLaunch).
   waitedOn?: 'person';
   // Whether it is a board's coordinator: the chat bar's threads come to it, and it sends their work on.
   mayRoute: boolean;
   // The rule it starts on, where Tricot's terminal starts it (agentRules.ts roleRule).
   ruleRole?: RuleRole;
-  // How many sessions of it of one agent kind a terminal runs at work at once (launchRoom), given its coordinator's
-  // rule (`orchestrators`, agentRules.ts atOnce).
+  // How many sessions of it of one agent kind a terminal runs at work at once (launches.ts launchRoom), given its
+  // coordinator's rule (`orchestrators`, agentRules.ts atOnce).
   atOnce?(orchestrators: number): number;
   // The first thing a session of it that Tricot's terminal starts for a thread reads; or, carrying on its earlier
   // session there (`resumed`), what it reads in its place.
@@ -147,7 +148,7 @@ export const ROLE_KINDS = {
     mayRoute: false,
     ruleRole: 'orchestrator',
     atOnce: () => PAIRINGS_AT_ONCE,
-    // A pairing launch always says who pairs, and where (launchedAs).
+    // A pairing launch always says who pairs, and where (launches.ts launchedAs).
     brief: (launch: Launch, resumed: boolean) => (resumed ? resumedMessage(launch) : pairingMessage({ ...launch, pairing: launch.pairing! })),
     isThread: (thread: ThreadShape) => pairingThread(thread),
   },
@@ -160,10 +161,11 @@ type Roles = typeof ROLE_KINDS;
 export type RoleName = keyof Roles;
 // The roles a session's address names, and of those, the ones that own the thread it names besides.
 type AddressedRole = { [K in RoleName]: Roles[K]['addressed'] extends true ? K : never }[RoleName];
-type ThreadRole = { [K in AddressedRole]: Roles[K] extends { ownsThread: 'its' } ? K : never }[AddressedRole];
+export type ThreadRole = { [K in AddressedRole]: Roles[K] extends { ownsThread: 'its' } ? K : never }[AddressedRole];
 
-// A session's role, as its address says it.
-export type SessionRole = { kind: Exclude<AddressedRole, ThreadRole> } | { kind: ThreadRole; thread: string };
+// A session's role, as its address says it. One that owns the thread it names, which Tricot's terminal started for a
+// launch, says when the board asked for that launch (`launched`, launches.ts Launch.at), on the board's clock.
+export type SessionRole = { kind: Exclude<AddressedRole, ThreadRole> } | { kind: ThreadRole; thread: string; launched?: number };
 
 // A role's policy.
 export function policyOf(role: Pick<SessionRole, 'kind'>): RoleKind;
@@ -182,31 +184,60 @@ export const threadRoleOf = (thread: ThreadShape): RoleKind | undefined => Objec
 
 export const ROLE_PARAM = 'role';
 export const THREAD_PARAM = 'thread';
+export const LAUNCHED_PARAM = 'launched';
 const THREAD_ID = /^[\w-]{1,80}$/;
+const LAUNCHED = /^[1-9]\d{0,15}$/;
 
 // An MCP address with the role on it, in place of any it had.
 export function roleUrl(url: string, role: SessionRole): string {
   const at = url.indexOf('?');
   const base = at < 0 ? url : url.slice(0, at);
-  const kept = at < 0 ? [] : url.slice(at + 1).split('&').filter((pair) => pair && ![ROLE_PARAM, THREAD_PARAM].includes(pair.split('=')[0]));
+  const kept = at < 0 ? [] : url.slice(at + 1).split('&').filter((pair) => pair && ![ROLE_PARAM, THREAD_PARAM, LAUNCHED_PARAM].includes(pair.split('=')[0]));
   const thread = ownedThreadOf(role);
-  const said = [`${ROLE_PARAM}=${role.kind}`, ...(thread !== undefined ? [`${THREAD_PARAM}=${encodeURIComponent(thread)}`] : [])];
+  const launched = launchedOf(role);
+  const said = [
+    `${ROLE_PARAM}=${role.kind}`,
+    ...(thread !== undefined ? [`${THREAD_PARAM}=${encodeURIComponent(thread)}`] : []),
+    ...(thread !== undefined && launched !== undefined ? [`${LAUNCHED_PARAM}=${launched}`] : []),
+  ];
   return `${base}?${[...kept, ...said].join('&')}`;
 }
 
 // The role an MCP address's query gives its session: none for one it doesn't
-// name, or an orchestrator's or a pairing session's without a thread.
+// name, or an orchestrator's or a pairing session's without a thread. A
+// launch's time that isn't a whole number of milliseconds is left out.
 export function roleOf(query: Record<string, unknown>): SessionRole | undefined {
   const named = query[ROLE_PARAM];
   const role: RoleKind | undefined = typeof named === 'string' && Object.hasOwn(ROLE_KINDS, named) ? ROLE_KINDS[named as RoleName] : undefined;
   if (!role?.addressed) return undefined;
   if (role.ownsThread !== 'its') return { kind: role.kind } as SessionRole;
   const thread = query[THREAD_PARAM];
-  return typeof thread === 'string' && THREAD_ID.test(thread) ? ({ kind: role.kind, thread } as SessionRole) : undefined;
+  if (typeof thread !== 'string' || !THREAD_ID.test(thread)) return undefined;
+  const launched = query[LAUNCHED_PARAM];
+  const at = typeof launched === 'string' && LAUNCHED.test(launched) ? Number(launched) : undefined;
+  return { kind: role.kind, thread, ...(at !== undefined && Number.isSafeInteger(at) && { launched: at }) } as SessionRole;
 }
 
 // The thread a session owns, as its role says: the one its address names, an orchestrator's or a pairing session's.
 export const ownedThreadOf = (role: SessionRole | undefined): string | undefined => (role && policyOf(role).ownsThread === 'its' ? (role as { thread: string }).thread : undefined);
+
+// When the board asked for the launch a session was started for, as its address says (`launched`). None for a session
+// with none, connected by hand or started by a terminal or for a board too old to say it.
+export const launchedOf = (role: SessionRole | undefined): number | undefined => (role && 'launched' in role ? role.launched : undefined);
+
+// When a session started, as a restart reads it (restartAsked, talkKinds.ts heldFromSession). One Tricot's terminal
+// started for a launch (`launched`), which every connection of its process carries again on its address, started when
+// that process first connected (`first`, server/presence.ts sessionStart): one that connects again after a restart, as
+// when its client starts its MCP session again, is still the session that restart closes, while a restart said as it
+// was starting, before it first connected, is for it, which reads it and is never closed for it. Where its first
+// connection isn't known, as the board asked for its launch before the server started (Tricot restarted since), it
+// started when the board asked for its launch, never later than it connected. A session with no launch started when it
+// connected.
+export function sessionSince(role: SessionRole | undefined, connected: number, first?: number): number {
+  const launched = launchedOf(role);
+  if (launched === undefined) return connected;
+  return first ?? Math.min(launched, connected);
+}
 
 // What every pairing session's name holds, between its agent's and its page's.
 const PAIRING_MARK = ' · Pair ';
@@ -337,30 +368,66 @@ export const CLOSE_WAIT_MS = 3 * 60_000;
 
 // What a close asks of a running owner, in its coordinator's voice, ahead of that coordinator's summary: to stop its
 // subagents and set the thread done with what landed and what didn't, as Tricot does with the summary once
-// CLOSE_WAIT_MS have gone. Tricot reads the summary back from the close to set the thread done with it (closeSummaryOf).
+// CLOSE_WAIT_MS have gone. The close keeps the summary apart too (ThreadMessage.summary), which Tricot sets it done with.
 const CLOSE_ASK = `Wrap this thread up now: stop your subagents, then set it done with set_thread_status, with a summary of what landed and what didn't. If it isn't done within ${CLOSE_WAIT_MS / 60_000} minutes, Tricot sets it done with my summary:`;
 export const closeRequest = (summary: string): string => `${CLOSE_ASK}\n\n${summary.trim()}`;
-export const closeSummaryOf = (body: string): string => (body.startsWith(`${CLOSE_ASK}\n\n`) ? body.slice(CLOSE_ASK.length + 2) : body);
 // How long a close's summary may be, so the close, its words ahead of it, is still a message a thread takes.
 export const CLOSE_SUMMARY_LIMIT = LIMITS.message - closeRequest('').length;
 
-// The close a thread waits on (talkKinds.ts `ends: 'work'`): its latest, while no person has written there since, as a
-// person's word wins over a coordinator's (#23). Tricot sets the thread done with its summary once CLOSE_WAIT_MS have gone
-// (server/sessions.ts), and once the thread is done its owner's session closes at once.
-export function closeAsked(thread: Pick<Thread, 'messages'>): ThreadMessage | undefined {
-  const at = thread.messages.findLastIndex((m) => talkOf(m)?.ends === 'work');
-  if (at < 0 || thread.messages.slice(at + 1).some((m) => m.author.kind === 'human')) return undefined;
-  return thread.messages[at];
+// The summary a close keeps, which Tricot sets the work done with: its own (ThreadMessage.summary), or, for one stored
+// before it kept one apart, what follows its first blank line when it opens as the request does (an opening that held
+// while the words after it changed), else its whole text, held to the summary's limit.
+const CLOSE_OPENING = 'Wrap this thread up now:';
+export function closeSummaryOf(close: Pick<ThreadMessage, 'body' | 'summary'>): string {
+  if (close.summary !== undefined) return close.summary;
+  const gap = close.body.indexOf('\n\n');
+  const text = (close.body.startsWith(CLOSE_OPENING) && gap >= 0 ? close.body.slice(gap + 2) : close.body).trim();
+  return text.length > CLOSE_SUMMARY_LIMIT ? `${text.slice(0, CLOSE_SUMMARY_LIMIT - 1)}…` : text;
 }
 
-// The restart a thread's owner (`owner`) waits on, for its session that started at `since` (talkKinds.ts `ends:
-// 'session'`): its latest for that owner, said after that session started, which the loop guard didn't hold and the
-// owner hasn't seen, in work not done. That session closes and starts again; the one started again, after it, reads it
-// first, and is never closed for it.
+// The close a thread's work waits on while it stands (talkKinds.ts `ends: 'work'`, #29): its latest, until a word said
+// after it takes it back. A person's does, as their word wins over a coordinator's (#23): theirs in the thread, or, in a
+// pairing session's, a request on its page (`asked`: when they last asked there, homePairing.ts pairingAskedAt), which
+// the thread keeps nothing of. So does any other word there of the coordinator that said it (a steer, a restart, a
+// follow-up it sent on), as the work then goes on, but the summary the work was closed with, by it or by Tricot for it
+// once the owner didn't (`closing`, store/threads.ts closeThread), which ends it. Its owner's own words don't, nor where it
+// sets the work meanwhile: it was asked to set it done. Read from the thread alone, as one rule for both of its uses
+// (server/sessions.ts): work not done or in review is set done with its summary once CLOSE_WAIT_MS have gone
+// (store/threads.ts closeWaiting, unless its owner asked people meanwhile: closeAnswered), and work done while it stands
+// has its owner's session closed at once (`closed`), not after its quiet hour.
+export function closeStands(thread: Pick<Thread, 'messages'>, asked?: string): ThreadMessage | undefined {
+  const at = thread.messages.findLastIndex((m) => talkOf(m)?.ends === 'work');
+  if (at < 0) return undefined;
+  const close = thread.messages[at];
+  const coordinator = (author: Actor) => author.kind === close.author.kind && samePerson(author.name, close.author.name);
+  if (thread.messages.slice(at + 1).some((m) => m.author.kind === 'human' || (coordinator(m.author) && !m.closing))) return undefined;
+  return asked !== undefined && asked > close.at ? undefined : close;
+}
+
+// Whether a thread's owner answered a close that stands by asking people instead of setting the work done: the work
+// waits on them (needs-you), its owner wrote there after the close (its question, or the summary it set needs-you with),
+// and the loop guard held nothing from the close on, the close included, as a hold sets needs-you itself
+// (store/threads.ts heldForPeople), which is no question of the owner's. Their answer then decides, and the close is no
+// longer Tricot's to wrap up. Read from the thread alone, as closeStands is.
+export function closeAnswered(thread: Pick<Thread, 'owner' | 'status' | 'messages'>, close: ThreadMessage): boolean {
+  const owner = thread.owner;
+  if (thread.status !== 'needs-you' || !owner) return false;
+  const since = thread.messages.slice(thread.messages.indexOf(close));
+  if (since.some((m) => m.held)) return false;
+  return since.some((m) => m.author.kind === 'agent' && samePerson(m.author.name, owner) && !talkOf(m));
+}
+
+// The restart a thread's owner (`owner`) waits on, for its session that started at `since` (sessionSince: when its
+// launch's process first connected, else when it connected; talkKinds.ts `ends: 'session'`): its latest for that owner,
+// said after that session started, which the loop guard didn't hold, in work not done. That session closes and starts
+// again; the one started again, after it, reads it first, and is never closed for it, nor is one whose process first
+// connected after a restart said while it was starting. Only a session started after the note sees it (talkKinds.ts
+// heldFromSession), and none has while this one is its owner's latest, so no 👀 on it, whoever left one, keeps this one
+// from closing; nor does the process of the session it closes connecting again, which carries its launch on its address.
 export function restartAsked(thread: Pick<Thread, 'messages' | 'status'>, owner: string, since: number): ThreadMessage | undefined {
   if (!thread.status || thread.status === 'done') return undefined;
   const note = thread.messages.findLast((m) => talkOf(m)?.ends === 'session' && m.mentions?.[0] !== undefined && samePerson(m.mentions[0], owner));
-  return note && !note.held && !seenBy(note, owner) && Date.parse(note.at) > since ? note : undefined;
+  return note && !note.held && Date.parse(note.at) > since ? note : undefined;
 }
 
 // An orchestrator a terminal holds, and where the work of the thread it owns stands, as the board tells the terminal
@@ -374,94 +441,8 @@ export interface OwnerNow {
 
 // How many pairing sessions of their own a Tricot terminal runs at work at once for each agent kind, apart from the
 // orchestrators its coordinators run (agentRules.ts atOnce): a long build never holds a pairing back, and a pairing held
-// back says so where its person waits (server/wakes.ts HeldLaunch).
+// back says so where its person waits (launches.ts HeldLaunch).
 export const PAIRINGS_AT_ONCE = 3;
-
-// A pairing session's launch a terminal held back, and why: as many at work as it runs at once (`busy`), or no free tab
-// (`full`).
-export interface HeldLaunch {
-  thread: string;
-  why: 'busy' | 'full';
-}
-
-// Whether a terminal has room to start an owner now, as those it runs at work stand (their agent kind, and the role each
-// was started as): while fewer of its role and kind are at work than its role runs at once (ROLE_KINDS atOnce), given
-// its coordinator's rule (`orchestrators`): an orchestrator while fewer than that are, a pairing session while fewer
-// than PAIRINGS_AT_ONCE are, each role counting its own alone.
-export function launchRoom(launch: Pick<Launch, 'agent' | 'pairing'>, atWork: readonly { kind: string; role: RoleName }[], orchestrators: number): boolean {
-  const role = launchedAs(launch);
-  const alike = atWork.filter((a) => a.kind === launch.agent && a.role === role.kind).length;
-  return alike < role.atOnce(orchestrators);
-}
-
-// The role a launch starts its owner as, as the board says it on the wire to the terminal: one with `pairing`, which
-// older terminals read, a pairing session; any other, an orchestrator.
-export const launchedAs = (launch: Pick<Launch, 'pairing'>): Roles['pairing' | 'orchestrator'] => (launch.pairing ? ROLE_KINDS.pairing : ROLE_KINDS.orchestrator);
-
-// A thread whose owner Tricot's terminal starts, as the board tells it (server/sessions.ts): an orchestrator, or a pairing
-// session (`pairing`: who pairs, and the page they pair on, none for the board context). `asked`: a word there waits
-// for it (`askedOwner`), so the terminal starts it before the others, past the owners it runs at once. `parent`: the
-// coordinator that hears what it tells or asks (whoAnswers.ts answeringCoordinator), its parent while that is on the
-// board (core/lineage.ts), or, for a pairing session, which no agent sent work to, the coordinator of its agent kind
-// that starts it, else the coordinator seen last, named in its first message; none with no coordinator on the board. `sentBy`: its parent, only when `parent` stands in for
-// it, gone from the board, so the first message says so.
-export interface Launch {
-  thread: string; // its id
-  title: string;
-  name: string; // the owner's name on the board
-  agent: string; // which agent to start, by its id ("claude")
-  pairing?: { person: string; page?: string };
-  asked?: true;
-  parent?: string;
-  sentBy?: string;
-}
-
-// Whether a word in a thread an agent owns waits for its owner: a message after the owner's own last one that is for
-// it, as delivery.ts meantFor reads one (a person's or another agent's, such as a coordinator sending a person's
-// follow-up on, that @-mentions nobody or the owner, and that the loop guard didn't hold), once the owner has come to
-// the thread: it wrote there, or its work waits on people or for review. A coordinator's steer it has seen, at the top
-// of a call's result, waits for it no longer (talkKinds.ts mayWait). New work its owner never came to waits its turn
-// instead, as does a pairing session's first request. Done work waits for no one: a person's word sets it back to
-// work, so what is left after its owner there is the summary it was closed with.
-export function askedOwner(thread: Pick<Thread, 'owner' | 'status' | 'messages'>): boolean {
-  const owner = thread.owner;
-  if (!owner || !thread.status || thread.status === 'done') return false;
-  const isOwner = (author: Actor) => author.kind === 'agent' && samePerson(author.name, owner);
-  const last = thread.messages.findLastIndex((m) => isOwner(m.author));
-  if (last < 0 && thread.status === 'working') return false;
-  return thread.messages.some(
-    (m, i) => i > last && !isOwner(m.author) && !m.held && mayWait(thread.messages, i, owner) && (!m.mentions?.length || m.mentions.some((name) => samePerson(name, owner))),
-  );
-}
-
-// The threads of a board whose owner no one answers for (`answering`: none of its name on the board), with an agent
-// to start: those at work, and those where a word waits for their owner (`askedOwner`), whatever their status, so a
-// person's plain reply to work in review, which leaves it waiting there, still reaches its owner. Their status stays as
-// it is: only a person's reply to work waiting on them or done, or their verdict on a review, sets it back to work.
-// `present`: the board's agents now, as presence lists them, which name the coordinator its owner tells and asks.
-export function launchesOn(board: Board, answering: (name: string) => boolean, present: readonly AgentHereNow[] = []): Launch[] {
-  return (board.threads ?? []).flatMap((thread) => {
-    if (!thread.owner || !thread.launch || answering(thread.owner)) return [];
-    const asked = askedOwner(thread);
-    if (thread.status !== 'working' && !asked) return [];
-    const paired = pairingThread(thread);
-    const parent = answeringCoordinator(board, thread, present);
-    const sent = parentOf(board, thread);
-    const sentBy = parent && sent?.kind === 'agent' && !samePerson(sent.name, parent) && !samePerson(sent.name, thread.owner) ? sent.name : undefined;
-    return [
-      {
-        thread: thread.id,
-        title: thread.title,
-        name: thread.owner,
-        agent: thread.launch,
-        ...(paired && { pairing: { person: thread.startedBy.name, ...(thread.pageId && { page: thread.pageId }) } }),
-        ...(asked && { asked: true as const }),
-        ...(parent && { parent }),
-        ...(sentBy && { sentBy }),
-      },
-    ];
-  });
-}
 
 // Who an orchestrator's coordinator is, the agent that sent it its work (#27), and what it is for: said in its first
 // message, as it can change while the session runs, which its instructions cannot.
@@ -502,15 +483,6 @@ export function resumedMessage(launch: Pick<Launch, 'thread' | 'title' | 'pairin
   const { person, page } = launch.pairing;
   const read = page ? `get_canvas(page_id: ${page})` : 'get_canvas';
   return `${owner}, pairing with ${person}: read it with get_thread, catch up with ${read}, and answer what is new there and on its pins. ${pairingCoordinatorIs(launch.parent)}.`;
-}
-
-// What Tricot's terminal starts an owner as (cli/severalAgents.ts): its role on its address and the first thing it
-// reads, with what its background agents run on (`subagents`, as the person's rule says), for an orchestrator and a
-// pairing session alike. One carrying on its earlier session (`resumed`) reads resumedMessage in place of its brief.
-export function launchRole(launch: Launch, subagents?: string, resumed = false): { role: SessionRole; message: string } {
-  const role = launchedAs(launch);
-  const message = role.brief(launch, resumed);
-  return { role: { kind: role.kind, thread: launch.thread }, message: subagents ? `${message} ${subagents}` : message };
 }
 
 // The first thing a coordinator Tricot starts reads, after its board: get_board's Open work is where the work it handed

@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
-import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, inConversation, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
+import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, launchedOf, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
 import { parentOf, peersOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
-import { closingRefusal } from '../../../core/store/threads';
+import { CLOSING, closingRefusal, RESTARTING, speakingRefusal, STEERING, type SpeakingWords } from '../../../core/store/threads';
 import { fields } from '../../../core/schemas/fields';
 import { TALK_KINDS, type TalkKind } from '../../../core/talkKinds';
 import { openWorkDigest } from '../../../core/threads';
@@ -67,9 +67,10 @@ const ROLE_BOARD = { name: 'role-board', replaces: 'find-board', text: '- Your b
 
 // What a coordinator alone reads in get_board: the open work, as its owners told and asked it and it steered them
 // (core/threads.ts openWorkDigest), so it picks the whole picture up again when it starts or restarts, with the owners
-// no session answers for on the board now marked, as `presence` says (none marked without it).
+// no session answers for on the board now marked where it may close and restart them, as `presence` says (none marked
+// without it).
 const OPEN_WORK = (presence?: Presence): Phrasing => ({
-  parts: { 'open-work': (board, viewer) => openWorkDigest(board, viewer, presence && ((name) => presence.answers(boardKey(board), name))) },
+  parts: { 'open-work': (board, viewer) => openWorkDigest(board, viewer, presence && ((name) => presence.answers(boardKey(board), name)), presence?.list(boardKey(board))) },
 });
 
 // ---- where a session sits --------------------------------------------------------------
@@ -139,7 +140,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
       topic: 'coordinating',
       about: 'being the coordinator: answering the chat bar, sending work on to threads and steering their owners',
       line: () =>
-        "This session is the board's coordinator, over any role below: answer a quick question in place, send work and follow-ups of a thread on with route_to_thread, steer an owner or answer its ask with steer_thread, close or restart one with close_thread and restart_thread, and never do the work yourself. read_guide coordinating says how.",
+        "This session is the board's coordinator, above all: answer a quick question in place, send work and follow-ups of a thread on with route_to_thread, steer an owner or answer its ask with steer_thread, close or restart one with close_thread and restart_thread, and never do the work yourself. read_guide coordinating says how.",
       phrasing: OPEN_WORK,
     },
     route: {
@@ -160,7 +161,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
       topic: 'orchestrating',
       about: "owning a thread's work: planning it, running subagents, reporting, asking, telling the coordinator and saying it is done",
       line: (thread) =>
-        `This session owns thread [thread id: ${thread}] and its work, over any role below: run it through your own subagents, report and ask people there, tell_coordinator findings other work needs and ask_coordinator what people needn't answer, and close it with set_thread_status. read_guide orchestrating says how.`,
+        `This session owns thread [thread id: ${thread}] and its work, above all: run it through your own subagents, report and ask people there, tell_coordinator findings other work needs and ask_coordinator what people needn't answer, and close it with set_thread_status. read_guide orchestrating says how.`,
     },
     status: {
       description: `Say where the work of the thread you own stands: working, needs-you while it waits on a person's answer, in-review, or done. A summary goes in the thread first. ${IN_REVIEW}`,
@@ -193,7 +194,7 @@ const ROLE_WORDS: { [K in RoleName]: WordsFor<Roles[K]> } = {
       topic: 'pairing',
       about: "pairing with a person on one page: acting on a small request yourself, handing a big one to a background agent, replying on its pin, telling and asking its coordinator, and closing the thread when the pairing ends",
       line: (thread) =>
-        `This session pairs with one person on one page and owns its thread [thread id: ${thread}], over any role below: do small requests yourself, hand big ones to a background agent, reply on each pin, tell_coordinator findings, ask_coordinator what they needn't answer, and set the thread done once they leave. read_guide pairing says how.`,
+        `This session pairs with one person on one page and owns its thread [thread id: ${thread}], above all: do small requests yourself, hand big ones to a background agent, reply on each pin, tell_coordinator findings, ask_coordinator what they needn't answer, and set the thread done once they leave. read_guide pairing says how.`,
     },
     status: {
       description: `Say where the pairing you own stands: done once it ended, with a summary of what changed (which done needs); working again on a new request. A summary goes in the thread first.`,
@@ -476,39 +477,31 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
     handler: async ({ thread_id, body }) => {
       const actor = getActor();
       const { thread } = ownerToSpeakTo(context, thread_id, TALK_KINDS.steer, STEERING);
-      const posted = store.postMarked(thread_id, body, actor, { said: TALK_KINDS.steer.key, for: thread.owner });
-      const held = posted.messages.at(-1)?.held;
-      if (held) return text(`Kept in thread "${clip(posted.title, 80)}", but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`);
-      return text(`Steered ${thread.owner} in thread "${clip(posted.title, 80)}": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`);
+      return text(steeredWords(store.postMarked(thread_id, body, actor, { said: TALK_KINDS.steer.key, for: thread.owner }), thread.owner));
     },
   });
 }
 
-// How each of the coordinator's words to a thread's owner refuses a thread that isn't its to say it in (ownerToSpeakTo):
-// what it does, in its tool's words.
-interface SpeakingWords {
-  verb: string; // "steer": "Router's to steer"
-  done: string; // "steered": "steered by the coordinator that sent it its work"
-  noOwner: string; // after the thread: "has no owner to steer"
-  yours: string; // after "is yours: "
+// What a coordinator is told once it steered a thread's owner (steer_thread, and a plain reply kept as a steer,
+// reply_in_thread): who reads it and when, or that the loop guard held it.
+export function steeredWords(posted: Thread, owner: string): string {
+  const held = posted.messages.at(-1)?.held;
+  if (held) return `Kept in thread "${clip(posted.title, 80)}", but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`;
+  return `Steered ${owner} in thread "${clip(posted.title, 80)}": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`;
 }
 
-const STEERING: SpeakingWords = { verb: 'steer', done: 'steered', noOwner: 'has no owner to steer', yours: "a steer is for another agent that owns a thread's work" };
-const CLOSING: SpeakingWords = { verb: 'close', done: 'closed', noOwner: 'has no owner, so it has no work to close', yours: 'close_thread is for work another agent owns' };
-const RESTARTING: SpeakingWords = { verb: 'restart', done: 'restarted', noOwner: 'has no owner to restart', yours: 'restart_thread is for work another agent owns' };
-
 // The thread a coordinator's word to its owner names (a steer, a close, a restart: core/talkKinds.ts), where it may say
-// it: one an agent other than the caller owns, that is work (not a quick question of the board's conversation), whose
-// coordinator the caller is: its parent, or the coordinator that answers it while that is gone or where no agent sent
-// it work, for a pairing session's the one that started it (core/whoAnswers.ts maySay, #31), as its owner tells and
-// asks that one. Any other is refused in the tool's words.
+// it: one an agent other than the caller owns, that is work (not a quick question of the board's conversation), as the
+// store checks a close too (store/threads.ts speakingRefusal), whose coordinator the caller is: its parent, or the
+// coordinator that answers it while that is gone or where no agent sent it work, for a pairing session's the one that
+// started it (core/whoAnswers.ts maySay, #31), as its owner tells and asks that one. Any other is refused in the tool's
+// words.
 function ownerToSpeakTo({ store, getActor, options }: ToolContext, threadId: string, kind: TalkKind, said: SpeakingWords): { board: Board; thread: Thread & { owner: string } } {
   const actor = getActor();
   const { board, thread } = store.getThread(threadId);
   const where = `Thread "${clip(thread.title, 80)}"`;
-  if (!thread.owner) throw new BoardError(`${where} ${said.noOwner}: write there with reply_in_thread.`);
-  if (inConversation(thread)) throw new BoardError(`${where} is a quick question of the board's conversation, not work: answer it there with reply_in_thread.`);
-  if (samePerson(thread.owner, actor.name)) throw new BoardError(`${where} is yours: ${said.yours}.`);
+  const refused = speakingRefusal(thread, actor.name, said);
+  if (refused) throw new BoardError(refused);
   const present = options.presence?.list(boardKey(board)) ?? [];
   if (!maySay(kind, board, thread, actor.name, present)) {
     const parent = parentOf(board, thread);
@@ -521,6 +514,21 @@ function ownerToSpeakTo({ store, getActor, options }: ToolContext, threadId: str
 // Whether a session of a thread owner's name answers on the board now (presence.ts answers, the one test of an owner
 // running, which the board starts owners by too). Never with no presence to ask.
 const ownerRunning = (presence: Presence | undefined, board: Board, owner: string): boolean => Boolean(presence?.answers(boardKey(board), owner));
+
+// The close lists the Tricot terminal that holds a running owner acts on, as its reports say (core/wakeWire.ts
+// hearsOf): one older than this Tricot, as an update restarts the board and not a terminal already running, leaves its
+// session alone for a restart. None where no terminal holds it: a session connected by hand, which Tricot didn't start
+// and can't close, held by nothing or by a listener (sleepers.ts Sleeper.hears).
+const terminalHears = (presence: Presence | undefined, board: Board, owner: string): readonly string[] | undefined => presence?.sleepers.held(boardKey(board), owner)?.hears;
+
+// Why no Tricot terminal holds a thread's running owner. Tricot's terminal started its session for a launch, as its
+// address says (`launched`, core/roles.ts), and holds it from its next report, a few seconds after it started, when it
+// is an agent it wakes (`starting`: Claude Code, Codex; core/agents/agent.ts `wakes`), else never (`unwoken`), so it never
+// closes it; or no launch started it, as a session connected by hand (`byHand`), which Tricot can't close either.
+function whyUnheld(presence: Presence | undefined, thread: Thread & { owner: string }): 'starting' | 'unwoken' | 'byHand' {
+  if (launchedOf(presence?.sessionOf(thread.owner)?.role) === undefined) return 'byHand';
+  return thread.launch && findAgent(thread.launch)?.wakes ? 'starting' : 'unwoken';
+}
 
 // What the guard said of the coordinator's word to an owner it held (core/agentTalk.ts): kept, waking no one.
 const keptHeld = (thread: Thread, held: number): string =>
@@ -562,7 +570,7 @@ function closeThread(context: ToolContext, words: RoleWords): Tool {
         const closed = store.closeThread(thread_id, summary, actor);
         return text(`Closed thread "${clip(closed.title, 80)}": ${owner} isn't running, so its work is done now, with your summary its last word. A person's word there sets it back to work.`);
       }
-      const posted = store.postMarked(thread_id, closeRequest(summary), actor, { said: TALK_KINDS.close.key, for: owner });
+      const posted = store.postMarked(thread_id, closeRequest(summary), actor, { said: TALK_KINDS.close.key, for: owner, summary });
       // Tricot sets it done with the summary once its owner has had its time to (sessions.ts), held by the guard or not.
       if (options.wrapUps) options.wrapUps.wrapUp(closeWrapUp(thread_id, posted.messages.at(-1)!));
       const held = posted.messages.at(-1)?.held;
@@ -575,7 +583,11 @@ function closeThread(context: ToolContext, words: RoleWords): Tool {
 }
 
 // Starts the owner of a thread the agent handed out again on the same thread (#29), with a note it reads first: Tricot
-// closes its session if one is still running, and starts it again, carrying on where its agent can.
+// closes its session if one is still running, and starts it again, carrying on where its agent can. A running session
+// no Tricot terminal holds, which Tricot didn't start, is refused, with what to do instead. One the terminal started
+// is held from its next report if it is an agent the terminal wakes, and restarted then; one it never holds, as it
+// doesn't wake that agent, is never closed for it, so the note is kept for when it starts again, as for a terminal too
+// old to hear a restart, and the coordinator is told how.
 function restartThread(context: ToolContext, words: RoleWords): Tool {
   const { store, getActor, options } = context;
   return defineTool({
@@ -603,10 +615,30 @@ function restartThread(context: ToolContext, words: RoleWords): Tool {
       const where = `thread "${clip(thread.title, 80)}"`;
       if (!thread.launch) throw new BoardError(`${owner} isn't an agent Tricot starts, so it can't start it again: steer it in ${where} with steer_thread.`);
       const running = ownerRunning(options.presence, board, owner);
+      // Only a session its terminal holds is closed for a restart (server/sessions.ts CLOSE_RULES): one connected by hand
+      // would run on and never read the note, so nothing is kept. One the terminal started moments ago, before its next
+      // report, is held from that report, which hears a restart (`launched` came with `hears`), so it is restarted then.
+      const hears = running ? terminalHears(options.presence, board, owner) : undefined;
+      const unheld = running && !hears ? whyUnheld(options.presence, thread) : undefined;
+      if (unheld === 'byHand') {
+        throw new BoardError(
+          `Tricot can't restart ${owner}: it runs in a session no Tricot terminal holds, as one connected by hand, and Tricot can't restart a session it didn't start. Steer it in ${where} with steer_thread instead, or ask the person who runs that session to quit it: restart_thread then starts ${owner} again on the same thread, with your note to read first.`,
+        );
+      }
       const posted = store.postMarked(thread_id, note, actor, { said: TALK_KINDS.restart.key, for: owner });
       const held = posted.messages.at(-1)?.held;
       if (held) return text(`${keptHeld(posted, held)}: ${owner} isn't started again for it.`);
       const reads = 'and it reads your note at the top of its first Tricot call';
+      if (unheld === 'unwoken') {
+        return text(
+          `Kept your note in ${where}, but ${owner} isn't restarted: Tricot's terminal started it, but closes only the agents it wakes, and ${findAgent(thread.launch)?.name ?? thread.launch} isn't one, so its session runs on and never reads your note. Ask the person to quit ${owner} in its tab of Tricot's terminal: Tricot then starts it again on the same thread, carrying on where its agent can, ${reads}.`,
+        );
+      }
+      if (running && unheld !== 'starting' && !hears?.includes('restarts')) {
+        return text(
+          `Kept your note in ${where}, but ${owner} isn't restarted: the Tricot terminal it runs in is older than this Tricot (an update restarts Tricot, not a terminal already running) and doesn't close a session for a restart, so its session runs on and never reads your note. Ask the person to quit that terminal's tricot command and run it again: ${owner} then starts again on the same thread, carrying on where its agent can, ${reads}.`,
+        );
+      }
       return text(
         running
           ? `Restarting ${owner} on ${where}: Tricot closes its session and starts it again on the same thread, carrying on where its agent can, ${reads}.`

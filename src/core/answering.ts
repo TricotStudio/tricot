@@ -11,7 +11,7 @@ import { eventCard, type BoardCard } from './cards';
 import { eventCardComment } from './conversationCards';
 import { clip, samePerson } from './format';
 import { threadPin } from './pins';
-import type { Actor, Board, BoardEvent, MessageLens, Pin, Reaction, Thread } from './types';
+import type { Actor, Board, BoardEvent, MessageLens, Pin, Reaction, SaidAs, Thread } from './types';
 
 // Something said in a discussion: a comment, or a thread message.
 export interface Said {
@@ -23,6 +23,7 @@ export interface Said {
   lens?: MessageLens; // a person's ^Lens on it alone
   held?: number; // an agent's mention the loop guard holds (agentTalk.ts)
   reactions?: Reaction[]; // 👍, 👎 or 👀 left on it (reactions.ts)
+  said?: SaidAs; // a thread's message marked as one agent's word to another (agentTalk.ts)
 }
 
 // A card's comments, a thread's messages, or the comment thread on a pin in

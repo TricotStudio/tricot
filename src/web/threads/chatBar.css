@@ -285,7 +285,7 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--open-ink);
+  background: var(--status-needs-you-ink);
   color: var(--surface);
   font-size: 12px;
   font-weight: 600;

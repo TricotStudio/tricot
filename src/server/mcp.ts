@@ -15,7 +15,7 @@ import { ToolGroups } from './mcp/toolGroups';
 import { allTools } from './mcp/tools';
 import { roleGroup, seatTools } from './mcp/tools/roles';
 import { listenWait } from './mcp/tools/updates';
-import { ownedThreadOf, policyOf, ROLE_KINDS, type SessionRole } from '../core/roles';
+import { ownedThreadOf, policyOf, ROLE_KINDS, sessionSince, type SessionRole } from '../core/roles';
 
 export { MAX_INSTRUCTIONS } from './mcp/instructions';
 export type { McpOptions } from './mcp/session';
@@ -91,9 +91,16 @@ function instructionsByClient(server: McpServer, groups: ToolGroups | undefined,
 // does when its client can, and is told so the same way. `role`: a
 // coordinator's or an orchestrator's (core/roles.ts), as its address says.
 export function createMcpServer(store: Store, getActor: () => Actor, given: McpOptions, hangups?: Hangups, runsOn?: AgentRule, woken?: string, listenAt?: string, role?: SessionRole): McpServer {
+  // The thread it owns under a coordinator (core/roles.ts ROLE_KINDS `parent`), an orchestrator's or a pairing session's:
+  // its coordinator's steers open its calls' results; and, where its role keeps to that thread's work (`reads`), an
+  // orchestrator's, its updates carry what is for it.
+  const policy = policyOf(role);
+  const owns = policy?.parent ? ownedThreadOf(role) : undefined;
+  const ownNews = Boolean(owns && policy?.reads === 'thread');
   // A coordinator's or an orchestrator's session has its role's tools and line besides (mcp/tools/roles.ts), and what
-  // it reads of who is on the board, as presence says.
-  const options = role ? { ...given, groups: (given.groups ?? new ToolGroups()).with(roleGroup(role, given.presence)) } : given;
+  // it reads of who is on the board, as presence says; and the groups' lines and phrasing are built for what it reads of
+  // the board (toolGroups.ts Reader), so a part's parts of its updates keep to its thread as its events do.
+  const options = role ? { ...given, groups: (given.groups ?? new ToolGroups()).with(roleGroup(role, given.presence), ownNews ? { reads: 'thread' } : {}) } : given;
   const server = new McpServer(
     { name: 'tricot', version: options.version ?? '0.0.0' },
     { instructions: instructionsFor(options.groups, Boolean(woken)) },
@@ -105,8 +112,10 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
   // Which agent it is (its client's name) and what it runs on are this
   // session's, for its panel: a new session says them again.
   // When it started, which presence keeps and its steers are read by: a restart said after it is for the session
-  // started again (sessions.ts, steers.ts).
-  const startedAt = Date.now();
+  // started again (sessions.ts, steers.ts). For a session Tricot's terminal started for a launch, as its address says,
+  // when that launch's process first connected, so its process connecting again later is still the session it was
+  // (presence.ts sessionStart, core/roles.ts sessionSince); for any other, now.
+  const startedAt = options.presence?.sessionStart(role, Date.now()) ?? sessionSince(role, Date.now());
   server.server.oninitialized = () => {
     const name = getActor().name;
     options.presence?.connect(name);
@@ -139,12 +148,6 @@ export function createMcpServer(store: Store, getActor: () => Actor, given: McpO
     }
     return took || listing;
   };
-  // The thread it owns under a coordinator (core/roles.ts ROLE_KINDS `parent`), an orchestrator's or a pairing session's:
-  // its coordinator's steers open its calls' results; and, where its role keeps to that thread's work (`reads`), an
-  // orchestrator's, its updates carry what is for it.
-  const policy = policyOf(role);
-  const owns = policy?.parent ? ownedThreadOf(role) : undefined;
-  const ownNews = Boolean(owns && policy?.reads === 'thread');
   const session = createSession(store, getActor, options, {
     clientName: () => client()?.name,
     clientVersion: () => client()?.version,

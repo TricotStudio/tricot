@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { deliveryBusy, deliveryOf, deliveryTitle, deliveryWords, inWindow, leavesWithReply, toWake, wakeLead, wakeWords, type BusyState, type Delivery, type Said, type Where } from '../../core/delivery';
-import type { Actor, Board, MessageLens } from '../../core/types';
+import type { Board, MessageLens, ThreadMessage } from '../../core/types';
 import { useReadOnly } from '../shared/hooks';
 import { Peek, phaseOf, StepText, useAgents, useSteps } from '../agents';
 import { Stitch, STITCH_EXIT_MS } from '../shared/stitch';
@@ -26,7 +26,7 @@ interface Props {
   board: Board;
   where: Where;
   said: Said;
-  after: { author: Actor }[]; // what came after it in the same discussion
+  after: Pick<ThreadMessage, 'author' | 'said'>[]; // what came after it in the same discussion
   onItsWay?: 'sending' | 'failed';
   outgoing?: Outgoing;
   onEdit?: (body: string, lens?: MessageLens) => void; // a message not sent goes back to the reply box, with the lens it asked for

@@ -57,9 +57,10 @@ export class People {
 
   // Whether the loop guard holds a message an agent is about to add after
   // `items`, its discussion so far (core/agentTalk.ts): its place in the run
-  // of agent-to-agent mentions, past the limit; else nothing.
-  heldIn(board: Board, items: Talk[], actor: Actor, mentions: string[]): number | undefined {
-    return heldRun(items, { author: actor, mentions }, (names) => agentsIn(board, names));
+  // of agent-to-agent mentions, past the limit; else nothing. `said`: how it
+  // is marked, which the guard asks (a hand-off it never holds).
+  heldIn(board: Board, items: Talk[], actor: Actor, mentions: string[], said?: Talk['said']): number | undefined {
+    return heldRun(items, { author: actor, mentions, ...(said && { said }) }, (names) => agentsIn(board, names));
   }
 
   // The skill a reply answers, when an agent writes it after a request that

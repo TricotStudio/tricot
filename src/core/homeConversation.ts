@@ -95,7 +95,7 @@ export const ownedThreads = (board: Pick<Board, 'threads'>): Thread[] => (board.
 // presence reads an agent away two minutes after a call of its own, and
 // forgets it after five. Its status says nothing of it: a coordinator starts
 // a thread at work before its owner comes, which is how Tricot's terminal
-// knows to start one (core/roles.ts launchesOn). A coordinator that owns
+// knows to start one (core/launches.ts launchesOn). A coordinator that owns
 // what it sends on (an agent connected on its own) has come to it as it
 // writes the ask there. Sent on and not come to yet, it waits for its owner.
 export function threadStarted(thread: Pick<Thread, 'owner' | 'messages' | 'pending'>, onBoard: readonly OnBoard[]): boolean {

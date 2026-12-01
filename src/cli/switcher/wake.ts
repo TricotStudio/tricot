@@ -58,7 +58,8 @@ import { randomUUID } from 'node:crypto';
 import type { WakeTraits } from '../../core/agents/agent';
 import { samePerson } from '../../core/format';
 import { routes, routeUrl } from '../../core/routes';
-import type { HeldLaunch, Launch, OwnerNow } from '../../core/roles';
+import type { HeldLaunch, Launch } from '../../core/launches';
+import type { CloseList, WakeReply, WakeReport } from '../../core/wakeWire';
 import type { Answers } from './answers';
 import type { InputModes } from './screen';
 import { waitingFor, type BoardLive, type WakeView } from './strip';
@@ -154,30 +155,9 @@ export function holdOf(input: HoldInput): Hold | undefined {
   return undefined;
 }
 
-// What the board is told (server/api.ts wakes), and what it answers (server/wakes.ts).
-export interface HeldView {
-  name: string;
-  asleep: boolean;
-  since?: number;
-  at: number;
-  stuck?: boolean;
-}
-export interface WakeReport {
-  holder: string;
-  agents: HeldView[];
-  gone: string[];
-  held?: HeldLaunch[]; // the pairing sessions it was told to start and holds back for now (core/roles.ts)
-}
-export interface WakeReply {
-  seq?: number;
-  agents?: { name: string; asleep: boolean; since: number; at: number; due?: number; stuck?: boolean }[];
-  refused?: string[];
-  launches?: Launch[]; // the owners of threads to start, to a terminal holding the board's coordinator (core/roles.ts)
-  owners?: OwnerNow[]; // the orchestrators it holds, and where their threads' work stands
-  closes?: string[]; // orchestrators to close: their thread deleted, past its undo
-  quiet?: string[]; // orchestrators to close too: their thread done, and asleep for an hour (core/roles.ts QUIET_CLOSE_MS) or closed by their coordinator
-  restarts?: string[]; // orchestrators their coordinator restarted: closed, even on show, and started again at once (server/sessions.ts)
-}
+// What the board is told (server/api.ts wakes), and what it answers (server/wakes.ts): the one wire both sides import
+// (core/wakeWire.ts). A board of another version may leave out any of its fields: each is read as that board's older
+// version would mean it.
 export type WakeLink = (report: WakeReport) => Promise<WakeReply | undefined>;
 
 // The board's, as this terminal (answers.ts asTerminal: its key alone): the
@@ -229,7 +209,10 @@ export interface WakesOptions {
   confirmMs?: number;
   retryMs?: number[];
   launches?: (launches: Launch[]) => void; // the owners of threads the board asks this terminal to start
-  owners?: (owners: OwnerNow[], closes: string[], quiet: string[], restarts: string[]) => void; // where its orchestrators' work stands, those to close, those done and quiet, and those restarted
+  // The board's whole reply, for where the work of the owners it holds stands and those to close, in the close lists
+  // it acts on (`hears`), which each report says, so the board knows which of its reasons this terminal acts on.
+  owners?: (reply: WakeReply) => void;
+  hears?: readonly CloseList[];
 }
 
 export class Wakes {
@@ -502,6 +485,7 @@ export class Wakes {
       agents: [...this.held.values()].map(({ target, asleep, since, at, stuck }) => ({ name: target.name, asleep, at, ...(since !== undefined && { since }), ...(stuck && { stuck }) })),
       gone: [...this.gone.values()],
       ...(this.heldBack.length && { held: this.heldBack }),
+      ...(this.options.hears && { hears: [...this.options.hears] }),
     };
     this.gone.clear();
     this.reporting = (async () => {
@@ -519,7 +503,7 @@ export class Wakes {
       if (typeof reply.seq === 'number' && reply.seq > this.seq) this.seq = reply.seq;
       const refused = new Set((reply.refused ?? []).map((name) => name.toLowerCase()));
       for (const [key, held] of this.held) held.refused = refused.has(key);
-      this.options.owners?.(reply.owners ?? [], reply.closes ?? [], reply.quiet ?? [], reply.restarts ?? []);
+      this.options.owners?.(reply);
       if (reply.launches?.length) this.options.launches?.(reply.launches);
       for (const record of reply.agents ?? []) {
         const held = this.held.get(record.name.toLowerCase());

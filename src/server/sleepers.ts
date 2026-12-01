@@ -37,6 +37,7 @@
 // Like presence, it lives in memory alone.
 
 import type { BoardEvent } from '../core/types';
+import type { CloseList } from '../core/wakeWire';
 
 export const REACHABLE_MS = 20_000; // a terminal says it holds its agents every few seconds; one not heard from for this long has gone
 const FORGET_MS = 60 * 60_000; // a record whose hold lapsed this long ago is forgotten
@@ -64,6 +65,9 @@ export interface Sleeper {
   // What server/wakes.ts read of the board for it last, so the next report
   // reads only what came since (DueRead).
   read?: DueRead;
+  // The close lists its terminal acts on (core/wakeWire.ts hearsOf), as its
+  // latest report said: none for a hold no terminal reports (a listener's).
+  hears?: CloseList[];
 }
 
 // What server/wakes.ts read of the board for an agent: from `since` up to
@@ -90,8 +94,9 @@ export class Sleepers {
 
   // A terminal's view of the agents it holds on a board, and of those it let
   // go of: each record as it stands after, and the names held by another
-  // terminal, which it doesn't get. `seq`: the board's latest event.
-  report(boardId: string, holder: string, views: SleeperView[], gone: string[], seq: number): { held: Sleeper[]; refused: string[] } {
+  // terminal, which it doesn't get. `seq`: the board's latest event. `hears`:
+  // the close lists that terminal acts on, kept with each record it holds.
+  report(boardId: string, holder: string, views: SleeperView[], gone: string[], seq: number, hears?: readonly CloseList[]): { held: Sleeper[]; refused: string[] } {
     const now = this.now();
     let agents = this.boards.get(boardId);
     if (!agents) this.boards.set(boardId, (agents = new Map()));
@@ -103,8 +108,13 @@ export class Sleepers {
     }
     for (const view of views) {
       const record = this.take(agents, holder, view, now + REACHABLE_MS, seq, now);
-      if (record) held.push({ ...record });
-      else refused.push(view.name);
+      if (!record) {
+        refused.push(view.name);
+        continue;
+      }
+      if (hears) record.hears = [...hears];
+      else delete record.hears;
+      held.push({ ...record });
     }
     this.prune(now);
     this.changed(boardId);

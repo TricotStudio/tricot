@@ -48,7 +48,8 @@ import path from 'node:path';
 import { atOnce, DEFAULT_AT_ONCE, roleRule, stripWords, subagentWords, type AgentRule } from '../core/agentRules';
 import { agentUrl } from '../core/connect';
 import { listNames } from '../core/format';
-import { coordinatorMessage, launchedAs, launchRole, ROLE_KINDS, roleUrl, type Launch, type SessionRole } from '../core/roles';
+import { launchedAs, launchRole, type Launch } from '../core/launches';
+import { coordinatorMessage, ROLE_KINDS, roleUrl, type SessionRole } from '../core/roles';
 import { firstMessage, wakeUrl } from '../core/sessions';
 import { isWindows } from '../platform/os';
 import { home } from '../platform/paths';
@@ -247,7 +248,7 @@ export async function severalAgents(a: AgentEnv, ids: string[], passthrough: str
       try {
         const carried = agent.resumes?.session({ thread: wanted.thread, folder }, { home: home(ctx.env, ctx.platform), env: ctx.env });
         // On its role's rule (core/roles.ts ROLE_KINDS: the orchestrators' for both), told what to run its scouts and
-        // workers on (core/agentRules.ts). As an orchestrator, or a pairing session of its own (core/roles.ts launchRole),
+        // workers on (core/agentRules.ts). As an orchestrator, or a pairing session of its own (core/launches.ts launchRole),
         // which runs no subagents.
         const role = launchRole(wanted, subagentWords(set, wanted.agent), carried?.resumed);
         const owner = hostedAgent(wanted.agent, wanted.name, command, carried?.args ?? [], ruleForRun(agent, roleRule(set, wanted.agent, launchedAs(wanted).ruleRole), undefined), () => {}, role);
