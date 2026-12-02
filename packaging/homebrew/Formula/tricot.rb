@@ -1,8 +1,8 @@
 class Tricot < Formula
   desc "Shared board of canvases and threads for humans and agents"
   homepage "https://tricotstudio.com"
-  url "https://github.com/TricotStudio/tricot/releases/download/v0.0.8/tricot-0.0.8.tgz"
-  sha256 "208afb2cc18b5974dfb42789c704d1412d5fef52f4b6e13acc392090c88e92f5"
+  url "https://github.com/TricotStudio/tricot/releases/download/v0.0.9/tricot-0.0.9.tgz"
+  sha256 "0612cb08c8d9f13e278749e16b3ded7f11f7e8a54a87c343a9d56d2110fdbc4f"
   license "Apache-2.0"
 
   livecheck do
@@ -11,8 +11,8 @@ class Tricot < Formula
   end
 
   bottle do
-    root_url "https://github.com/TricotStudio/tricot/releases/download/v0.0.8"
-    sha256 cellar: :any_skip_relocation, all: "ab3fa13b712f333ef60677e73b489b88332825238c52e017ede60931b8fe9dd8"
+    root_url "https://github.com/TricotStudio/tricot/releases/download/v0.0.9"
+    sha256 cellar: :any_skip_relocation, all: "8454b1034dcfe496b63253e792bd112c5b2b655cfbaf163dbd4bd4de0cb97909"
   end
 
   depends_on "node"
