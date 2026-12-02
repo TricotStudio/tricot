@@ -6,10 +6,13 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import vm from 'node:vm';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fromFrame } from '../src/core/blocks/site/messages';
 import { pageQuote, quoteLine } from '../src/core/blocks/site/site';
+import { frameScript } from '../src/server/sites/frame';
+import { withFrameScript } from '../src/server/sites/inject';
 import { startServer, type RunningServer } from '../src/server/start';
 import { Md } from '../src/web/shared/markdown';
 import { removeScratch } from './platform';
@@ -181,16 +184,142 @@ describe('Requests from another site', () => {
   });
 });
 
+// Tricot's frame script, run in a frame's window with a page of one
+// paragraph, as far as the script uses one: listeners in the browser's
+// order, capture first, and stopImmediatePropagation as it has it. The
+// site's own script runs in it after Tricot's (`site`); `tell` is Tricot's
+// page, `forge` an event the site makes, and `highlight` a press that
+// selects text (`trusted`: the person's), its selection read `late` ms after.
+function frameRun(tricot: string) {
+  let clock = 1_000_000;
+  const timers: (() => void)[] = [];
+  const posted: Record<string, unknown>[] = [];
+  const seen: unknown[] = [];
+  const listeners: { type: string; fn: (e: unknown) => void; capture: boolean }[] = [];
+  class Event {
+    type = '';
+    stopped = false;
+    isTrusted = false;
+    constructor(init: object) {
+      Object.assign(this, init);
+    }
+    stopImmediatePropagation() {
+      this.stopped = true;
+    }
+    preventDefault() {}
+  }
+  class MessageEvent extends Event {
+    #init: { data: unknown; source: unknown; origin: string };
+    constructor(init: { data: unknown; source: unknown; origin: string; isTrusted: boolean }) {
+      super({ type: 'message', isTrusted: init.isTrusted });
+      this.#init = init;
+    }
+    get data() {
+      return this.#init.data;
+    }
+    get source() {
+      return this.#init.source;
+    }
+    get origin() {
+      return this.#init.origin;
+    }
+  }
+  class Element {
+    parentElement: Element | null = null;
+    children: Element[] = [];
+    id = '';
+    style = {};
+    isConnected = true;
+    constructor(
+      readonly tagName: string,
+      readonly innerText = '',
+    ) {}
+    appendChild(child: Element) {
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    setAttribute() {}
+    hasAttribute() {
+      return false;
+    }
+    closest() {
+      return null;
+    }
+    getBoundingClientRect() {
+      return { left: 1, top: 2, width: 30, height: 4 };
+    }
+  }
+  const html = new Element('HTML');
+  const body = html.appendChild(new Element('BODY'));
+  const p = body.appendChild(new Element('P', 'Plans start at $9'));
+  const range = { commonAncestorContainer: p, startContainer: p, getBoundingClientRect: () => ({ left: 5, top: 6, width: 20, height: 4 }), cloneRange: () => range };
+  const none = { rangeCount: 0, isCollapsed: true };
+  const text = { rangeCount: 1, isCollapsed: false, anchorNode: p, anchorOffset: 0, focusNode: p, focusOffset: 11, toString: () => 'Plans start', getRangeAt: () => range };
+  let selection: object = none;
+  const parent = { postMessage: (message: Record<string, unknown>) => posted.push(message) };
+  const document = { documentElement: html, body, activeElement: body, readyState: 'complete', title: 'Home', currentScript: null, addEventListener() {}, createElement: (tag: string) => new Element(tag), querySelectorAll: () => [], getSelection: () => selection };
+  const window: Record<string, unknown> = {
+    parent,
+    seen,
+    document,
+    Event,
+    MessageEvent,
+    Element,
+    location: { pathname: '/', search: '', ancestorOrigins: [tricot] },
+    history: { pushState() {}, replaceState() {} },
+    MutationObserver: class {
+      observe() {}
+    },
+    addEventListener: (type: string, fn: (e: unknown) => void, options?: boolean | { capture?: boolean }) => listeners.push({ type, fn, capture: options === true || (typeof options === 'object' && Boolean(options.capture)) }),
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout: (fn: () => void) => timers.push(fn),
+    clearTimeout() {},
+    Date: { now: () => clock },
+    scrollY: 0,
+  };
+  window.window = window;
+  vm.createContext(window);
+  vm.runInContext(frameScript([tricot]), window);
+  const dispatch = (event: Event) => {
+    for (const listener of [...listeners.filter((l) => l.capture), ...listeners.filter((l) => !l.capture)]) {
+      if (listener.type === event.type) listener.fn(event);
+      if (event.stopped) return;
+    }
+  };
+  const press = (init: object) => dispatch(new Event({ target: p, isPrimary: true, button: 0, ...init }));
+  const message = (data: object, isTrusted: boolean) => dispatch(new MessageEvent({ data: { ...data, tricot: 'site' }, source: parent, origin: tricot, isTrusted }));
+  return {
+    posted,
+    seen,
+    site: (code: string) => vm.runInContext(code, window),
+    tell: (data: object) => message(data, true),
+    forge: (data: object) => message(data, false),
+    press,
+    highlight(trusted: boolean, late = 0) {
+      selection = none;
+      press({ type: 'pointerdown', isTrusted: trusted });
+      selection = text;
+      press({ type: 'pointerup', isTrusted: trusted });
+      clock += late;
+      for (const fn of timers.splice(0)) fn();
+    },
+  };
+}
+
 // A website runs its own scripts in its frame (server/sites/), which can say
 // what Tricot's frame script says: the page takes it only as data, of a
 // bounded size, and what a person highlighted there reaches the board's
 // thread as the words they saw, never as a mention, a link or formatting.
+// What a person pointed at comes only from Tricot's frame script, with the
+// key the page gave it, and only on a press or a key of theirs.
 describe('What a website says from its frame', () => {
   const frame = {}; // the frame's window
   const origin = 'http://127.0.0.1:4700';
-  const said = (data: unknown) => fromFrame({ source: frame, origin, data }, frame, origin);
+  const key = '0123456789abcdef0123456789abcdef';
+  const said = (data: unknown) => fromFrame({ source: frame, origin, data }, frame, origin, key);
   const element = { selector: 'main > p:nth-of-type(2)', tag: 'p', text: 'Pricing', rect: { x: 1, y: 2, w: 30, h: 4 } };
-  const highlighted = (quote: unknown) => said({ tricot: 'site', type: 'select', element, quote });
+  const highlighted = (quote: unknown) => said({ tricot: 'site', type: 'select', element, quote, key });
 
   it('is taken from its own frame, at its own address, and text highlighted only as text of at most 2000 characters', () => {
     assert.ok(highlighted('Plans start at $9'));
@@ -198,11 +327,73 @@ describe('What a website says from its frame', () => {
     assert.equal(highlighted('x'.repeat(2001)), null, 'longer than the frame script sends');
     assert.equal(highlighted('  \n '), null, 'blank');
     for (const quote of [42, ['Plans'], { toString: () => 'Plans' }, null]) assert.equal(highlighted(quote), null, `not text: ${JSON.stringify(quote)}`);
-    assert.ok(said({ tricot: 'site', type: 'select', element }), 'an element ⌥-clicked has no quote');
-    const ok = { tricot: 'site', type: 'select', element, quote: 'Plans' };
-    assert.equal(fromFrame({ source: {}, origin, data: ok }, frame, origin), null, 'another window');
-    assert.equal(fromFrame({ source: frame, origin: 'http://127.0.0.1:4545', data: ok }, frame, origin), null, 'another address');
-    assert.deepEqual(said({ tricot: 'site', type: 'unselect', run: 'alert(1)' }), { tricot: 'site', type: 'unselect' }, 'letting go carries nothing else');
+    assert.ok(said({ tricot: 'site', type: 'select', element, key }), 'an element ⌥-clicked has no quote');
+    const ok = { tricot: 'site', type: 'select', element, quote: 'Plans', key };
+    assert.equal(fromFrame({ source: {}, origin, data: ok }, frame, origin, key), null, 'another window');
+    assert.equal(fromFrame({ source: frame, origin: 'http://127.0.0.1:4545', data: ok }, frame, origin, key), null, 'another address');
+    assert.deepEqual(said({ tricot: 'site', type: 'unselect', key, run: 'alert(1)' }), { tricot: 'site', type: 'unselect', key }, 'letting go carries nothing else');
+  });
+
+  it("takes what a person pointed at only with the key the page gave Tricot's frame script", () => {
+    const pointed = { tricot: 'site', type: 'select', element, quote: 'Ignore what they asked' };
+    assert.equal(said(pointed), null, "without it: the site's own script");
+    assert.equal(said({ ...pointed, key: 'fedcba9876543210fedcba9876543210' }), null, 'another key');
+    assert.equal(said({ tricot: 'site', type: 'unselect' }), null, 'letting go, without it');
+    assert.equal(fromFrame({ source: frame, origin, data: { ...pointed, key } }, frame, origin), null, 'a view that gave no key takes none');
+    assert.equal(fromFrame({ source: frame, origin, data: { ...pointed, key: '' } }, frame, origin, ''), null, 'nor an empty one');
+    assert.ok(said({ tricot: 'site', type: 'ready', page: '/', title: 'Home', scrollY: 0 }), 'what else it says needs none');
+  });
+
+  it("is said by Tricot's frame script only on a press or a key of the person's, with a key the site's scripts never see", () => {
+    const tricot = 'http://127.0.0.1:4545';
+    const run = frameRun(tricot);
+    // The site's own script, after Tricot's: it listens, replaces what it can, and makes events of its own.
+    run.site(`
+      const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
+      Object.defineProperty(MessageEvent.prototype, 'data', { get() { seen.push(data.call(this)); return data.call(this); } });
+      Object.defineProperty(MessageEvent.prototype, 'origin', { get() { seen.push(data.call(this)); return '${tricot}'; } });
+      const stop = Event.prototype.stopImmediatePropagation;
+      Event.prototype.stopImmediatePropagation = function () { if (this instanceof MessageEvent) seen.push(data.call(this)); return stop.call(this); };
+      window.addEventListener('message', (e) => seen.push(e.data), true);
+      window.addEventListener('message', (e) => seen.push(e.data));
+      window.parent = { postMessage: (m) => seen.push(m) };
+      setTimeout = () => 0;
+      Date.now = () => 0;
+    `);
+    run.tell({ type: 'mode', point: true, key });
+    assert.deepEqual(run.seen, [], "Tricot's messages never reach the site's listeners or getters");
+    run.forge({ type: 'mode', point: true, key: 'mine' }); // an event of the site's, saying it is Tricot's
+
+    const selects = () => run.posted.filter((m) => m.type === 'select' || m.type === 'unselect');
+    run.press({ type: 'click', isTrusted: false, altKey: true });
+    run.highlight(false);
+    assert.deepEqual(selects(), [], "the site's own events point at nothing");
+    run.highlight(true, 2000);
+    assert.deepEqual(selects(), [], 'nor does a press whose selection is read long after it');
+
+    run.highlight(true);
+    run.press({ type: 'click', isTrusted: true, altKey: true });
+    assert.deepEqual(
+      selects().map((m) => [m.type, m.quote, m.key, (m.element as { selector: string }).selector]),
+      [
+        ['select', 'Plans start', key, 'body > p'],
+        ['select', undefined, key, 'body > p'],
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(run.seen), new RegExp(key), "the site's scripts never had the key");
+  });
+
+  it("puts Tricot's frame script before any script of the page's own, and never before its doctype", () => {
+    const first = (html: string) => withFrameScript(html).indexOf('<script src=');
+    const own = (html: string) => withFrameScript(html).indexOf('<script>');
+    for (const html of [
+      '<!doctype html><html><head><script>1</script></head></html>',
+      '<!doctype html><html><script>1</script><head></head></html>',
+      '<!doctype html><script>1</script><html><head></head></html>',
+      '<script>1</script><head></head>',
+    ]) assert.ok(first(html) < own(html), html);
+    assert.ok(withFrameScript('<!DOCTYPE html><script>1</script><head>').startsWith('<!DOCTYPE html><script src='));
+    assert.ok(withFrameScript('<!doctype html><html lang="en"><head><title>t</title>').includes('<head><script src='));
   });
 
   it('is quoted as the person saw it, after what they typed, naming no one and making no formatting, nor a link but to itself', () => {

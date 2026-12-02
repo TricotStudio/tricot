@@ -94,6 +94,8 @@ export type CardReaction = (commentId: string, actor: string, emoji: Emoji, remo
 export interface PlainQuestion {
   // Said under "No agent listening" in the chat bar, where the question is posted: "on Decisions it's posted as a question card".
   note?: string;
+  // What it is in a sentence, as "Pictures can't go with a question card": the bar says so of a picture pasted on it.
+  named?: string;
   post(boardId: string, actor: string, asked: { question: string; comment?: string }, posted: () => void): Promise<string | undefined>;
 }
 

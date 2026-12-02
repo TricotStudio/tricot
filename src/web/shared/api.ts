@@ -348,6 +348,8 @@ export const api = {
     const size = typeof data.width === 'number' && typeof data.height === 'number' ? { width: data.width, height: data.height } : null;
     return { assetId: data.assetId as string, size };
   },
+  // A picture uploaded to go with a message and taken back unsent: the server lets its file go unless anything names it.
+  deleteAsset: (assetId: string) => post(routes.deleteAsset)<{ deleted: boolean }>({}, { id: assetId }),
 
   // App-wide connectors: their status, a sign-in (the service's page, opened
   // in a new tab) and signing out. A connector's own calls are in its web folder.

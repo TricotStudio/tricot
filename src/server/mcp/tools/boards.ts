@@ -72,7 +72,7 @@ export function boardTools({ store, getActor, options, session, words }: ToolCon
         session.told.begin();
         const seen = session.view(board);
         const view = agentBoard(seen, getActor().name);
-        const digest = boardDigest(view, getActor().name, store.now(), session.told, session.agent(), words, session.reader, (assetId) => store.assetPath(assetId));
+        const digest = boardDigest(view, getActor().name, store.now(), session.told, session.agent(), words, session.reader, session.pictureAt);
         seeBoardComments(store, seen, getActor(), undefined, words);
         const pairing = (options.pairing?.lines(boardKey(board), getActor().name) ?? []).map((line) => `\n\n${line}`).join('');
         return text(`${digest}${pairing}${renamed}${nudge}`);

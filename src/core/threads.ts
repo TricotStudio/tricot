@@ -12,7 +12,7 @@
 // agents read threads.
 
 import { LENSES, lensAsked } from '../../hooks/tricot-lenses.mjs';
-import { answerContext, quote, threadDiscussion, type Discussion, type Shown } from './answering';
+import { answerContext, picturePaths, quote, threadDiscussion, type Discussion, type Shown } from './answering';
 import type { Reader } from './cardReading';
 import { cardOf, cardsOf, findCard, type BoardCard } from './cards';
 import { blockLabel } from './canvas';
@@ -44,15 +44,16 @@ export const TITLE_LENGTH = 100;
 const LISTED = 12;
 
 // Where an agent opens a picture a person sent with a message (ThreadMessage.images): its file's absolute path, which
-// only the server knows (store/assets.ts assetPath). This runs in the browser too, so the server hands it in.
-export type PictureAt = (assetId: string) => string;
+// only the server knows (store/assets.ts assetPath). This runs in the browser too, so the server hands it in. None for
+// an id not shaped as an upload's.
+export type PictureAt = (assetId: string) => string | undefined;
 
 // The pictures sent with a message given whole, a line each under it, for an agent to open: none without the server's
 // paths, and none for a message the agent's session (`shown`) has read already, as its text is not said again either.
-// Ask before answerContext marks the message read.
+// Ask before answerContext marks the message read. Only an id shaped as an upload's has a line (picturePaths).
 export function pictureLines(message: { id: string; images?: string[] }, pictureAt: PictureAt | undefined, shown?: Shown): string[] {
   if (!pictureAt || !message.images?.length || shown?.hasRead(message.id)) return [];
-  return message.images.map((assetId) => `  Image: ${pictureAt(assetId)}`);
+  return picturePaths(message.images, pictureAt).map((at) => `  Image: ${at}`);
 }
 
 // A thread's title, from its first message: its first sentence, without the

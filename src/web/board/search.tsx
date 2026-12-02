@@ -67,11 +67,11 @@ function hrefOf(result: SearchResult, kinds: CardKinds): string {
 
 function open(result: SearchResult, kinds: CardKinds): void {
   const { target } = result;
-  // A message is scrolled to and flashed where it is.
+  // A message is scrolled to and marked where it lands (shared/landed.ts).
   if (target.conversation) return openConversation(result.boardId, target.messageId);
   if (target.blockId) focusBlock(target.blockId);
   location.hash = hrefOf(result, kinds);
-  // A comment in a card's discussion is scrolled to and flashed there, and so is a message in its thread.
+  // A comment in a card's discussion is scrolled to and marked there, and so is a message in its thread.
   if (target.commentId && !target.pinId) showComments([target.commentId]);
   if (target.messageId) showComments([target.messageId]);
 }

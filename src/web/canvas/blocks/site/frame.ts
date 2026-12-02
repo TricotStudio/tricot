@@ -66,19 +66,35 @@ export const siteChanged = (blockId: string) => window.dispatchEvent(new CustomE
 // The address of a page of the site, in its frame: always on its own origin.
 export const pageAddress = (address: SiteAddress, page: string) => `${address.origin}${page.startsWith('/') ? page : `/${page}`}`;
 
-// Messages from one frame's window, as the frame script sends them; anything else is ignored.
-export function useFrameMessages(frame: RefObject<HTMLIFrameElement | null>, origin: string | undefined, listener: (message: FromFrame) => void): void {
+// Messages from one frame's window, as the frame script sends them; anything
+// else is ignored. What a person pointed at is taken only with the key the
+// frame was last given (`key`): a view that gives none takes none.
+export function useFrameMessages(frame: RefObject<HTMLIFrameElement | null>, origin: string | undefined, listener: (message: FromFrame) => void, key?: RefObject<string>): void {
   const latest = useRef(listener);
   latest.current = listener;
   useEffect(() => {
     if (!origin) return;
     const onMessage = (event: MessageEvent) => {
-      const message = fromFrame(event, frame.current?.contentWindow, origin);
+      const message = fromFrame(event, frame.current?.contentWindow, origin, key?.current);
       if (message) latest.current(message);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [frame, origin]);
+  }, [frame, origin, key]);
+}
+
+// A key for the frame script to say what a person pointed at with
+// (core/blocks/site/messages.ts): given with 'mode', a new one for each page
+// the frame shows. Random, as the site's scripts must not guess it.
+export function frameKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// The colour this page marks where a click lands in (--pin, shared/landed.css),
+// as its theme has it, for the frame script's outline of a pinned element:
+// the site's page has no theme of Tricot's.
+export function pinColor(at: Element | null): string | undefined {
+  return getComputedStyle(at ?? document.documentElement).getPropertyValue('--pin').trim() || undefined;
 }
 
 // What Tricot's page says to the frame script, without the mark every message carries.

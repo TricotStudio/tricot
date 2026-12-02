@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { IMAGE_TYPES } from '../../core/blocks/image/check';
+import { ASSET_ID, IMAGE_TYPES } from '../../core/blocks/image/check';
 import { routes, routeUrl } from '../../core/routes';
 import { LIMITS } from '../../core/schemas/limits';
 import { api } from '../shared/api';
@@ -11,9 +11,20 @@ import { Icon } from '../shared/components';
 // the bar as a small chip, its ✕ taking it back, while they write. The send
 // carries the assets' ids with the words (send.ts), which stay required, and
 // the message draws its pictures under its text (MessagePictures), each
-// opening the picture whole in a new tab. Only a bar whose send carries them
-// is given pictures (chatBar.tsx `pictures`): elsewhere a paste stays the
-// field's, so nothing pasted is lost unseen.
+// opening the picture whole in a new tab. A bar whose send can't carry them
+// (chatBar.tsx `noPictures`: a posted question, Home's reply to a pairing)
+// leaves a pasted or dropped picture out with a note, and shows those already
+// waiting faded until a message can carry them, so nothing pasted is lost
+// unseen.
+//
+// A picture taken back before it is sent (its ✕, an unsent message edited
+// back into the bar in its place, or one taken out while it still uploads)
+// is let go of on the server too (routes.deleteAsset), which removes its file
+// unless anything names it. Those waiting in a bar are kept for the tab
+// (sessionStorage), as what isn't sent is (conversation/outbox.ts), so a
+// reload brings them back to be sent or taken back. A tab closed with
+// pictures waiting, or reloaded while one uploads, leaves their files in the
+// data folder's assets: nothing else lets go of them.
 
 // At most this many go with one message, as the server takes.
 export const MESSAGE_PICTURES = LIMITS.messageImages;
@@ -33,9 +44,34 @@ export interface BarPictures {
   change: (update: (current: Picture[]) => Picture[]) => void;
 }
 
+// The pictures a message not sent had, as its bar holds them.
+export const picturesOf = (ids: readonly string[] | undefined): Picture[] => (ids ?? []).map((assetId) => ({ key: assetId, assetId }));
+
+// What a send carries: the ids of the pictures uploaded, in the order pasted.
+export const assetIds = (list: readonly Picture[]): string[] => list.flatMap((p) => (p.assetId ? [p.assetId] : []));
+
+export const uploading = (list: readonly Picture[]): boolean => list.some((p) => !p.assetId);
+
 // What waits in each bar, by place (the bar's board, where it is drawn and
-// its draft's key), for as long as the page is open, as its words are.
-const kept = new Map<string, Picture[]>();
+// its draft's key): the uploaded ones kept for the tab, under this key, by place.
+const WAITING = 'tricot:pictures';
+
+function waitingKept(): Map<string, Picture[]> {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(WAITING) ?? '{}');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return new Map();
+    return new Map(
+      Object.entries(saved).flatMap(([place, ids]: [string, unknown]) => {
+        const list = Array.isArray(ids) ? picturesOf(ids.filter((id): id is string => typeof id === 'string' && ASSET_ID.test(id))).slice(0, MESSAGE_PICTURES) : [];
+        return list.length ? [[place, list] as const] : [];
+      }),
+    );
+  } catch {
+    return new Map(); // no storage here (a test, a private window): kept in memory alone
+  }
+}
+
+const kept = waitingKept();
 const listeners = new Set<() => void>();
 const NONE: Picture[] = [];
 const subscribe = (listener: () => void) => {
@@ -46,6 +82,13 @@ const subscribe = (listener: () => void) => {
 function put(place: string, next: Picture[]): void {
   if (next.length) kept.set(place, next);
   else kept.delete(place);
+  try {
+    const waiting = Object.fromEntries([...kept].flatMap(([at, list]) => (assetIds(list).length ? [[at, assetIds(list)] as const] : [])));
+    if (Object.keys(waiting).length) sessionStorage.setItem(WAITING, JSON.stringify(waiting));
+    else sessionStorage.removeItem(WAITING);
+  } catch {
+    // Not kept for the tab: a reload loses them, and their files stay.
+  }
   for (const listener of listeners) listener();
 }
 
@@ -55,16 +98,31 @@ export function usePictures(place: string): BarPictures {
   return useMemo(() => ({ list, change }), [list, change]);
 }
 
-// Puts a bar's pictures in place of what it had: a message not sent, back in its bar to edit.
-export const putPictures = (place: string, list: Picture[]): void => put(place, list);
+// Pictures taken back before they were sent: the server lets each file go
+// unless anything names it. One it can't reach now stays on disk, as before.
+function takeBack(ids: readonly string[]): void {
+  for (const assetId of ids) void api.deleteAsset(assetId).catch(() => undefined);
+}
 
-// The pictures a message not sent had, as its bar holds them.
-export const picturesOf = (ids: readonly string[] | undefined): Picture[] => (ids ?? []).map((assetId) => ({ key: assetId, assetId }));
+// Puts a bar's pictures in place of what it had: a message not sent, back in
+// its bar to edit. What it had and no longer holds is taken back: an upload
+// still on its way is, as it ends (addPictures).
+export function putPictures(place: string, list: Picture[]): void {
+  const holds = new Set(assetIds(list));
+  const had = assetIds(kept.get(place) ?? NONE);
+  put(place, list);
+  takeBack(had.filter((assetId) => !holds.has(assetId)));
+}
 
-// What a send carries: the ids of the pictures uploaded, in the order pasted.
-export const assetIds = (list: readonly Picture[]): string[] => list.flatMap((p) => (p.assetId ? [p.assetId] : []));
-
-export const uploading = (list: readonly Picture[]): boolean => list.some((p) => !p.assetId);
+// Takes one picture out of a bar, and back from the server.
+function takeOut(pictures: BarPictures, key: string): void {
+  let gone: Picture | undefined;
+  pictures.change((list) => {
+    gone = list.find((p) => p.key === key);
+    return list.filter((p) => p.key !== key);
+  });
+  if (gone?.assetId) takeBack([gone.assetId]);
+}
 
 // The pictures a paste carries, when it is pictures that are meant. A copy
 // from a sheet or a document carries a picture of itself beside its words
@@ -116,7 +174,14 @@ export function addPictures(files: File[], to: BarPictures, say: (words: string 
     to.change((list) => [...list, picture]);
     void thumbnail(file).then((preview) => preview && to.change((list) => list.map((p) => (p.key === picture.key ? { ...p, preview } : p))));
     api.uploadImage(file).then(
-      ({ assetId }) => to.change((list) => list.map((p) => (p.key === picture.key ? { ...p, assetId } : p))),
+      ({ assetId }) => {
+        let waiting = false; // not taken back meanwhile: else the upload is taken back too
+        to.change((list) => {
+          waiting = list.some((p) => p.key === picture.key);
+          return waiting ? list.map((p) => (p.key === picture.key ? { ...p, assetId } : p)) : list;
+        });
+        if (!waiting) takeBack([assetId]);
+      },
       (e: unknown) => {
         let waiting = false; // not taken back meanwhile
         to.change((list) => {
@@ -146,7 +211,7 @@ export function PictureChips({ pictures }: { pictures: BarPictures }) {
             <button
               type="button"
               className="chat-picture-remove"
-              onClick={() => pictures.change((list) => list.filter((x) => x.key !== p.key))}
+              onClick={() => takeOut(pictures, p.key)}
               aria-label={`Take out picture ${i + 1}`}
               title="Take it out"
             >

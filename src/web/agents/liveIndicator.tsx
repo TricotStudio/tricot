@@ -47,9 +47,11 @@ type LiveRow = LiveThread<AgentPresence>;
 // the label opens a card of what is happening now: the coordinator, the threads
 // at work, those waiting on you, and the other agents, each with its state. An
 // agent that owns a thread is that thread's row, not an agent's. Work that is
-// done is not on the card, nor is an agent whose only work is done: Home's Work
-// keeps what is finished. The card stays open while the pointer or focus is on
-// it, so its links can be used; a click outside it or Escape closes it. What an
+// done is not on the card (Home's Work keeps what is finished), and an agent
+// whose only work is done is one of the other agents while it is still working
+// or listening, else not on it: every agent the dot can follow has a row. The
+// card stays open while the pointer or focus is on it, so its links can be
+// used; a click outside it or Escape closes it. What an
 // agent is working on, if the page says (`work`: the tasks it has in progress,
 // a part's, shared/boardViews.ts), is a line under its state; and under that,
 // right away, what the board has heard of the work it is doing now (the peek's
@@ -126,7 +128,10 @@ export function LiveIndicator({ live, agents = [], board, work }: { live: boolea
 }
 
 // What the card says when it has no row to show: no agent has been on the board
-// lately, or those here own only work that is done, which the card leaves out.
+// lately, or those here are asleep or away with only work that is done, which
+// the card leaves out. An agent working or listening always has a row
+// (core/liveAgents.ts), so the card never says no agent is at work while the
+// dot says one is.
 function emptyLine(agents: AgentPresence[], group: Live): string | undefined {
   if (agents.length === 0 && group.atWork.length === 0) return 'No agent has used this board in the last 5 minutes.';
   if (!group.lead && !group.atWork.length && !group.needsYou.length && !group.others.length) return 'No agent is at work on this board right now.';

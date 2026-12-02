@@ -527,6 +527,16 @@
   width: 10px;
   height: 10px;
 }
+/* Held where what the bar sends can't carry them (a posted question, a reply on a pin): faded, kept for a message
+   that can, each still taken out by its ✕. */
+.chat-pictures-held {
+  display: contents;
+}
+.chat-pictures-held .chat-picture img,
+.chat-pictures-held .chat-picture-blank {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
 
 /* The field: open text on the bar, whose edge shows the focus. */
 .chat-bar .mention-line {

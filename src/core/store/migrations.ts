@@ -351,6 +351,17 @@ export const MIGRATIONS: Migration[] = [
     name: 'thread closes and restarts',
     up() {},
   },
+  {
+    // 24: a person's message in a thread may carry the pictures they pasted
+    // into the chat bar with it (ThreadMessage.images: the ids of pictures
+    // uploaded to the data folder's assets), which the check of pictures in
+    // use counts (store/assets.ts). Nothing here changes: this version is so
+    // that a Tricot before it refuses a file that may hold such messages,
+    // rather than open it, show none of the pictures, and drop them when a
+    // coordinator sends the message on to another thread.
+    name: 'thread messages with pictures',
+    up() {},
+  },
 ];
 
 type Row = { board: string; owner: string; kind: string; id: string; body: string };

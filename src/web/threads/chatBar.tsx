@@ -24,7 +24,10 @@ import './chatBar.css';
 // mentions an agent or a person, / calls an agent's skill, and ^ asks for a
 // lens on that one message (^Design), which is left out of what is sent.
 // Where what it sends can carry pictures, a screenshot pasted into it, or a
-// picture dropped on it, waits beside the field until it is sent (pictures.tsx).
+// picture dropped on it, waits beside the field until it is sent (pictures.tsx);
+// where it can't (a posted question, a reply on a pin), the bar says so of one
+// pasted or dropped, and keeps those already waiting, shown held, for a message
+// that can.
 // Floating, a canvas's drawing tools sit beside it on its left (ToolsCapsule),
 // whichever view draws it: the dock's bar, or a view's own (Home's). The
 // threads button is the dock's bar's alone (Home has its own ball of yarn),
@@ -52,7 +55,7 @@ interface Props {
   threads?: ThreadsOpener;
   // What goes with what's sent, as a chip before the field: blocks selected
   // on a Sketchbook page ("2 blocks"), its ✕ letting go of them; the block a
-  // full view shows, which goes while the view is open, with no ✕; or, on a
+  // full view on such a page shows, which goes while the view is open, with no ✕; or, on a
   // board's Home, the thread the bar is aimed at (timeline.tsx), its ✕
   // putting the thread down.
   context?: { label: string; title: string; onRemove?: () => void; icon?: IconName; remove?: { label: string; title: string } };
@@ -63,32 +66,45 @@ interface Props {
   error?: string | null;
   // The pictures that go with what's sent, where the send carries them: none elsewhere, where a paste stays the field's.
   pictures?: BarPictures;
+  // What it sends when that can't carry `pictures` though the bar has them waiting ("a posted question"): a picture
+  // pasted or dropped on it is left out, which it says, and those waiting stay, shown held, for a message that can.
+  noPictures?: string;
 }
 
 export function ChatBar(props: Props) {
-  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, ownEscape = false, error, pictures } = props;
+  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, ownEscape = false, error, pictures, noPictures } = props;
   // A ^Lens alone says nothing to send.
   const said = lenses ? splitLensCommand(value, lenses.map((l) => l.name)).body : value.trim();
-  // Pictures go with words, and once they have uploaded.
-  const shown = pictures?.list.length ?? 0;
-  const waiting = Boolean(pictures && uploading(pictures.list));
+  // Pictures go with words, and once they have uploaded: those of a bar whose send carries them.
+  const going = noPictures ? undefined : pictures;
+  const shown = going?.list.length ?? 0;
+  const waiting = Boolean(going && uploading(going.list));
   const ready = Boolean(said) && !busy && !waiting;
   const [pictureError, setPictureError] = useState<string | null>(null);
+  // Those waiting where the send can't carry them are held, which the bar says until the next send.
+  const holding = Boolean(noPictures && pictures?.list.length);
+  const [heldSaid, setHeldSaid] = useState(false);
+  useEffect(() => {
+    if (!holding) setHeldSaid(false);
+  }, [holding]);
+  const heldWords = `Pictures can't go with ${noPictures}: the ones here wait for a message that can carry them.`;
   const take = (files: File[]) => {
-    if (pictures) addPictures(files, pictures, setPictureError);
+    if (noPictures) setPictureError(`Pictures can't go with ${noPictures}, so ${files.length === 1 ? 'that one was' : 'those were'} left out.`);
+    else if (pictures) addPictures(files, pictures, setPictureError);
   };
   // A pasted screenshot is the bar's; anything else pasted is the field's, as ever.
+  const hears = Boolean(pictures || noPictures);
   const onPaste = (event: ClipboardEvent<HTMLFormElement>) => {
-    const files = pictures ? pastedPictures(event.clipboardData) : [];
+    const files = hears ? pastedPictures(event.clipboardData) : [];
     if (!files.length) return;
     event.preventDefault();
     take(files);
   };
   const onDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (pictures && event.dataTransfer.types.includes('Files')) event.preventDefault();
+    if (hears && event.dataTransfer.types.includes('Files')) event.preventDefault();
   };
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
-    const files = pictures ? droppedPictures(event.dataTransfer) : [];
+    const files = hears ? droppedPictures(event.dataTransfer) : [];
     if (!files.length) return;
     event.preventDefault();
     event.stopPropagation(); // the bar's, not the canvas's under it
@@ -99,6 +115,7 @@ export function ChatBar(props: Props) {
     event.preventDefault();
     if (!ready) return;
     setPictureError(null);
+    if (holding) setHeldSaid(true);
     onSend();
   };
   // Floating, Esc lets go of the bar, keeping what's typed, and nothing else;
@@ -122,7 +139,12 @@ export function ChatBar(props: Props) {
           )}
         </span>
       )}
-      {pictures && <PictureChips pictures={pictures} />}
+      {going && <PictureChips pictures={going} />}
+      {holding && (
+        <span className="chat-pictures-held" title={heldWords}>
+          <PictureChips pictures={pictures!} />
+        </span>
+      )}
       <MentionInput
         skills
         lenses={lenses}
@@ -146,10 +168,17 @@ export function ChatBar(props: Props) {
       >
         <Icon name="arrow-up" />
       </button>
-      {(error || pictureError) && (
+      {error || pictureError ? (
         <p className="error chat-error" role="alert">
           {error ?? pictureError}
         </p>
+      ) : (
+        holding &&
+        !heldSaid && (
+          <p className="chat-error" role="status">
+            {heldWords}
+          </p>
+        )
       )}
     </form>
   );

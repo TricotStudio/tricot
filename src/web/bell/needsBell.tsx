@@ -3,7 +3,7 @@ import { approvalAction, approvalsOn, waitingWords, type Approval } from '../../
 import { answersForYou, commentsForYou, type BellAnswer, type BellComment } from '../../core/bell';
 import { clip } from '../../core/format';
 import { pageName } from '../../core/scratchPad';
-import { inConversation, threadsWaitingOn, waitingAt } from '../../core/threadList';
+import { inConversation, threadOpensOn, threadsWaitingOn, waitingAt } from '../../core/threadList';
 import { boardKey, type Actor, type Thread } from '../../core/types';
 import { showApproval, useApprovals } from '../access';
 import type { BoardHost } from '../shared/boardViews';
@@ -19,7 +19,8 @@ import { NotifySwitch } from './notifySwitch';
 // lists more, as it has decisions and tasks):
 // - work threads waiting on them, as the chat bar's Threads button counts
 //   them (core/threadList.ts threadsWaitingOn, over what this browser has
-//   seen, threads/threadsSeen.ts), each opening in the dock;
+//   seen, threads/threadsSeen.ts), each opening in the dock, a pairing
+//   session's beside the page it is about (threadOpensOn);
 // - what agents answered them in the board's conversation, as one row,
 //   "Claude answered you" (core/bell.ts answersForYou), which opens Home's
 //   conversation at the answer;
@@ -59,15 +60,20 @@ export function NeedsBell({ board, name, away }: BoardHost) {
     (item: BellComment) => {
       const { event, place } = item;
       if (event.itemId) away.markSeen(event.itemId);
-      // One in the board's conversation is read there, on Home; one in work, in its thread.
+      // One in the board's conversation is read there, on Home; one in work, in its thread, beside its page for a
+      // pairing session's (core/threadList.ts threadOpensOn).
       if (place.kind === 'pin') go.pin(board.id, place.pinId);
       else if (inConversation(place.thread)) openConversation(board.id, item.said.id);
-      else openThread(place.thread.id, place.thread, { at: item.said.id });
+      else openThread(place.thread.id, place.thread, { boardId: board.id, page: threadOpensOn(board, place.thread).page, at: item.said.id });
     },
-    [away, board.id],
+    [away, board],
   );
-  // A thread waiting on them opens at the message it waits on (core/threadList.ts waitingAt).
-  const openWaiting = useCallback((thread: Thread) => openThread(thread.id, thread, { at: waitingAt(thread, name, seen?.[thread.id])?.id }), [name, seen]);
+  // A thread waiting on them opens at the message it waits on (core/threadList.ts waitingAt), a pairing session's
+  // beside its page.
+  const openWaiting = useCallback(
+    (thread: Thread) => openThread(thread.id, thread, { boardId: board.id, page: threadOpensOn(board, thread).page, at: waitingAt(thread, name, seen?.[thread.id])?.id }),
+    [board, name, seen],
+  );
   const alerts = useMemo(
     (): Alert[] => [
       ...waiting.map((thread) => {

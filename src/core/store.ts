@@ -404,6 +404,9 @@ export class Store {
   saveAsset(data: Uint8Array): string { return this.assets.saveAsset(data); }
   assetSize(assetId: string): PixelSize | null { return this.assets.assetSize(assetId); }
   assetFile(assetId: string): { file: string; mimeType: string } { return this.assets.assetFile(assetId); }
-  // Where a picture's file is, as an absolute path, for an agent to open (a thread message's pictures): it never throws.
-  assetPath(assetId: string): string { return this.assets.assetPath(assetId); }
+  // A picture uploaded and taken back unsent: its file goes unless anything names it. Whether it is gone.
+  takeBackAsset(assetId: string): boolean { return this.assets.takeBack(assetId); }
+  // Where a picture's file is, as an absolute path, for an agent to open (a thread message's pictures): it never throws,
+  // and an id not shaped as an upload's has none.
+  assetPath(assetId: string): string | undefined { return this.assets.assetPath(assetId); }
 }

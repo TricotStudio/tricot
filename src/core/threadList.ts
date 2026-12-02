@@ -15,7 +15,7 @@
 
 import { cardOf, cardsOf } from './cards';
 import { doorName, isTabDoor, opensOn } from './doors';
-import type { BoardViewName } from './pages';
+import { linkTo, type BoardViewName } from './pages';
 import { fileLabel, fileTag, threadFile } from './fileThread';
 import { clip, samePerson } from './format';
 import { peopleIn } from './mentions';
@@ -168,9 +168,10 @@ export function threadView(thread: Pick<Thread, 'door' | 'general'>): BoardViewN
 // Sketchbook page by its id, Files, or the board context).
 export type ThreadPage = { kind: 'sketchbook'; id: string } | { kind: 'files' } | { kind: 'context' };
 
-// Where a thread opens from elsewhere (what needs the viewer, a notification, the Feed), where no conversation is
-// docked: the tab threadView says (`view`), and, for a thread whose role opens it on the page it is about (a pairing
-// session's, core/roles.ts `opensOn`), that page (`page`), which a page that knows it opens instead. `view` is what
+// Where a thread opens from elsewhere (what needs the viewer, a notification, the Feed): the tab threadView says
+// (`view`), where no conversation is docked, and, for a thread whose role opens it on the page it is about (a pairing
+// session's, core/roles.ts `opensOn`), that page (`page`), which a page that knows it goes to instead, from anywhere,
+// docked conversation or not, and opens the thread beside (web/threads/threads.tsx openThread). `view` is what
 // threadView says whatever the page, as a page open from before `page` reads it (GET /api/needs). A page deleted since
 // leaves no `page`.
 export function threadOpensOn(board: Pick<Board, 'pages'>, thread: Thread): { view: BoardViewName; page?: ThreadPage } {
@@ -180,6 +181,14 @@ export function threadOpensOn(board: Pick<Board, 'pages'>, thread: Thread): { vi
   const page = board.pages?.find((p) => p.id === thread.pageId);
   if (!page) return { view };
   return { view, page: isFilesPage(page) ? { kind: 'files' } : { kind: 'sketchbook', id: page.id } };
+}
+
+// The address of the page a thread is about (threadOpensOn `page`), as core/pages.ts links it: its Sketchbook page,
+// the project's Files, or the board context.
+export function threadPageLink(boardId: string, page: ThreadPage): string {
+  if (page.kind === 'sketchbook') return linkTo.page(boardId, page.id);
+  if (page.kind === 'files') return linkTo.files(boardId);
+  return linkTo.context(boardId);
 }
 
 // The message a thread waiting on this viewer is about, where a click on its row lands: the first they have yet to

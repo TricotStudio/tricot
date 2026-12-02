@@ -387,7 +387,8 @@ const MainConversation = memo(function MainConversation(props: {
   // strand, its card, its row in Work) has the bar aimed at it in the main pane (ThreadPane).
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useDraft(board.id, 'bar');
-  // The pictures pasted to go with an ask or a reply (pictures.tsx): not to a pairing, whose reply is a comment on its pin.
+  // The pictures pasted to go with an ask or a reply (pictures.tsx): not to a pairing, whose reply is a comment on its
+  // pin, which the bar says of one pasted, keeping those waiting, held (chatBar.tsx `noPictures`).
   const picturesHere = `${board.id}:home:bar`;
   const pictures = usePictures(picturesHere);
   const lenses = useMemo(() => lensChoices(undefined), []);
@@ -646,7 +647,8 @@ const MainConversation = memo(function MainConversation(props: {
               }
             }
             error={sendError ?? removeError}
-            pictures={aimed?.pairing ? undefined : pictures}
+            pictures={pictures}
+            noPictures={aimed?.pairing ? 'a reply on a pin' : undefined}
           />
         </div>
       )}

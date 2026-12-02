@@ -115,13 +115,22 @@ export function withSourceLines(html: string): string {
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 // The page with Tricot's frame script first in it: after <head>, else after
-// <html>, else after the doctype, else at the start. `file` is the page's
-// file in the site's folder, which the script names with an element's line.
+// <html>, else after the doctype, else at the start; never after a script of
+// the page's own, which would run before it and could take the key the frame
+// script keeps from the site's scripts (messages.ts), so a <script> written
+// before <head> or <html> puts it earlier. It never goes before the doctype,
+// which would put the page in quirks mode. `file` is the page's file in the
+// site's folder, which the script names with an element's line.
 export function withFrameScript(html: string, file?: string): string {
   const tag = `<script src="${FRAME_SCRIPT_PATH}"${file ? ` data-tricot-file="${escapeAttribute(file)}"` : ''}></script>`;
-  for (const opening of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /^\s*<!doctype[^>]*>/i]) {
+  const at = (end: number) => `${html.slice(0, end)}${tag}${html.slice(end)}`;
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  const start = doctype ? doctype[0].length : 0;
+  for (const opening of [/<head\b[^>]*>/i, /<html\b[^>]*>/i]) {
     const match = opening.exec(html);
-    if (match) return `${html.slice(0, match.index + match[0].length)}${tag}${html.slice(match.index + match[0].length)}`;
+    if (!match) continue;
+    const end = match.index + match[0].length;
+    if (!/<script\b/i.test(html.slice(start, end))) return at(end);
   }
-  return `${tag}${html}`;
+  return at(start);
 }

@@ -10,9 +10,14 @@ import type { Canvas, Pin } from '../../core/types';
 // (threads/relays.ts) opens its pin in its block's full view, joined to its
 // session with its agent (`pair`). Either opens the canvas, which may not be
 // on screen yet, so what to show waits here until a canvas that has it is
-// drawn. Asked again, it is shown again.
+// drawn, for `KEPT_MS` at most. Asked again, it is shown again.
 const FOCUS_BLOCK = 'tricot:focus-block';
+const KEPT_MS = 10_000; // what was asked waits this long for a canvas that has it, and for what shows it to be ready
 let asked: { kind: 'block' | 'pin'; id: string; at: number; pair?: string; select?: false } | null = null;
+
+// What a view that opens a pin says while it can't tell yet whether it will (the Files view's file, its text still
+// being read, so its block isn't known): the pin waits for it as long as it is kept, without using up its tries.
+export const NOT_YET = 'not yet';
 
 function ask(kind: 'block' | 'pin', id: string, options: { pair?: string; select?: boolean } = {}): void {
   asked = { kind, id, at: Date.now(), ...(options.pair && { pair: options.pair }), ...(options.select === false && { select: false as const }) };
@@ -26,15 +31,21 @@ export const openPin = (pinId: string, options: { pair?: string } = {}): void =>
 // the pin is shown in it (the Files view's file, pairing/linesAsk.tsx).
 export function askedPair(canvas: Canvas, blockId: string): string | undefined {
   const wanted = asked;
-  if (!wanted?.pair || wanted.kind !== 'pin' || Date.now() - wanted.at > 10_000) return undefined;
+  if (!wanted?.pair || wanted.kind !== 'pin' || Date.now() - wanted.at > KEPT_MS) return undefined;
   return canvas.pins.some((p) => p.id === wanted.id && p.blockId === blockId) ? wanted.pair : undefined;
 }
 
 // For a canvas: shows the block or opens the pin asked for once it is drawn
 // here. `showBlock` brings a block into view, marks it and selects it unless
 // `select` is false, `showPin` opens a pin (in its block's full view, joined to
-// the session of `pair`, when given); each says when it can't yet.
-export function useFocusBlock(canvas: Canvas, showBlock: (blockId: string, select: boolean) => boolean, showPin: (pin: Pin, pair?: string) => boolean): void {
+// the session of `pair`, when given); each says when it can't yet, tried again
+// a few times, and `showPin` when what shows it isn't ready yet (`NOT_YET`),
+// tried again while the pin is kept.
+export function useFocusBlock(
+  canvas: Canvas,
+  showBlock: (blockId: string, select: boolean) => boolean,
+  showPin: (pin: Pin, pair?: string) => boolean | typeof NOT_YET,
+): void {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const listener = () => setTick((t) => t + 1);
@@ -42,7 +53,7 @@ export function useFocusBlock(canvas: Canvas, showBlock: (blockId: string, selec
     return () => window.removeEventListener(FOCUS_BLOCK, listener);
   }, []);
   useEffect(() => {
-    if (asked && Date.now() - asked.at > 10_000) asked = null; // its canvas never came
+    if (asked && Date.now() - asked.at > KEPT_MS) asked = null; // its canvas never came
     const wanted = asked;
     if (!wanted) return;
     const here = wanted.kind === 'block' ? canvas.blocks.some((b) => b.id === wanted.id) : canvas.pins.some((p) => p.id === wanted.id);
@@ -57,7 +68,11 @@ export function useFocusBlock(canvas: Canvas, showBlock: (blockId: string, selec
     const attempt = (tries: number) => {
       timer = setTimeout(() => {
         if (asked !== wanted) return;
-        if (show() || tries === 0) asked = null;
+        const shown = show();
+        if (shown === NOT_YET) {
+          if (Date.now() - wanted.at > KEPT_MS) asked = null;
+          else attempt(tries);
+        } else if (shown || tries === 0) asked = null;
         else attempt(tries - 1);
       }, 100);
     };

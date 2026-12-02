@@ -10,7 +10,7 @@ import { splitLensCommand } from '../../core/lensCommand';
 import { boardAgents, splitQuestion } from '../../core/mentions';
 import { agentsOf, coordinatorOf, onBoardNow, whoAnswers } from '../../core/whoAnswers';
 import { STARTERS } from '../../core/requests';
-import { askedTag, inConversation, threadGroups, threadMade, threadTag } from '../../core/threadList';
+import { askedTag, inConversation, threadGroups, threadMade, threadPageLink, threadTag, type ThreadPage } from '../../core/threadList';
 import { shownTitle, threadWaiting } from '../../core/threads';
 import type { Actor, Board, MessageLens, ScratchPage, Thread, ThreadDoor, ThreadLens, ThreadMessage, ThreadRef } from '../../core/types';
 import { api } from '../shared/api';
@@ -72,17 +72,25 @@ import { draftMessage, isLocal, replyInThread, startThread as sendNewThread } fr
 // Asks the dock to open on a thread, e.g. from the notifications list, the changes feed, a
 // notification or a card made from it. Where no dock of its board is there to
 // hear it (a card's own view, Projects, another board), the board's tab opens
-// (`from`), and its dock opens on the thread there. A view that holds its own
+// (`href`), and its dock opens on the thread there. A view that holds its own
 // conversation (the board's Home, timeline.tsx) hears it in the dock's place.
-const docks: string[] = []; // the boards whose docks are on screen
+// A thread about a page, a pairing session's (core/threadList.ts threadOpensOn),
+// opens beside that page: from anywhere else, Home and the board's other tabs
+// included, the page opens and the dock opens the thread there.
+interface Hearing {
+  boardId: string;
+  dock: boolean; // the dock, which stays on screen as the board's tabs change under it (board/BoardView.tsx); else a view that holds its own conversation, which goes with its tab
+}
+const docks: Hearing[] = []; // what hears it on screen, by board
 let asked: OpenThreadDetail | null = null;
 
-// Where a board's threads open while it is on screen: the dock, or the view
-// that holds its own conversation. It opens one asked for before it was here too.
+// Where a board's threads open while it is on screen: the dock (`dock`), or the
+// view that holds its own conversation. It opens one asked for before it was here too.
 // Each one asked for lands on the message it is about (`at`, Landing).
-export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: Thread, at?: string) => void): void {
+export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: Thread, at?: string) => void, dock = false): void {
   useEffect(() => {
-    docks.push(boardId);
+    const hearing: Hearing = { boardId, dock };
+    docks.push(hearing);
     if (asked) {
       open(asked.id, asked.thread, asked.at);
       asked = null;
@@ -93,28 +101,41 @@ export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: 
     };
     window.addEventListener(OPEN_THREAD, onOpen);
     return () => {
-      docks.splice(docks.indexOf(boardId), 1);
+      docks.splice(docks.indexOf(hearing), 1);
       window.removeEventListener(OPEN_THREAD, onOpen);
     };
-  }, [open, boardId]);
+  }, [open, boardId, dock]);
 }
 
 // How a thread is opened from elsewhere: the tab of its board to go to where no dock of it is on screen (`boardId`
-// and `href`), and the message it is about (`at`), which it lands on; with none, on the newest for the viewer.
+// and `href`), the page it is about, which it opens beside wherever the person is (`page`, a pairing session's:
+// core/threadList.ts threadOpensOn), and the message it is about (`at`), which it lands on; with none, on the newest for
+// the viewer.
 export interface OpenThreadOptions {
   boardId?: string;
   href?: string;
+  page?: ThreadPage;
   at?: string;
 }
 
+// Whether the address is at a page now, whatever it asks of it (a file shown in Files, ?path=…).
+const atAddress = (address: string): boolean => location.hash.split('?')[0] === address.split('?')[0];
+
 export function openThread(threadId: string, thread?: Thread, options: OpenThreadOptions = {}): void {
-  const { boardId, href, at } = options;
-  if (!boardId || !href || docks.includes(boardId)) {
+  const { boardId, href, page, at } = options;
+  const there = boardId && page ? threadPageLink(boardId, page) : undefined;
+  const here = boardId ? docks.find((d) => d.boardId === boardId) : undefined;
+  // Its page, where the person is not on it; else, where nothing of its board is on screen to hear it, its tab.
+  const to = there && !atAddress(there) ? there : here ? undefined : (there ?? href);
+  if (!to) {
     askDockToOpen(threadId, thread, at);
     return;
   }
-  asked = { id: threadId, thread, at };
-  location.hash = href;
+  // A dock on screen stays as the page comes under it, so it opens the thread now; else what is on screen once the
+  // page is drawn opens it.
+  if (here?.dock) askDockToOpen(threadId, thread, at);
+  else asked = { id: threadId, thread, at };
+  location.hash = to;
 }
 
 // The board's conversation on its Home, at one of its messages (`at`) when
@@ -305,7 +326,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     [showThread],
   );
   const doneLanding = useCallback(() => setLanding(null), []);
-  useThreadsOpenHere(board.id, landThread);
+  useThreadsOpenHere(board.id, landThread, true);
   const thread = page === 'thread' ? (threads.find((t) => t.id === selected) ?? (started?.id === selected ? started : undefined)) : undefined;
   // Docked: a thread, New thread or the list. One deleted (or not found)
   // while open lets the bar go back to the bottom.
@@ -472,10 +493,10 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   const draftKey = through === undefined ? thread!.id : through === 'threads' ? 'new' : 'bar';
   // Floating over a Sketchbook page, the bar asks about it, of its agent if it has one.
   const overPage = !docked && door === 'threads' ? shownPage : undefined;
-  // Floating over a block's full view, it floats over the view, aimed at the block it shows (canvas/viewAim.ts).
-  // While a pairing session is open there, the words go to its agent rather than the coordinator: one of the board's,
-  // addressed to it, or a session of its own, in its thread (none until the person's first request starts one, and
-  // then the bar goes where it goes over the page).
+  // Floating over a block's full view, it floats over the view, aimed at the block it shows on a Sketchbook page
+  // (canvas/viewAim.ts). While a pairing session is open there, on any canvas, the words go to its agent rather than
+  // the coordinator: one of the board's, addressed to it, or a session of its own, in its thread (none until the
+  // person's first request starts one, and then the bar goes where it goes over the page).
   const fullView = useFullViewAim();
   const view = docked ? null : fullView;
   const pairedThread = view?.paired?.thread ? threads.find((t) => t.id === view.paired!.thread) : undefined;
@@ -483,6 +504,8 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // Blocks selected on it go with what's sent, as what the thread it starts is
   // about: agents talk it through there before they make anything. Over a full
   // view, the block it shows goes, and the selection under it stays as it is.
+  // A thread holds blocks only on a Sketchbook page (core/threadSelection.ts):
+  // over a full view on the board context, none goes, and the bar names none.
   const picked = usePageSelection(overPage?.id);
   const shownOnPage = Boolean(view && overPage?.canvas.blocks.some((b) => b.id === view.blockId));
   const selection: { blockIds: string[]; names: string[]; clear?: () => void } | null = view ? (shownOnPage ? { blockIds: [view.blockId], names: [view.name] } : null) : picked;
@@ -571,8 +594,10 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // Decisions' question bar has no lens to ask for.
   const toLens = docked && page === 'thread' ? thread?.lens : docked ? (newLens ?? undefined) : pairedThread?.lens;
   const lenses = useMemo(() => (sends === 'question' ? undefined : lensChoices(toLens)), [sends, toLens]);
-  // Pictures go where the bar replies or starts a thread: not with a plain question, nor over a block's full view.
-  const withPictures = view || (sends === 'question' && asker && !pairedWith) ? undefined : pictures;
+  // Pictures go where the bar replies or starts a thread, over a block's full view too: not with a plain question,
+  // which holds none, where the bar says so of one pasted and keeps those waiting, held (chatBar.tsx `noPictures`).
+  const plainQuestion = sends === 'question' && asker && !pairedWith ? asker : undefined;
+  const withPictures = plainQuestion ? undefined : pictures;
 
   const send = () => {
     // The ^Lens it asks for is a command, not content: it goes beside the text.
@@ -592,13 +617,14 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     // Over a full view that pairs with a session of its own, in its thread: a word there sets it back to work. Its
     // answer peeks over the bar, as an ask's does, from the first word said there while the peek stays.
     if (pairedThread) {
-      replyInThread(pairedThread, name, text, own);
+      replyInThread(pairedThread, name, text, own, images);
       carets.current.delete(draftKey);
       setDraft(draftKey, '');
+      withPictures?.change(() => []);
       setPeek((current) => (current?.id === pairedThread.id && current.since ? current : { id: pairedThread.id, shown: pairedThread, since: pairedThread.messages.map((m) => m.id) }));
       return;
     }
-    if (sends === 'question' && asker && !pairedWith) return void postQuestion(asker, text);
+    if (plainQuestion) return void postQuestion(plainQuestion, text);
     // With blocks selected on the page, the thread is about them: the
     // selection goes with the message, and lets go once it is sent. A full
     // view's block goes as one selected does, and stays.
@@ -701,7 +727,8 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
       to={pairedWith}
       ownEscape={Boolean(view)}
       error={docked ? null : error}
-      pictures={withPictures}
+      pictures={pictures}
+      noPictures={plainQuestion && (plainQuestion.named ?? 'what this bar posts')}
     />
   );
   // Over the floating bar, the list rises from its threads button. Its
@@ -752,9 +779,10 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
           thread={peekShown}
           name={name}
           onOpen={noop}
-          onEdit={(said, lens) => {
+          onEdit={(said, lens, images) => {
             setPeek(null);
             setDraft(draftKey, lens ? `^${lens.name} ${said}` : said);
+            if (images?.length) putPictures(picturesAt(draftKey), picturesOf(images)); // its pictures with it
             focusBar();
           }}
           onThread={(id) => showThread(id)}

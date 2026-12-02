@@ -17,7 +17,7 @@ import { saidMark } from '../src/core/agentTalk';
 import { childrenOf, parentOf, peersOf, peopleAbove, sentOnBy } from '../src/core/lineage';
 import { ownerNews } from '../src/core/ownerNews';
 import { whole } from '../src/core/answering';
-import { openWorkDigest, STEER_RULE, threadEventLine, threadWaiting } from '../src/core/threads';
+import { openWorkDigest, pictureLines, STEER_RULE, threadEventLine, threadWaiting } from '../src/core/threads';
 import { saidTo, stillAsks, TALK_KINDS, talkOf } from '../src/core/talkKinds';
 import { threadChat } from '../src/core/chatStream';
 import { answeringCoordinator, coordinatorOf, maySay, whoAnswers } from '../src/core/whoAnswers';
@@ -27,6 +27,7 @@ import { askedOwner, launchedAs, launchesOn, launchRole, launchRoom } from '../s
 import { CLOSE_AFTER_DELETE_MS, CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeSummaryOf, handsOut, LEAD_WORDS, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, ROLE_KINDS, roleOf, roleUrl, sessionSince, type RoleKind } from '../src/core/roles';
 import { wakes as wakesSchema } from '../src/core/schemas';
 import { CLOSE_LISTS, hearsOf } from '../src/core/wakeWire';
+import { pictureWhere } from '../src/server/mcp/session';
 import { seatTools } from '../src/server/mcp/tools/roles';
 import type { ToolContext } from '../src/server/mcp/tools/context';
 import { PAIRING_IDLE_MS, type PairingSession } from '../src/core/pairing';
@@ -37,7 +38,7 @@ import { heldBy } from '../src/server/wakes';
 import { closeTakenBack, closeWrapUp, closesWaiting, WrapUps, type WrapUp } from '../src/server/sessions';
 import { Steps, type StepInput } from '../src/server/steps';
 import { Store } from '../src/core/store';
-import { liveAgents, liveWords, reachedByAny } from '../src/core/liveAgents';
+import { liveAgents, liveState, liveWords, reachedByAny } from '../src/core/liveAgents';
 import { answeredWords, askedWhileWaiting, homeRelays, homeRows, homeSaid, ownedThreads, relayStack, relayWords, repliable, threadTone, verdictWords, type Relay } from '../src/core/homeConversation';
 import { choosable, homeStream } from '../src/cli/switcher/homeStream';
 import { homeLines, REVIEW_HINT, type Colours } from '../src/cli/switcher/homeView';
@@ -114,8 +115,15 @@ describe('Threads over MCP and REST', () => {
     // Pictures a person pasted into the chat bar: each uploaded first (routes.uploadAsset), the message carries their ids,
     // and an agent reads each as a file it can open, on a line under the message.
     const [shot, menu] = [store.saveAsset(PNG), store.saveAsset(PNG)];
-    const file = store.assetPath(shot);
+    const file = store.assetPath(shot)!;
     assert.ok(path.isAbsolute(file) && existsSync(file), file);
+    // Only an id shaped as an upload's is a file to open: no other text a message holds becomes a path, in the data
+    // folder or out of it, whatever says where pictures are.
+    for (const id of ['..', '../../lock.json', '.', '', 'notes.txt']) assert.equal(store.assetPath(id), undefined, id);
+    assert.deepEqual(pictureLines({ id: 'm', images: ['..', shot, '../x.png'] }, (id) => `/anywhere/${id}`), [`  Image: /anywhere/${shot}`]);
+    // A board on the network may have agents on other computers, which have no such file: they are told its address too.
+    assert.equal(pictureWhere(store, { allowFilePaths: true, address: 'http://127.0.0.1:4545' })(shot), file);
+    assert.equal(pictureWhere(store, { allowFilePaths: false, address: 'http://10.0.0.5:4545' })(shot), `${file} (from another computer: http://10.0.0.5:4545/api/assets/${shot}, with your Tricot token)`);
     const sinceShot = store.getBoard(boardId).seq;
     const withShot = await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'The dialog looks off', images: [shot] });
     assert.equal(withShot.status, 201);
@@ -2370,6 +2378,11 @@ describe("Home's conversation", () => {
     const finished = liveAgents([here('Claude · Docs', 'asleep')], { threads: [thread('c', 'Claude · Docs', 'done', 3)] });
     assert.deepEqual([finished.lead, finished.atWork, finished.needsYou, finished.others], [undefined, [], [], []], 'an agent whose only work is done leads nothing and is no other agent: the card says no agent is at work');
     assert.equal(liveWords(finished), '1 agent');
+    const wrapping = liveAgents([here('Claude · Docs', 'working'), here('Pi', 'listening'), here('Claude · Old', 'away')], { threads: [thread('c', 'Claude · Docs', 'done', 3), thread('e', 'Pi', 'done', 5), thread('f', 'Claude · Old', 'done', 6)] });
+    assert.deepEqual([wrapping.lead, wrapping.atWork, wrapping.needsYou, wrapping.others.map((a) => a.name)], [undefined, [], [], ['Claude · Docs', 'Pi']], 'an agent whose only work is done is another agent while it still works or listens, so the card shows what the dot follows; its done work stays off');
+    assert.equal(liveWords(wrapping), '2 agents');
+    const alone = liveAgents([here('Claude · Docs', 'working')], { threads: [thread('c', 'Claude · Docs', 'done', 3)] });
+    assert.deepEqual([alone.others.map((a) => a.name), liveState(alone), liveWords(alone)], [['Claude · Docs'], 'working', '1 agent'], 'the dot says working, and the card has its row');
     assert.equal(liveWords(live), 'Claude · listening · 2 at work');
     assert.equal(liveWords(liveAgents([claude, here('Claude · Docs', 'asleep')], { threads: [thread('c', 'Claude · Docs', 'done', 3)] })), 'Claude · listening');
     assert.equal(liveWords(liveAgents([here('Pi', 'working')], { threads: [] })), 'Pi · working', 'one agent alone, as before');

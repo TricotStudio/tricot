@@ -111,6 +111,30 @@ describe('The check of pictures in use, in a Store with no list, over rows it do
     assert.deepEqual([sent, kept, unread, lapsed].map((assetId) => onDisk(dir, assetId)), [true, true, true, false], 'only the lapsed thread held it');
   });
 
+  // A picture pasted into the chat bar uploads at once, and one taken back before it is sent goes (routes.deleteAsset,
+  // web/threads/pictures.tsx), by the same whole check: never one that a thread's message, a block, a deletion kept to
+  // restore or a row the store does not read names, and never a file that is not a picture's.
+  it('lets a picture taken back unsent go, and keeps one that anything names', async () => {
+    const { boardId, pageId } = await madeBoard();
+    const full = new Store(dir, { parts: [] });
+    full.load();
+    const [unsent, sent, shown, deleted, unread] = [31, 32, 33, 34, 35].map((n) => full.saveAsset(png(n, n)));
+    full.startThread(boardId, 'The dialog looks off', sam, null, { images: [sent] });
+    full.addBlock({ pageId }, { content: { type: 'image', assetId: shown } }, sam);
+    full.removeItem(full.addBlock({ pageId }, { content: { type: 'image', assetId: deleted } }, sam).id, sam);
+    await full.flush();
+    withItems((put) => {
+      put('ticket:aaaaaa', 'thread', 'ffffff', JSON.stringify({ id: 'ffffff', title: 'Elsewhere', messages: [{ id: 'mmmmmmmm', body: 'This one', images: [unread] }] }));
+    });
+    store = new Store(dir, { parts: [] });
+    store.load();
+    const all = [unsent, sent, shown, deleted, unread];
+    assert.deepEqual(all.map((assetId) => store!.takeBackAsset(assetId)), [true, false, false, false, false], 'whether each is gone');
+    assert.deepEqual(all.map((assetId) => onDisk(dir, assetId)), [false, true, true, true, true]);
+    for (const id of ['..', `../${DATABASE_FILE}`, 'notes.txt']) assert.throws(() => store!.takeBackAsset(id), { message: /^No image/ }, id);
+    assert.ok(existsSync(path.join(dir, DATABASE_FILE)));
+  });
+
   it('looks for more pictures than one pass holds: a board deleted with hundreds of them keeps the one a foreign row shows', async () => {
     const { boardId } = await madeBoard();
     const other = new CardStore(dir);

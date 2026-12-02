@@ -723,6 +723,14 @@ export function createApiRouter(
     res.status(201).json({ assetId, ...(size && { width: size.width, height: size.height }) });
   });
 
+  // A picture uploaded to go with a message and taken back before it was sent (the chat bar's ✕, or an unsent message
+  // edited back into the bar in its place, web/threads/pictures.tsx): its file goes, unless anything names it, by the
+  // whole check a deletion makes (Assets.removeUnusedAssets: every board in memory, every block, thread and deletion row
+  // of every board and owner, and the earlier versions). Tier A, as its upload is: the gate above.
+  on(routes.deleteAsset, (req, res) => {
+    res.json({ deleted: store.takeBackAsset(param(req, 'id')) });
+  });
+
   on(routes.asset, (req, res, next) => {
     const { file, mimeType } = store.assetFile(param(req, 'id'));
     // The default data folder is ~/.tricot, and sendFile refuses

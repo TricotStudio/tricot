@@ -7,6 +7,7 @@
 // around it only as far as the agent hasn't read it: a follow-up in a
 // discussion it is in costs a line or two, and a new session gets it once.
 
+import { ASSET_ID } from './blocks/image/check';
 import { eventCard, type BoardCard } from './cards';
 import { eventCardComment } from './conversationCards';
 import { clip, samePerson } from './format';
@@ -147,6 +148,15 @@ function speaker(author: Actor, viewer: string | undefined): string {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
+// Where each picture sent with a message is, for an agent to open (threads.ts PictureAt): only for an id shaped as an
+// upload names a picture (ASSET_ID), so no other text a row holds is ever given as a path.
+export function picturePaths(images: readonly string[] | undefined, pictureAt: (assetId: string) => string | undefined): string[] {
+  return (images ?? []).flatMap((assetId) => {
+    const at = ASSET_ID.test(assetId) ? pictureAt(assetId) : undefined;
+    return at ? [at] : [];
+  });
+}
+
 // The lines under a message an agent is to answer, for its session: the
 // card's heading if it's news to the session, then the messages before it
 // since the last one the session was shown, the latest few cut short, with a
@@ -155,7 +165,7 @@ const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 // already, nor without a session (a digest read on its own). A message listed
 // before it says where each picture sent with it is (`pictureAt`, the server's),
 // as the session counts it read and is not given it whole again.
-export function answerContext(discussion: Discussion, said: Said, viewer: string | undefined, shown: Shown | undefined, pictureAt?: (assetId: string) => string): string[] {
+export function answerContext(discussion: Discussion, said: Said, viewer: string | undefined, shown: Shown | undefined, pictureAt?: (assetId: string) => string | undefined): string[] {
   if (!shown) return [];
   if (shown.hasRead(said.id)) {
     shown.read(said.id); // a digest later in this result leaves it out too
@@ -173,7 +183,7 @@ export function answerContext(discussion: Discussion, said: Said, viewer: string
     lines.push(`  Before it${counts.length ? ` (${counts.join('; ')})` : ''}:`);
     for (const m of listed) {
       lines.push(`  - ${speaker(m.author, viewer)}: "${clip(m.body, BEFORE_CLIP)}"`);
-      if (pictureAt) for (const assetId of m.images ?? []) lines.push(`    Image: ${pictureAt(assetId)}`);
+      if (pictureAt) for (const at of picturePaths(m.images, pictureAt)) lines.push(`    Image: ${at}`);
     }
   } else if (counts.length) {
     lines.push(`  Before it: ${counts.join('; ')}.`);

@@ -41,7 +41,7 @@ import { useFocusBlock } from './focus';
 import type { KeptBlocks } from '../shared/boardViews';
 import { useBoardViews } from '../shared/boardViewsContext';
 import { useReadOnly } from '../shared/hooks';
-import { LANDED_MS } from '../shared/landed';
+import { LANDED_MS, markLanded } from '../shared/landed';
 import type { BlocksClip } from './clip';
 import { useTheme } from '../themes';
 import { CanvasContext, ownedBy, type CanvasContextValue, type CanvasOwner, type EvidenceOption, type PinDraft } from './context';
@@ -53,6 +53,7 @@ import { ARROW_HEAD, drawTools, useDrawing, useDrawKeys, useDrawTools } from './
 import { useIntake } from './intake';
 import { PanHint } from './panHint';
 import { BlockNode, FrameNode, LinkEdge, type CanvasNode, type LinkEdgeType } from './nodes';
+import { lookFor } from './pairing/piece';
 import { PinPrompt, PinThread, wordsPressed, wordsReleased } from './pins';
 import { setPageSelection } from './pageSelection';
 import { hideFullView, showFullView } from './viewAim';
@@ -207,6 +208,19 @@ function replay(set: (value: string | null) => void, value: string): void {
   requestAnimationFrame(() => requestAnimationFrame(() => set(value)));
 }
 
+// Brings what is inside a block into view in the block's own body, where that
+// scrolls (a long file's line), unless it shows there already. It leaves the
+// canvas be: the element's own scrollIntoView would scroll the canvas's pane.
+function showInBody(element: HTMLElement): void {
+  const body = element.closest<HTMLElement>('.block-body');
+  if (!body || body.scrollHeight <= body.clientHeight) return;
+  const scale = body.getBoundingClientRect().height / body.offsetHeight || 1; // the canvas's zoom
+  const box = element.getBoundingClientRect();
+  const top = (box.top - body.getBoundingClientRect().top) / scale;
+  if (top >= 0 && top + box.height / scale <= body.clientHeight) return;
+  body.scrollTop += top - body.clientHeight / 3;
+}
+
 // The prompt goes by the part being pinned. Null until the part is drawn.
 function promptPlace(root: HTMLElement, blockId: string): Place | null {
   const node = root.querySelector(`.react-flow__node[data-id="${CSS.escape(blockId)}"]`);
@@ -260,6 +274,7 @@ function CanvasSurface(props: Props) {
   const [awaited, setAwaited] = useState<string | null>(null); // a thread just started, open once its pin arrives
   const [focus, setFocus] = useState<string | null>(null); // a pin shown from a comment, highlighted a moment
   const [landed, setLanded] = useState<string | null>(null); // a block shown from elsewhere, marked a moment (shared/landed.ts)
+  const [landedPin, setLandedPin] = useState<{ id: string } | null>(null); // a pin shown from elsewhere, its chip to mark once drawn
   const transform = useStore((s) => s.transform);
   const [error, setError] = useState<string | null>(null);
   const theme = useTheme();
@@ -791,8 +806,8 @@ function CanvasSurface(props: Props) {
   // website's element, on its page), when the kind opens there, the part was
   // asked of an agent there (a request on a code block's line), or that view
   // is open already; else by its chip, out from under another block's full
-  // view, its block marked where it landed and its chip pulsing, as a
-  // comment's quote shows it, once its block is drawn. A pairing opened from
+  // view, once its block is drawn, its block and its chip marked where it
+  // landed (shared/landed.ts). A pairing opened from
   // Home (`pair`, its agent) opens in the block's full view, joined to that
   // agent's session again, where the kind has one. Opened, its replies are seen.
   const showPin = useCallback(
@@ -813,7 +828,7 @@ function CanvasSurface(props: Props) {
       bring(block.id);
       onSeeItem(pin.id);
       setOverlay(null);
-      replay(setFocus, pin.id);
+      setLandedPin({ id: pin.id });
       replay(setLanded, block.id);
       if (pin.discussion) {
         setPinDraft(null);
@@ -824,6 +839,21 @@ function CanvasSurface(props: Props) {
     [canvas, flow, bring, owner, readOnly, onSeeItem, openOverlay, overlay],
   );
   useFocusBlock(canvas, showBlock, showPin);
+  // The chip of a pin shown from elsewhere, once drawn with its thread open
+  // (which changes its classes): shown in its block's body where that scrolls,
+  // and marked where it landed, every time it is asked. The canvas brought its
+  // block into view, so the mark scrolls nothing.
+  useEffect(() => {
+    if (!landedPin) return;
+    const at = CSS.escape(landedPin.id);
+    return lookFor(
+      () => wrapper.current?.querySelector<HTMLElement>(`.react-flow__node [data-chip-pin="${at}"]`),
+      (chip) => {
+        showInBody(chip);
+        markLanded(chip, { scroll: false });
+      },
+    );
+  }, [landedPin]);
 
   // A comment from the prompt shows where it went: in the card's discussion,
   // or the board context pin's thread, opened.

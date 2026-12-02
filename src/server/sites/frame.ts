@@ -1,7 +1,8 @@
 // Tricot's frame script: what the site server puts first in each page of a
 // website it serves (inject.ts), to run inside the frame the board shows it
 // in. It does nothing until Tricot's page asks: only messages from its parent
-// window, at Tricot's own origin, are taken (acceptsMessage). Asked, it
+// window, at Tricot's own origin, are taken (acceptsMessage), and the page's
+// own scripts never hear them. Asked, it
 //   - lets people point at a part of the page while they browse it: text
 //     they highlight is said with the element that holds it, and while ⌥
 //     (Alt) is held the element under the pointer is outlined, and a click
@@ -14,6 +15,15 @@
 // Whatever else people do is the site's own: a plain click follows a link,
 // and one to another site opens in a tab of its own. It always says which
 // page is shown.
+//
+// The site's own scripts run in this window after it, and can say what it
+// says, but not what a person pointed at: it says that with the key Tricot's
+// page gave it with 'mode' (core/blocks/site/messages.ts), which they never
+// see, and only just after a press or a key the browser says was the
+// person's (isTrusted).
+// So it takes what it needs of the browser before they run (a message's
+// getters, the parent window, the clock), as they may change any of it
+// later: a getter of theirs run on Tricot's message would read the key.
 //
 // The script is these functions as written (Function.toString), so each
 // reads only its arguments, the browser's globals and the functions before
@@ -116,6 +126,16 @@ function pickable(target: Element | null): Element | null {
 function tricotFrame(config: { origins: string[] }): void {
   if (window.parent === window) return; // opened in a tab of its own: nothing to do
   const origins = config.origins;
+  // Taken before the site's scripts run, which may replace them.
+  const parentWindow = window.parent;
+  const apply = Reflect.apply;
+  const clock = Date.now;
+  const later = setTimeout;
+  const getter = (proto: object, name: string) => Object.getOwnPropertyDescriptor(proto, name)!.get!;
+  const messageData = getter(MessageEvent.prototype, 'data');
+  const messageSource = getter(MessageEvent.prototype, 'source');
+  const messageOrigin = getter(MessageEvent.prototype, 'origin');
+  const stopNow = Event.prototype.stopImmediatePropagation;
   const script = document.currentScript as HTMLScriptElement | null;
   const file = script?.dataset.tricotFile || '';
   const page = () => location.pathname + location.search; // the site is at its origin's root
@@ -125,12 +145,17 @@ function tricotFrame(config: { origins: string[] }): void {
   const framedBy = location.ancestorOrigins?.[0];
   const to = framedBy && origins.includes(framedBy) ? [framedBy] : origins;
   const send = (message: Record<string, unknown>) => {
-    for (const origin of to) window.parent.postMessage({ ...message, tricot: 'site' }, origin);
+    for (let i = 0; i < to.length; i++) parentWindow.postMessage({ ...message, tricot: 'site' }, to[i]);
   };
   const boxOf = (r: DOMRect) => ({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) });
   const rectOf = (el: Element) => boxOf(el.getBoundingClientRect());
 
   let pointing = false; // people may point at parts: highlight text, ⌥-click an element
+  let key = ''; // said with what they point at, so Tricot's page knows it is this script's
+  // What they point at is said only so soon after a press or a key of theirs.
+  const GESTURE_MS = 1000;
+  let gestureAt = -Infinity;
+  const gestured = () => clock() - gestureAt <= GESTURE_MS;
   let alt = false; // ⌥ (Alt) is held, while pointing
   let changes: EventSource | null = null;
   let pinned: PinnedElement[] = [];
@@ -150,8 +175,16 @@ function tricotFrame(config: { origins: string[] }): void {
   let hoverBox: HTMLDivElement | null = null;
   let chosenBox: HTMLDivElement | null = null;
   // A pinned element shown from elsewhere (a Needs you item, a notification),
-  // outlined in the pins' blue for a moment, as Tricot's page marks where a
-  // click lands (web/shared/landed.ts: LANDED_MS), then faded.
+  // outlined in the pins' colour for a moment, as Tricot's page marks where a
+  // click lands (web/shared/landed.ts: LANDED_MS), then faded. The colour is
+  // the one Tricot's page gives, its theme's; one the browser can't read
+  // leaves the light theme's blue.
+  const tint = (box: HTMLDivElement, color: unknown) => {
+    Object.assign(box.style, { borderColor: '#3b6fd6', background: 'rgba(59,111,214,.12)' });
+    if (typeof color !== 'string' || !color) return;
+    box.style.borderColor = color;
+    box.style.background = `color-mix(in srgb, ${color} 12%, transparent)`;
+  };
   let landedBox: HTMLDivElement | null = null;
   let landed: Element | null = null;
   let landedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -235,7 +268,8 @@ function tricotFrame(config: { origins: string[] }): void {
     document.documentElement.style.cursor = alt ? 'crosshair' : '';
     report();
   };
-  const altClick = (e: MouseEvent) => pointing && e.altKey && !e.ctrlKey && !e.metaKey;
+  // The person's own: an event the page's scripts made is the page's.
+  const altClick = (e: MouseEvent) => e.isTrusted && pointing && e.altKey && !e.ctrlKey && !e.metaKey;
   window.addEventListener(
     'keydown',
     (e) => {
@@ -297,7 +331,7 @@ function tricotFrame(config: { origins: string[] }): void {
       if (!el || ours(el)) return;
       chosen = el;
       quoted = null;
-      send({ type: 'select', element: describe(el) });
+      send({ type: 'select', element: describe(el), key });
       report();
     },
     true,
@@ -309,18 +343,19 @@ function tricotFrame(config: { origins: string[] }): void {
   // field is typing, and a press or a key that leaves the selection as it was
   // says nothing. One that lets go of the text being asked about (a press
   // elsewhere, or Escape) says so: Tricot's page closes the prompt about it if
-  // nothing is typed there, and else keeps it, by the text's place.
+  // nothing is typed there, and else keeps it, by the text's place. Only a
+  // press or a key of the person's, just now, says either.
   const selectionNow = (): unknown[] => {
     const s = document.getSelection();
     return s && s.rangeCount ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : [];
   };
   const settle = (was: unknown[]) => {
-    if (!pointing) return;
-    const now = selectionNow();
-    if (now.length === was.length && now.every((v, i) => v === was[i])) return;
+    if (!pointing || !gestured()) return;
+    const selected = selectionNow();
+    if (selected.length === was.length && selected.every((v, i) => v === was[i])) return;
     const s = document.getSelection();
     if (!s || !s.rangeCount || s.isCollapsed) {
-      if (quoted) send({ type: 'unselect' });
+      if (quoted) send({ type: 'unselect', key });
       return;
     }
     if (editable(document.activeElement)) return;
@@ -335,23 +370,24 @@ function tricotFrame(config: { origins: string[] }): void {
     if (!holder) return;
     chosen = null;
     quoted = range.cloneRange();
-    send({ type: 'select', element: { ...describe(holder), rect: boxOf(range.getBoundingClientRect()) }, quote: text.slice(0, 2000) });
+    send({ type: 'select', element: { ...describe(holder), rect: boxOf(range.getBoundingClientRect()) }, quote: text.slice(0, 2000), key });
     report();
   };
   let pressedOn: unknown[] = [];
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.isPrimary && e.button === 0) pressedOn = selectionNow();
+      if (e.isTrusted && e.isPrimary && e.button === 0) pressedOn = selectionNow();
     },
     true,
   );
   window.addEventListener(
     'pointerup',
     (e) => {
-      if (!e.isPrimary || e.button !== 0) return;
+      if (!e.isTrusted || !e.isPrimary || e.button !== 0) return;
+      gestureAt = clock();
       const was = pressedOn;
-      setTimeout(() => settle(was), 0); // the selection a press makes is the page's once it is over
+      later(() => settle(was), 0); // the selection a press makes is the page's once it is over
     },
     true,
   );
@@ -359,15 +395,18 @@ function tricotFrame(config: { origins: string[] }): void {
   window.addEventListener(
     'keydown',
     (e) => {
+      if (!e.isTrusted) return;
       if (e.key === 'Shift' && !e.repeat) keyedFrom = selectionNow();
-      else if (e.key === 'Escape' && quoted) send({ type: 'unselect' });
+      else if (e.key === 'Escape' && quoted) send({ type: 'unselect', key });
     },
     true,
   );
   window.addEventListener(
     'keyup',
     (e) => {
-      if (e.key === 'Shift') settle(keyedFrom);
+      if (!e.isTrusted || e.key !== 'Shift') return;
+      gestureAt = clock();
+      settle(keyedFrom);
     },
     true,
   );
@@ -394,11 +433,26 @@ function tricotFrame(config: { origins: string[] }): void {
   window.addEventListener('scroll', report, { capture: true, passive: true });
   window.addEventListener('resize', report);
 
-  window.addEventListener('message', (e) => {
-    if (!acceptsMessage(e, window.parent, origins)) return;
-    const m = e.data as { type: string; point?: boolean; held?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string; mark?: boolean };
+  // What Tricot's page says is this script's alone: heard before any listener
+  // of the page's (the first on capture), read with the browser's own
+  // getters, and kept from the page's listeners.
+  const heard = (e: MessageEvent) => {
+    if (!e.isTrusted) return; // made by the page's scripts, whatever it says it is
+    let message: { source: unknown; origin: string; data: unknown };
+    try {
+      message = { source: apply(messageSource, e, []), origin: apply(messageOrigin, e, []), data: apply(messageData, e, []) };
+    } catch {
+      return; // not a message
+    }
+    if (!acceptsMessage(message, parentWindow, origins)) return;
+    apply(stopNow, e, []);
+    // 'mode', which carries the key, comes with every field read of it here:
+    // one it lacked would be looked up on Object.prototype, which the page's
+    // scripts may have given a getter that reads the message.
+    const m = message.data as { type: string; point?: boolean; key?: string; held?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string; mark?: boolean; color?: string };
     if (m.type === 'mode') {
       pointing = Boolean(m.point);
+      if (typeof m.key === 'string') key = m.key;
       hoverBox ??= outline('rgba(31,35,40,.75)', 'rgba(31,35,40,.04)', true);
       chosenBox ??= outline('#d97706', 'rgba(217,119,6,.12)', false);
       if (!pointing) {
@@ -432,6 +486,7 @@ function tricotFrame(config: { origins: string[] }): void {
       if (el && m.mark) {
         // Held, then faded, over the length of the page's own mark.
         const box = (landedBox ??= outline('#3b6fd6', 'rgba(59,111,214,.12)', false));
+        tint(box, m.color);
         landed = el;
         Object.assign(box.style, { opacity: '1', transition: 'none' });
         clearTimeout(landedTimer);
@@ -449,7 +504,8 @@ function tricotFrame(config: { origins: string[] }): void {
       changes = new EventSource('/__tricot/changes');
       changes.addEventListener('change', () => send({ type: 'changed', scrollY: Math.round(window.scrollY) }));
     }
-  });
+  };
+  window.addEventListener('message', heard, true);
 
   // Which page is shown: once it is read, once it has loaded (its title may
   // come late), and as a single-page app moves.

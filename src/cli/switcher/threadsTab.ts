@@ -167,7 +167,7 @@ export interface ThreadsAccess {
   send: ThreadsSend;
   cards?: readonly ChatCard[]; // the kinds of card a message can name and link to; none: no card is linked
   relays?(board: Board, me: string): CardRelay[]; // what a part relays of its cards into Home's conversation (a card blocked); none: nothing
-  pictureAt?: (assetId: string) => string; // where a picture a person sent with a message is, to open: none, it shows by its id
+  pictureAt?: (assetId: string) => string | undefined; // where a picture a person sent with a message is, to open: none, it shows by its id
 }
 
 export interface ThreadsHost {

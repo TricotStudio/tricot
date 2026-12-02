@@ -24,7 +24,7 @@
 // canvas included) or a pin's on the board context. Each answers with the
 // comment, as it is now.
 import path from 'node:path';
-import { ASSETS_FOLDER } from '../../core/blocks/image/check';
+import { ASSET_ID, ASSETS_FOLDER } from '../../core/blocks/image/check';
 import type { CardKindName } from '../../core/pins';
 import type { Emoji } from '../../core/reactions';
 import { routes, routeUrl } from '../../core/routes';
@@ -138,6 +138,7 @@ export interface ThreadsAccessOptions {
 // asking, what can be asked of each agent, sending as the person, and where
 // the pictures sent with a message are (the store's, core/store/assets.ts).
 export function threadsAccess({ url, board, headers, me, answers, cards = [], relays, dataDir }: ThreadsAccessOptions): ThreadsAccess {
-  const pictureAt = dataDir === undefined ? undefined : (assetId: string) => path.resolve(dataDir, ASSETS_FOLDER, path.basename(assetId));
+  // Only an id shaped as an upload's is a picture's file: no other text becomes a path, in the assets folder or out of it.
+  const pictureAt = dataDir === undefined ? undefined : (assetId: string) => (ASSET_ID.test(assetId) ? path.resolve(dataDir, ASSETS_FOLDER, assetId) : undefined);
   return { me, read: threadsReader({ url, board, headers }), skills: skillsReader({ url, board, headers }), send: threadsSender(board, answers, cards), cards, ...(relays && { relays }), ...(pictureAt && { pictureAt }) };
 }

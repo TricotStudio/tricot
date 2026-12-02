@@ -95,6 +95,7 @@ export const routes = {
   restoreItem: post('/api/canvas/items/:id/restore'),
   uploadAsset: post('/api/assets'),
   asset: get('/api/assets/:id'),
+  deleteAsset: post('/api/assets/:id/delete'), // a picture uploaded to go with a message and taken back before it was sent: its file goes, unless anything names it
   siteAddress: get('/api/sites/:blockId'),
 
   // ---- pairing and live steps ---------------------------------------------------------

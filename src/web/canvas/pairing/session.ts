@@ -72,8 +72,9 @@ export interface Pairing {
   // The chip's choice (NEW_SESSION: a session of its own): the next request goes to it, and a session open moves to it.
   pick(agent: string): void;
   // A request's text as it is sent: the session open first (started now when none is, and waited for), then
-  // addressed to its agent. It throws when the session can't start, saying why. `on`: the block it is pinned on, for a
-  // piece shown outside its canvas, where the session moves first when it pairs on another of the page's.
+  // addressed to its agent. When the session can't start, the request goes all the same, addressed to the agent the
+  // chip names (else as it is), and the view's note says why. `on`: the block it is pinned on, for a piece shown
+  // outside its canvas, where the session moves first when it pairs on another of the page's.
   ask(text: string, on?: string): Promise<string>;
   // A text addressed to the agent the chip names (an @ in it still wins).
   address(text: string): string;
@@ -111,6 +112,11 @@ function keepAgent(name: string): void {
   } catch {
     // Storage unavailable: no tie is broken by it next time.
   }
+}
+
+// What the view says of a request sent without the session it was to start, or move with it: why, and that it went.
+function sentAnyway(why: string): string {
+  return `${why.trim().replace(/([^.!?])$/, '$1.')} Your request is sent all the same.`;
 }
 
 // The agent a pin's request went to: the one the person's latest request there @-mentions, of those the board knows
@@ -289,8 +295,24 @@ export function usePairing(
       const elsewhere = findMentions(text, known).some((m) => !agent || !samePerson(m.name, agent));
       if (!current.current && !starting.current && elsewhere) return text;
       const target = targetOf(choice);
-      let open = readOnly || options.asks === false ? null : (current.current ?? (await (starting.current ?? (target ? start(target, undefined, on) : null))));
-      if (open && on && apart && open.blockId !== on) open = await move(open, on);
+      let open: PairingSession | null = null;
+      if (!readOnly && options.asks !== false) {
+        // A session that can't start (an agent kind no longer here, the route failing a moment), or move with the
+        // request, doesn't hold the request back: it goes as it did before a session started with it, to the agent the
+        // chip names or the session open, else as it is, and the view says why.
+        try {
+          open = current.current ?? (await (starting.current ?? (target ? start(target, undefined, on) : null)));
+        } catch (e) {
+          setNote(sentAnyway((e as Error).message));
+        }
+        if (open && on && apart && open.blockId !== on) {
+          const was = open;
+          open = await move(was, on).catch((e: Error) => {
+            setNote(sentAnyway(`Couldn't move pairing with ${was.agent} here: ${e.message}`));
+            return current.current;
+          });
+        }
+      }
       const to = open?.agent ?? agent;
       return to ? addressTo(text, to, names) : text;
     },
@@ -323,20 +345,25 @@ export function usePairing(
   // Joining as the view opens: the session asked for, else the person's own on this page while it is at work; never
   // on a piece whose parts take no requests. A piece shown outside its canvas joins once a block is there (its own,
   // else the page's `rest`), unless its first request started a session meanwhile, and tries again for each block it
-  // shows while none is open (a pin's address opening another file, say).
+  // shows while none is open (a pin's address opening another file, say), and as the session asked for becomes known
+  // on a block it tried already (Files asks for a reply's session once the file it opens has its block, which may be
+  // `rest`'s, tried as it opened).
   const joinOn = blockId ?? rest.current;
-  const joinedOn = useRef<string | undefined>(undefined);
+  const wanted = options.join;
+  const joined = useRef<{ on?: string; join?: boolean | string }>({});
   useEffect(() => {
-    if (readOnly || options.asks === false || !joinOn || joinedOn.current === joinOn) return;
-    joinedOn.current = joinOn;
+    if (readOnly || options.asks === false || !joinOn) return;
+    const was = joined.current;
+    joined.current = { on: joinOn, join: wanted };
+    if (was.on === joinOn && (!wanted || was.join === wanted)) return; // tried here, and no other session asked for since
     if (current.current || starting.current) return;
-    const join = options.join ?? (own && before?.status === 'working');
+    const join = wanted ?? (own && before?.status === 'working');
     if (!join) return;
     const asked = typeof join === 'string' ? (before && samePerson(join, before.owner!) ? NEW_SESSION : join) : null;
     if (asked) setPicked(asked);
     const target = targetOf(asked ?? choice);
     if (target) start(target, undefined, joinOn).catch((e: Error) => setNote(e.message));
-  }, [joinOn]); // as it opens, once a block is there (a full view's is there at once, and stays)
+  }, [joinOn, wanted]); // as it opens, once a block is there (a full view's is there at once, and stays)
 
   // While a session is open: the page says it is there, and whether the person
   // did anything since; a session the server ended (idle, or from another tab)

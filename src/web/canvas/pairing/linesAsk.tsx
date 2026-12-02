@@ -42,7 +42,7 @@ import { api } from '../../shared/api';
 import { markLanded } from '../../shared/landed';
 import { type Box } from '../../shared/onTop';
 import { useCanvas } from '../context';
-import { useFocusBlock } from '../focus';
+import { NOT_YET, useFocusBlock } from '../focus';
 import { hideFullView, pairFullView, showFullView } from '../viewAim';
 import { PairAskPrompt, PairPinChip } from './ask';
 import { chipAt, focusBack, lookFor, wholePart } from './piece';
@@ -308,13 +308,16 @@ export function useLinesAsk(host: LinesHost): LinesAsk {
     if (onLines) reveal(pin);
   };
   // A pin's address (a notification, a pairing on Home): its thread, by its lines; the view's session joins the one it
-  // names (session.ts, through askedPair). Only once the file's block is there, which the pin is on. Its chip, and
-  // the first of its lines where the view draws them, are marked where it landed (shared/landed.ts), as a full view
-  // marks a part, once its thread is drawn open, which changes their classes.
+  // names (session.ts, through askedPair). Only once the file's block is there, which the pin is on: while the file
+  // shown has none, as its text is still read (a large folder's listing first), the pin waits for it (focus.ts
+  // NOT_YET), kept as long as an address is, with the session it names. Its chip, and the first of its lines where
+  // the view draws them, are marked where it landed (shared/landed.ts), as a full view marks a part, once its thread
+  // is drawn open, which changes their classes.
   const [landing, setLanding] = useState<{ id: string } | null>(null);
   const showPin = useCallback(
     (pin: Pin) => {
-      if (!block || pin.blockId !== block.id) return false;
+      if (!block) return NOT_YET;
+      if (pin.blockId !== block.id) return false;
       setThread(pin.id);
       setThreadBy(drawsLines || pin.anchor.kind === 'block' ? 'part' : 'strip');
       setChosen(null);

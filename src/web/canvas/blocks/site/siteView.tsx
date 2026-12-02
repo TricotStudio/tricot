@@ -13,7 +13,8 @@
 // to copy. The page reloads in place, where it was scrolled to, when the
 // site's files change. The frame runs sandboxed at the site server's address
 // (server/sites/), and only says where things are: what it says never types
-// into Tricot's page.
+// into Tricot's page, and what a person pointed at is taken only from
+// Tricot's frame script, with the key this view gave it (frameKey).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FromFrame, PickedElement, Rect } from '../../../../core/blocks/site/messages';
@@ -34,13 +35,14 @@ import { PairingShell, pairingReach, useEscapeSteps } from '../../pairing/shell'
 import { PinStrip, stripAnchor, type StripPin } from '../../pairing/strip';
 import { PinThread } from '../../pins';
 import type { OverlayProps } from '../kind';
-import { SANDBOX, pageAddress, pinsOnPage, siteChanged, tell, useFrameMessages, useSiteAddress } from './frame';
+import { SANDBOX, frameKey, pageAddress, pinColor, pinsOnPage, siteChanged, tell, useFrameMessages, useSiteAddress } from './frame';
 
 type SiteBlock = Extract<Block, { type: 'site' }>;
 
 const PHONE_WIDTH = 390;
 // What the frame says is believed only so far: its page runs the site's own
-// scripts too, which could say the same things.
+// scripts too, which could say the same things. What a person pointed at
+// they can't: it comes with the key only Tricot's frame script holds.
 const READY_LIMIT = { count: 12, ms: 5000 }; // pages shown, at most, so fast
 const SAVE_MS = 1500; // the page and title shown are kept on the block once they settle
 const RELOAD_MS = 1500; // a change to the files reloads the page at most so often
@@ -105,6 +107,9 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   // Since the frame last loaded: whether it was scrolled back to where it was.
   const loaded = useRef({ restored: false });
   const readies = useRef<number[]>([]);
+  // The key the frame script says what a person pointed at with: a new one
+  // for each page the frame says it shows, told it with 'mode'.
+  const pointKey = useRef(frameKey());
   const reloadedAt = useRef(0);
   const saving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(saving.current), []);
@@ -144,7 +149,7 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   const revealing = useRef<{ id: string; until: number } | null>(null);
   const reveal = (id: string, landed = false) => {
     revealing.current = { id, until: Date.now() + REVEAL_MS };
-    tell(frame.current, siteOrigin, { type: 'reveal', id, ...(landed && { mark: true as const }) });
+    tell(frame.current, siteOrigin, { type: 'reveal', id, ...(landed && { mark: true as const, color: pinColor(view.current) }) });
   };
 
   // A pin opened from elsewhere (its chip on the card, a comment about it, a
@@ -197,7 +202,8 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
           setRects({});
           setLost([]);
         }
-        tell(frame.current, siteOrigin, { type: 'mode', point: pointing });
+        pointKey.current = frameKey();
+        tell(frame.current, siteOrigin, { type: 'mode', point: pointing, key: pointKey.current });
         tell(frame.current, siteOrigin, { type: 'pins', pins: pinsOnPage(sitePins, message.page) });
         // Each page the frame moves to listens for changes; one already listening keeps its one stream.
         tell(frame.current, siteOrigin, { type: 'watch' });
@@ -257,11 +263,11 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
       }
     }
   };
-  useFrameMessages(frame, address?.origin, onMessage);
+  useFrameMessages(frame, address?.origin, onMessage, pointKey);
 
   // What the frame is told as things change here.
   useEffect(() => {
-    if (ready.current) tell(frame.current, siteOrigin, { type: 'mode', point: pointing });
+    if (ready.current) tell(frame.current, siteOrigin, { type: 'mode', point: pointing, key: pointKey.current });
     if (!pointing) closeAsk();
   }, [pointing]);
   // ⌥ (Alt) held while this page has the keys, as it does once a prompt or

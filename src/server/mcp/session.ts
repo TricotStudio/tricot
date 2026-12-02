@@ -7,7 +7,8 @@ import { shellCommand } from '../../core/connect';
 import { Shown } from '../../core/answering';
 import { cardOwning, cardsOf } from '../../core/cards';
 import { requestsDigest } from '../../core/requests';
-import { threadsDigest } from '../../core/threads';
+import { routes, routeUrl } from '../../core/routes';
+import { threadsDigest, type PictureAt } from '../../core/threads';
 import { mentionsDigest } from '../../core/mentions';
 import { partAsks } from '../../core/parts';
 import { clip, samePerson } from '../../core/format';
@@ -321,6 +322,20 @@ export interface Session {
   // Its connection closed: a `tricot listen` of its ends, and a Codex
   // Tricot wakes is let go of.
   close(): void;
+  // Where a picture a person sent with a message is, for the line under it that the agent opens it from (pictureWhere).
+  readonly pictureAt: PictureAt;
+}
+
+// Where a picture a person sent with a message is, for the line under it that an agent opens it from (core/threads.ts
+// pictureLines): its file's absolute path, on the computer Tricot runs on. A board on the network (where agents send no
+// file paths, app.ts) may have agents on other computers, which have no such file: the line also gives the picture's
+// address on the board, which they fetch with the token they connect with. A board on this computer alone says the path.
+export function pictureWhere(store: Store, options: Pick<McpOptions, 'allowFilePaths' | 'address'>): PictureAt {
+  return (assetId) => {
+    const file = store.assetPath(assetId);
+    if (!file || options.allowFilePaths || !options.address) return file;
+    return `${file} (from another computer: ${options.address}${routeUrl(routes.asset, { id: assetId })}, with your Tricot token)`;
+  };
 }
 
 export function createSession(store: Store, getActor: () => Actor, options: McpOptions, connection: Connection = { clientName: () => undefined }): Session {
@@ -387,7 +402,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // nothing came, or nothing for it, and the ready work to hand out before
   // waiting again. What the session was told in full isn't told again (core/answering.ts).
   // Where a picture a person sent with a message is, for the line under it that an agent opens it from.
-  const pictureAt = (assetId: string) => store.assetPath(assetId);
+  const pictureAt = pictureWhere(store, options);
 
   function updates(board: Board, since: number, waited?: Waited): string {
     const read = readable(board, visibleEvents(board, since));
@@ -739,5 +754,5 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     listener.close();
     queued?.close();
   };
-  return { told, skillsReported: false, view: sessionView, updates, agent, listen, handle: (tool, args, extra) => steered(() => handle(tool, args, extra)), woken: Boolean(connection.woken), reader, close };
+  return { told, skillsReported: false, view: sessionView, updates, agent, listen, handle: (tool, args, extra) => steered(() => handle(tool, args, extra)), woken: Boolean(connection.woken), reader, close, pictureAt };
 }

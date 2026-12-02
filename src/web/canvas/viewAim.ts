@@ -2,13 +2,18 @@ import { useSyncExternalStore } from 'react';
 import type { IconName } from '../shared/components';
 
 // A block's full view aims the chat bar, which floats over it while it is
-// open, at the block it shows, as blocks selected on a Sketchbook page do
-// (pageSelection.tsx): what is typed there goes with that block. While a
-// pairing session is open in the view (pairing/session.ts: the person's first
-// request there starts it), the bar's words go to its agent rather than the
-// coordinator: one of the board's, addressed to it by name, or a session of
-// its own, in its thread. Until then, the bar goes where it goes over the
-// page.
+// open, at the block it shows, on a Sketchbook page, as blocks selected there
+// do (pageSelection.tsx): what is typed there starts a thread about that
+// block. A thread holds blocks only as a selection on a page (Thread.blockIds,
+// core/threadSelection.ts: the server refuses them without one, agents read
+// them as the page's, and what they make is grouped beside them there), so
+// over a full view on the board context the bar starts its thread as it does
+// over that canvas, the block not with it; a card's canvas, on its own page,
+// has no floating bar. While a pairing session is open in the view
+// (pairing/session.ts: the person's first request there starts it), on any
+// canvas, the bar's words go to its agent rather than the coordinator: one of
+// the board's, addressed to it by name, or a session of its own, in its
+// thread. Until then, the bar goes where it goes over the page.
 //
 // The canvas says which block its full view shows (CanvasView), the pairing
 // in it whom it pairs with; the chat bar (threads/threads.tsx) reads both.

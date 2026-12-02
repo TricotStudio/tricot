@@ -30,7 +30,7 @@ const lensCommandGuide = () =>
     ...LENSES.filter((lens) => lens.brief).map((lens) => `^${lens.name}: ${lens.brief}`),
   ].join('\n');
 
-export function threadTools({ store, getActor, words, options, session: { told, view } }: ToolContext): Tool[] {
+export function threadTools({ store, getActor, words, options, session: { told, view, pictureAt } }: ToolContext): Tool[] {
   return [
     defineTool({
       name: 'get_thread',
@@ -56,7 +56,7 @@ export function threadTools({ store, getActor, words, options, session: { told, 
         const thread = seen.threads!.find((item) => item.id === found.thread.id)!;
         told.readAll(threadAsRead(seen, thread, getActor().name, words));
         const shown = agentBoard(seen, getActor().name);
-        return text(threadDetail(shown, shown.threads!.find((item) => item.id === thread.id)!, getActor().name, words, (assetId) => store.assetPath(assetId)));
+        return text(threadDetail(shown, shown.threads!.find((item) => item.id === thread.id)!, getActor().name, words, pictureAt));
       },
     }),
 

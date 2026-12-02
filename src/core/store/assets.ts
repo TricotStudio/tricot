@@ -8,6 +8,7 @@ import { ASSET_ID, ASSETS_FOLDER, IMAGE_TYPES, type ImageExt, checkImage } from 
 import { type PixelSize, imageDimensions } from '../blocks/image/image';
 import { findKind } from '../blocks/registry';
 import type { Deletion, Kept } from '../deletions';
+import { clip } from '../format';
 import { canvasesOf } from '../pins';
 import type { Block, BlockVersion, Board, Canvas, Thread } from '../types';
 
@@ -64,16 +65,26 @@ export class Assets {
   // (a part's cards) holds none of that list's canvases, so a
   // last look at the stored rows of every board and owner says which pictures
   // they still name. A backup holds only the database, so a file removed
-  // while a row names it cannot be recovered.
-  removeUnusedAssets(assetIds: string[]): void {
+  // while a row names it cannot be recovered. Says which it removed.
+  removeUnusedAssets(assetIds: string[]): string[] {
     const used = new Set(this.repo.allBoards().flatMap((board) => this.shownOn(board)));
     const unused = [...new Set(assetIds)].filter((assetId) => !used.has(assetId) && ASSET_ID.test(assetId) && !this.repo.versionShows(assetId));
     const stored = unused.length ? this.namedByRows(unused) : new Set<string>();
-    for (const assetId of unused) {
-      if (stored.has(assetId)) continue;
+    const removed = unused.filter((assetId) => !stored.has(assetId));
+    for (const assetId of removed) {
       rmSync(path.join(this.assetDir, assetId), { force: true });
       this.assetSizes.delete(assetId);
     }
+    return removed;
+  }
+
+  // A picture uploaded and taken back before it went anywhere (one pasted into the chat bar and taken out of it unsent,
+  // web/threads/pictures.tsx): its file goes by the same check as any picture let go of, so one that a block, a thread,
+  // a deletion or an earlier version names, on any board and in any row, stays. Whether its file is gone now; an id that
+  // no upload names is not found.
+  takeBack(assetId: string): boolean {
+    if (!ASSET_ID.test(assetId)) throw new BoardError(`No image "${clip(assetId, 40)}".`, 'not_found');
+    return this.removeUnusedAssets([assetId]).includes(assetId);
   }
 
   // Which of these pictures a stored row names, on any board, of any owner. Every row of a kind that can show a picture
@@ -132,9 +143,10 @@ export class Assets {
   }
 
   // Where an asset's file is, as an absolute path, for an agent to open: asked of an id the store holds, so it never
-  // looks at the disk, and never throws.
-  assetPath(assetId: string): string {
-    return path.resolve(this.assetDir, path.basename(assetId));
+  // looks at the disk, and never throws. Only an id shaped as saveAsset names a picture has one: no other text becomes a
+  // path, in the assets folder or out of it ('..').
+  assetPath(assetId: string): string | undefined {
+    return ASSET_ID.test(assetId) ? path.resolve(this.assetDir, assetId) : undefined;
   }
 
   private get assetDir(): string {
