@@ -109,7 +109,7 @@ export async function runSwitcher({ agents, key, live, tricot, wakeHolder }: Swi
     helper,
     ...(feed && { live: feed }),
     ...(wakes && { wakes, ...(wakeHolder && { wakeHolder }) }),
-    ...(live && tricot && { tricot: { ...tricot, url: live.url, ...(answers && { answers, threads: threadsAccess({ cards: edition.cards, ...(edition.relays && { relays: edition.relays }), url: live.url, board: live.board, headers, me: tricot.actor, answers }) }) } }),
+    ...(live && tricot && { tricot: { ...tricot, url: live.url, ...(answers && { answers, threads: threadsAccess({ cards: edition.cards, ...(edition.relays && { relays: edition.relays }), url: live.url, board: live.board, headers, me: tricot.actor, answers, dataDir: live.dataDir }) }) } }),
     terminal: {
       input: stdin,
       write: (text) => void stdout.write(text),

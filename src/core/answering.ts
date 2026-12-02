@@ -21,6 +21,7 @@ export interface Said {
   paired?: object; // the line a pairing session left on the card (core/pairing.ts): news, asking nobody
   mentions?: string[]; // who it @-mentions (mentions.ts)
   lens?: MessageLens; // a person's ^Lens on it alone
+  images?: string[]; // a thread message's pictures a person sent with it (ThreadMessage.images)
   held?: number; // an agent's mention the loop guard holds (agentTalk.ts)
   reactions?: Reaction[]; // 👍, 👎 or 👀 left on it (reactions.ts)
   said?: SaidAs; // a thread's message marked as one agent's word to another (agentTalk.ts)
@@ -151,8 +152,10 @@ const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 // since the last one the session was shown, the latest few cut short, with a
 // count of the rest, so it knows nothing is missing. The message and what
 // they show are the session's from then on. None for a message it has read
-// already, nor without a session (a digest read on its own).
-export function answerContext(discussion: Discussion, said: Said, viewer: string | undefined, shown: Shown | undefined): string[] {
+// already, nor without a session (a digest read on its own). A message listed
+// before it says where each picture sent with it is (`pictureAt`, the server's),
+// as the session counts it read and is not given it whole again.
+export function answerContext(discussion: Discussion, said: Said, viewer: string | undefined, shown: Shown | undefined, pictureAt?: (assetId: string) => string): string[] {
   if (!shown) return [];
   if (shown.hasRead(said.id)) {
     shown.read(said.id); // a digest later in this result leaves it out too
@@ -168,7 +171,10 @@ export function answerContext(discussion: Discussion, said: Said, viewer: string
   const counts = [seen && `${count(seen, discussion.noun)} you've seen`, older && `${older} older in ${discussion.read}`].filter(Boolean);
   if (listed.length) {
     lines.push(`  Before it${counts.length ? ` (${counts.join('; ')})` : ''}:`);
-    for (const m of listed) lines.push(`  - ${speaker(m.author, viewer)}: "${clip(m.body, BEFORE_CLIP)}"`);
+    for (const m of listed) {
+      lines.push(`  - ${speaker(m.author, viewer)}: "${clip(m.body, BEFORE_CLIP)}"`);
+      if (pictureAt) for (const assetId of m.images ?? []) lines.push(`    Image: ${pictureAt(assetId)}`);
+    }
   } else if (counts.length) {
     lines.push(`  Before it: ${counts.join('; ')}.`);
   }

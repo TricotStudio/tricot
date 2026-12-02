@@ -443,6 +443,91 @@
   }
 }
 
+/* The pictures that go with what's sent (pictures.tsx): small thumbnails
+   before the field, each with its ✕ at the corner, dimmed with a turning
+   ring while it uploads. */
+.chat-pictures {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.chat-picture {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  animation: chat-context-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.chat-picture img,
+.chat-picture-blank {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.chat-picture-blank {
+  box-sizing: border-box;
+}
+.chat-picture.is-uploading img {
+  opacity: 0.4;
+}
+.chat-picture.is-uploading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-picture.is-uploading::after {
+    animation: chat-picture-turn 0.8s linear infinite;
+  }
+}
+@keyframes chat-picture-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.chat-picture-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 0 0 2px var(--surface);
+  opacity: 0.8;
+  cursor: pointer;
+  transition: opacity 0.12s;
+}
+.chat-picture:hover .chat-picture-remove,
+.chat-picture-remove:hover {
+  opacity: 1;
+}
+.chat-picture-remove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.chat-picture-remove .icon {
+  width: 10px;
+  height: 10px;
+}
+
 /* The field: open text on the bar, whose edge shows the focus. */
 .chat-bar .mention-line {
   align-self: stretch;

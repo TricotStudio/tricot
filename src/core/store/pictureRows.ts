@@ -2,14 +2,16 @@ import type { Database, Statement } from './sqlite';
 
 // Reads the stored rows that can name a picture, for the check of which picture files are still in use (assets.ts).
 //
-// A picture is named by a block (a row of kind `block`) or by a deletion that kept one (a row of kind `deletion`, in its
-// kept block or its kept versions), and a block's earlier versions are rows of `block_versions`, which has a column and
-// an index for the picture (versionTables.ts). Which rows a store reads depends on the lists it has registered, and a
+// A picture is named by a block (a row of kind `block`), by a thread whose messages a person sent it with (a row of kind
+// `thread`), or by a deletion that kept one (a row of kind `deletion`, in its kept block, its kept versions or its kept
+// thread), and a block's earlier versions are rows of `block_versions`, which has a column and an index for the picture
+// (versionTables.ts). Which rows a store reads depends on the lists it has registered, and a
 // picture only a row it does not read shows (a decision's or a task's canvas, in a store without a part's lists) must still
 // keep its file. So this reads rows whatever the registry is, every owner of every board, and never writes one.
 //
 // It never parses a row: it hands over their text, and the caller reads the few that name a picture. A row is chosen by
-// its kind alone, not by what it holds, since which kinds of block show a picture is the block kinds' to say.
+// its kind alone, not by what it holds, since which kinds of block show a picture is the block kinds' to say, and any
+// thread's message may hold one.
 
 export interface PictureRow {
   kind: string;
@@ -17,7 +19,7 @@ export interface PictureRow {
 }
 
 // The kinds of row of `items` that can name a picture.
-const PICTURE_KINDS = "'block', 'deletion'";
+const PICTURE_KINDS = "'block', 'thread', 'deletion'";
 
 export class PictureRows {
   private readonly cache = new Map<string, Statement>();

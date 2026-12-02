@@ -4,14 +4,14 @@ import { BoardError } from './errors';
 import type { PictureRow } from './pictureRows';
 import type { BoardRepository } from './repository';
 import { randomId } from './validate';
-import { IMAGE_TYPES, type ImageExt, checkImage } from '../blocks/image/check';
+import { ASSET_ID, ASSETS_FOLDER, IMAGE_TYPES, type ImageExt, checkImage } from '../blocks/image/check';
 import { type PixelSize, imageDimensions } from '../blocks/image/image';
 import { findKind } from '../blocks/registry';
 import type { Deletion, Kept } from '../deletions';
 import { canvasesOf } from '../pins';
-import type { Block, BlockVersion, Board, Canvas } from '../types';
+import type { Block, BlockVersion, Board, Canvas, Thread } from '../types';
 
-// The files of pictures on image blocks, in the data folder's assets.
+// The files of pictures on image blocks, and of those people send with a thread's message, in the data folder's assets.
 export class Assets {
   private readonly assetSizes = new Map<string, PixelSize | null>(); // asset id -> its picture's size; assets never change
 
@@ -91,12 +91,12 @@ export class Assets {
     return named;
   }
 
-  // The pictures a board shows or keeps in memory: on its canvases, and in
-  // what was deleted from it that can be restored. Its earlier versions are in
-  // a table of their own.
+  // The pictures a board shows or keeps in memory: on its canvases, in its
+  // threads' messages, and in what was deleted from it that can be restored.
+  // Its earlier versions are in a table of their own.
   private shownOn(board: Board): string[] {
     const kept = (board.deleted ?? []).flatMap((d) => (d.kept ? [d.kept] : []));
-    return [...picturesOf(canvasesOf(board).flatMap(({ canvas }) => canvas.blocks)), ...keptPictures(kept)];
+    return [...picturesOf(canvasesOf(board).flatMap(({ canvas }) => canvas.blocks)), ...(board.threads ?? []).flatMap(sentIn), ...keptPictures(kept)];
   }
 
   // Every picture a board uses, for a board about to be deleted: remove it
@@ -126,14 +126,23 @@ export class Assets {
     return { file, mimeType: IMAGE_TYPES[match[1] as ImageExt] };
   }
 
+  // Whether an asset is a picture saved here: one an upload made, whose file is there.
+  hasAsset(assetId: string): boolean {
+    return ASSET_ID.test(assetId) && existsSync(path.join(this.assetDir, assetId));
+  }
+
+  // Where an asset's file is, as an absolute path, for an agent to open: asked of an id the store holds, so it never
+  // looks at the disk, and never throws.
+  assetPath(assetId: string): string {
+    return path.resolve(this.assetDir, path.basename(assetId));
+  }
+
   private get assetDir(): string {
-    return path.join(this.dataDir, 'assets');
+    return path.join(this.dataDir, ASSETS_FOLDER);
   }
 }
 
-const EXTENSIONS = 'png|jpg|gif|webp';
-const ASSET_ID = new RegExp(`^[a-z2-9]{12}\\.(${EXTENSIONS})$`); // as saveAsset names them
-const ASSET_DOT_EXT = new RegExp(`\\.(?:${EXTENSIONS})`, 'g'); // where a name like that ends, which is quick to find in text
+const ASSET_DOT_EXT = new RegExp(`\\.(?:${Object.keys(IMAGE_TYPES).join('|')})`, 'g'); // where a name like saveAsset's ends, which is quick to find in text
 
 // The names like a picture's in a row's text: twelve letters before each extension.
 function assetNamesIn(text: string): string[] {
@@ -148,14 +157,21 @@ function assetNamesIn(text: string): string[] {
 // The pictures blocks or earlier versions of blocks show.
 const picturesOf = (shown: readonly (Block | BlockVersion)[]): string[] => shown.flatMap((one) => findKind(one.type)?.assets?.(one) ?? []);
 
-// The pictures of what deletions kept to restore: a removed block, and versions deleted from one.
-const keptPictures = (kept: readonly Kept[]): string[] => picturesOf([...kept.flatMap((k) => (k.block ? [k.block] : [])), ...kept.flatMap((k) => k.versions ?? [])]);
+// The pictures people sent with a thread's messages.
+const sentIn = (thread: Pick<Thread, 'messages'>): string[] => (thread.messages ?? []).flatMap((message) => message.images ?? []);
 
-// The pictures a stored row of a block or a deletion names, or none if it cannot be read.
+// The pictures of what deletions kept to restore: a removed block, versions deleted from one, and a deleted thread's messages.
+const keptPictures = (kept: readonly Kept[]): string[] => [
+  ...picturesOf([...kept.flatMap((k) => (k.block ? [k.block] : [])), ...kept.flatMap((k) => k.versions ?? [])]),
+  ...kept.flatMap((k) => (k.thread ? sentIn(k.thread) : [])),
+];
+
+// The pictures a stored row of a block, a thread or a deletion names, or none if it cannot be read.
 function rowPictures({ kind, body }: PictureRow): string[] | undefined {
   try {
-    const item = JSON.parse(body) as Block | Deletion;
-    return kind === 'deletion' ? keptPictures((item as Deletion).kept ? [(item as Deletion).kept!] : []) : picturesOf([item as Block]);
+    const item = JSON.parse(body) as Block | Thread | Deletion;
+    if (kind === 'deletion') return keptPictures((item as Deletion).kept ? [(item as Deletion).kept!] : []);
+    return kind === 'thread' ? sentIn(item as Thread) : picturesOf([item as Block]);
   } catch {
     return undefined;
   }

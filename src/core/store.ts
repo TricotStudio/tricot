@@ -147,7 +147,7 @@ export class Store {
       cards.replace(parts.cardKindsOver(modulesOf));
     };
     this.pins = new Pins(this.repo, this.people, cards);
-    this.threads = new Threads(this.repo, this.people, this.canvases, this.pins);
+    this.threads = new Threads(this.repo, this.people, this.canvases, this.pins, this.assets);
     this.pairings = new Pairings(this.repo, cards, this.threads);
     this.reactions = new Reactions(this.repo);
     this.deletions = new Deletions(this.repo, this.assets);
@@ -290,7 +290,8 @@ export class Store {
   startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, start?: ThreadStart): Thread { return this.threads.startThread(boardId, body, actor, lens, start); }
   askInGeneral(boardId: string, text: string, actor: Actor): Thread { return this.threads.askInGeneral(boardId, text, actor); }
   setThreadLens(threadId: string, lens: LensInput | null, actor: Actor): Thread { return this.threads.setThreadLens(threadId, lens, actor); }
-  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens); }
+  // `images`: the pictures a person sends with it, as uploads saved them (saveAsset).
+  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, images?: string[]): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens, { images }); }
   // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer, close or restart to its owner (core/agentTalk.ts).
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread { return this.threads.postMarked(threadId, body, actor, marked); }
   // The owner a coordinator's plain reply speaks to when it is a steer in all but name, to keep it as one (reply_in_thread).
@@ -346,7 +347,7 @@ export class Store {
   }
   // A thread started in Files about the file open there, on its block on the Files canvas:
   // made, or brought up to the file, only once the thread can start (core/fileThread.ts), so one that can't leaves no block behind.
-  startThreadOnFile(boardId: string, body: string, actor: Actor, lens: LensInput | null | undefined, code: FileBlockCode, start: Pick<ThreadStart, 'door' | 'messageLens'> = {}): Thread {
+  startThreadOnFile(boardId: string, body: string, actor: Actor, lens: LensInput | null | undefined, code: FileBlockCode, start: Pick<ThreadStart, 'door' | 'messageLens' | 'images'> = {}): Thread {
     const make = () => {
       const { block, pageId } = this.syncFileBlock(boardId, code, actor);
       return { block, page: this.repo.getPage(pageId).page };
@@ -403,4 +404,6 @@ export class Store {
   saveAsset(data: Uint8Array): string { return this.assets.saveAsset(data); }
   assetSize(assetId: string): PixelSize | null { return this.assets.assetSize(assetId); }
   assetFile(assetId: string): { file: string; mimeType: string } { return this.assets.assetFile(assetId); }
+  // Where a picture's file is, as an absolute path, for an agent to open (a thread message's pictures): it never throws.
+  assetPath(assetId: string): string { return this.assets.assetPath(assetId); }
 }

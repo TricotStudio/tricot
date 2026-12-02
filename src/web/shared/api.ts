@@ -264,9 +264,11 @@ export const api = {
   // `messageLens`: the lens the message asks for with ^Name, on it alone: the thread's own is `lens`.
   // `pageId`: from the chat bar over a Sketchbook page; `blockIds`: with these blocks selected there, which it is about.
   // `file`: from the chat bar in Files, over the project file open there (its path from the project folder): the thread starts on its block.
-  startThread: (boardId: string, actor: string, body: string, lens?: ThreadLens, door?: ThreadDoor, messageLens?: MessageLens, pageId?: string, blockIds?: string[], file?: string) =>
-    post(routes.startThread)<Thread>({ actor, body, lens, door, messageLens, pageId, blockIds, file }, { boardId }),
-  postToThread: (id: string, actor: string, body: string, messageLens?: MessageLens) => post(routes.postToThread)<Thread>({ actor, body, messageLens }, { threadId: id }),
+  // `images`: the pictures pasted to go with the message, as the asset ids uploadImage gave, in the order pasted; sent only when there are some.
+  startThread: (boardId: string, actor: string, body: string, lens?: ThreadLens, door?: ThreadDoor, messageLens?: MessageLens, pageId?: string, blockIds?: string[], file?: string, images?: string[]) =>
+    post(routes.startThread)<Thread>({ actor, body, lens, door, messageLens, pageId, blockIds, file, ...(images?.length && { images }) }, { boardId }),
+  postToThread: (id: string, actor: string, body: string, messageLens?: MessageLens, images?: string[]) =>
+    post(routes.postToThread)<Thread>({ actor, body, messageLens, ...(images?.length && { images }) }, { threadId: id }),
   // A preset's name, or one's own with a brief; null for General.
   setThreadLens: (id: string, actor: string, lens: ThreadLens | null) => post(routes.setThreadLens)<Thread>({ actor, lens }, { threadId: id }),
   // A verdict on work waiting for the viewer's review (core/roles.ts): `approve` (Looks good, commit it) or `changes`

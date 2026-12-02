@@ -16,6 +16,7 @@ import { removeScratch } from './platform';
 // whichever lists are registered.
 
 const sam: Actor = { kind: 'human', name: 'Sam' };
+const DAY = 24 * 60 * 60 * 1000;
 
 // A PNG's header: enough for the store to accept it as a picture.
 function png(width: number, height: number): Uint8Array {
@@ -79,6 +80,35 @@ describe('The check of pictures in use, in a Store with no list, over rows it do
     assert.ok(onDisk(dir, readable), 'a block of a canvas the store does not read');
     assert.ok(!onDisk(dir, unnamed), "a note that only mentions a file's name does not show it, so this is a check that the rows are read");
     assert.ok(boardId);
+  });
+
+  // The pictures people send with a thread's message (ThreadMessage.images) are in use while a thread holds them: one the
+  // store reads, a thread a deletion keeps to restore, and a thread row it does not read, whose row is read as a thread's
+  // and not as a block's, which would name none. A deleted thread that lapses lets its own go.
+  it("keeps the pictures people sent in a thread, and lets a lapsed deleted thread's go", async () => {
+    const { boardId, pageId } = await madeBoard();
+    const full = new Store(dir, { parts: [] });
+    full.load();
+    const [sent, kept, unread, lapsed] = [21, 22, 23, 24].map((n) => full.saveAsset(png(n, n)));
+    for (const assetId of [sent, kept, unread, lapsed]) full.addBlock({ pageId }, { content: { type: 'image', assetId } }, sam);
+    const dialog = full.startThread(boardId, 'The dialog looks off', sam, null, { images: [sent] });
+    full.removeItem(full.startThread(boardId, 'The menu too', sam, null, { images: [kept] }).id, sam);
+    await full.flush();
+    withItems((put) => {
+      put('ticket:aaaaaa', 'thread', 'ffffff', JSON.stringify({ id: 'ffffff', title: 'Elsewhere', messages: [{ id: 'mmmmmmmm', body: 'This one', images: [unread] }] }));
+    });
+    store = new Store(dir, { parts: [] });
+    store.load();
+    const lapse = store.removeItem(store.startThread(boardId, 'And the footer', sam, null, { images: [lapsed] }).id, sam);
+    store.deletePage(pageId, sam);
+    await store.flush();
+    assert.deepEqual([sent, kept, unread, lapsed].filter((assetId) => !onDisk(dir, assetId)), [], "the page's pictures that a thread holds stay");
+
+    lapse.at = new Date(Date.now() - 31 * DAY).toISOString();
+    store.postToThread(dialog.id, 'Any news?', sam);
+    await store.flush();
+    assert.ok(!store.getBoard(boardId).deleted!.includes(lapse), 'pruned on save');
+    assert.deepEqual([sent, kept, unread, lapsed].map((assetId) => onDisk(dir, assetId)), [true, true, true, false], 'only the lapsed thread held it');
   });
 
   it('looks for more pictures than one pass holds: a board deleted with hundreds of them keeps the one a foreign row shows', async () => {

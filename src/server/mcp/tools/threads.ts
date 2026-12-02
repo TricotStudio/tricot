@@ -56,7 +56,7 @@ export function threadTools({ store, getActor, words, options, session: { told, 
         const thread = seen.threads!.find((item) => item.id === found.thread.id)!;
         told.readAll(threadAsRead(seen, thread, getActor().name, words));
         const shown = agentBoard(seen, getActor().name);
-        return text(threadDetail(shown, shown.threads!.find((item) => item.id === thread.id)!, getActor().name, words));
+        return text(threadDetail(shown, shown.threads!.find((item) => item.id === thread.id)!, getActor().name, words, (assetId) => store.assetPath(assetId)));
       },
     }),
 

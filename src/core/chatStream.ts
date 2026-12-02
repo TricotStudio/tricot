@@ -13,7 +13,7 @@
 
 import { saidMark } from './agentTalk';
 import type { CardKindName } from './pins';
-import { shownTitle } from './threads';
+import { shownTitle, type PictureAt } from './threads';
 import type { Actor, Reaction, Thread, ThreadMessage } from './types';
 
 // A pinned part, by its pin and the part as it read when pinned, as a
@@ -62,16 +62,24 @@ export interface ChatItem {
   reactions?: Reaction[];
   place: ChatPlace;
   said?: string; // a marked message's words, as its head says them (saidWords)
+  images?: string[]; // the pictures a person sent with it (ThreadMessage.images): where each one's file is (sentPictures)
+}
+
+// Where the pictures sent with a message are, as the reader of the chat gives them (`pictureAt`, the terminal: from its
+// data folder), else by their asset ids. None for none.
+export function sentPictures(message: Pick<ThreadMessage, 'images'>, pictureAt?: PictureAt): string[] | undefined {
+  return message.images?.length ? message.images.map((assetId) => pictureAt?.(assetId) ?? assetId) : undefined;
 }
 
 // A thread's messages as items, oldest first: what the chat shows of a thread picked.
-export function threadChat(thread: Thread): ChatItem[] {
+export function threadChat(thread: Thread, pictureAt?: PictureAt): ChatItem[] {
   const lens = thread.lens && thread.lens.name !== 'General' ? thread.lens.name : undefined;
   const place: ChatPlace = { kind: 'thread', id: thread.id, title: shownTitle(thread), ...(lens && { lens }) };
   const lastPerson = thread.messages.findLastIndex((m) => m.author.kind === 'human');
   return thread.messages.map((message, i) => {
     const said = saidWords(message, i < lastPerson, thread.owner);
-    return { key: `thread:${thread.id}:${message.id}`, id: message.id, author: message.author, body: message.body, at: message.at, ...(message.reactions?.length && { reactions: message.reactions }), place, ...(said && { said }) };
+    const images = sentPictures(message, pictureAt);
+    return { key: `thread:${thread.id}:${message.id}`, id: message.id, author: message.author, body: message.body, at: message.at, ...(message.reactions?.length && { reactions: message.reactions }), place, ...(said && { said }), ...(images && { images }) };
   });
 }
 

@@ -18,6 +18,7 @@ import { go, linkTo, replaceAddress, type BoardRoute } from '../shared/pages';
 import { ChatBar, threadsButtonOnScreen } from './chatBar';
 import { replyingTo } from './chatDoor';
 import { lensChoices, messageLensOf } from './lensChoices';
+import { assetIds, picturesOf, putPictures, usePictures } from './pictures';
 import { RelayCard, RelayStack, toneOf } from './relayCard';
 import { useRelays, type Relay } from './relays';
 import { ReviewBar, waitingReview } from './review';
@@ -372,6 +373,9 @@ const MainConversation = memo(function MainConversation(props: {
   // strand, its card, its row in Work) has the bar aimed at it in the main pane (ThreadPane).
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useDraft(board.id, 'bar');
+  // The pictures pasted to go with an ask or a reply (pictures.tsx): not to a pairing, whose reply is a comment on its pin.
+  const picturesHere = `${board.id}:home:bar`;
+  const pictures = usePictures(picturesHere);
   const lenses = useMemo(() => lensChoices(undefined), []);
   // Reply on a relay aims the bar at its thread for one message: sending, Esc or the chip's ✕ lets go, and so
   // does its question being answered anywhere else.
@@ -411,31 +415,35 @@ const MainConversation = memo(function MainConversation(props: {
       atFoot.current = true;
       return;
     }
+    const images = assetIds(pictures.list);
     if (aimed?.thread) {
-      replyInThread(aimed.thread, name, text, asked ? messageLensOf(asked, aimed.thread.lens) : undefined);
+      replyInThread(aimed.thread, name, text, asked ? messageLensOf(asked, aimed.thread.lens) : undefined, images);
       setDraft('');
+      pictures.change(() => []);
       setAim(null);
       atFoot.current = true;
       return;
     }
     const own = asked ? messageLensOf(asked, undefined) : undefined;
-    const sending = startThread({ boardId: board.id, name, names, text, door: 'threads', lens: null, own }, (made) => {
+    const sending = startThread({ boardId: board.id, name, names, text, door: 'threads', lens: null, own, images }, (made) => {
       markSeen(made);
       setLocals((was) => was.map((t) => (t.id === sending.local.id ? made : t)));
     });
     setLocals((was) => [...was, sending.local]);
     setDraft('');
+    pictures.change(() => []);
     atFoot.current = true;
   };
-  // One not sent goes back into the bar to be changed, its ^Lens with it.
+  // One not sent goes back into the bar to be changed, its ^Lens and its pictures with it.
   const editUnsent = useCallback(
-    (body: string, lens?: { name: string }) => {
+    (body: string, lens?: { name: string }, images?: string[]) => {
       const sending = new Set(outbox.get().map((o) => o.place));
       setLocals((was) => was.filter((t) => !isLocal(t) || sending.has(`thread:${t.id}`)));
       setDraft(lens ? `^${lens.name} ${body}` : body);
+      if (images?.length) putPictures(picturesHere, picturesOf(images));
       field.current?.focus();
     },
-    [setDraft],
+    [setDraft, picturesHere],
   );
   // Made as a view switch takes away a floating bar that showed its threads button, whose ball folds into the bar below
   // as this one fades in at the top of the yarn and the whole yarn draws down from it: the same yarn arriving
@@ -624,6 +632,7 @@ const MainConversation = memo(function MainConversation(props: {
               }
             }
             error={sendError ?? removeError}
+            pictures={aimed?.pairing ? undefined : pictures}
           />
         </div>
       )}
@@ -712,14 +721,17 @@ function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeIt
   }, [thread.id, lastId, markSeen, onSeeItem]); // once per message seen
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useDraft(board.id, thread.id);
+  const picturesHere = `${board.id}:home:${thread.id}`;
+  const pictures = usePictures(picturesHere);
   const lenses = useMemo(() => lensChoices(thread.lens), [thread.lens]);
   const [error, setError] = useState<string | null>(null);
   const send = () => {
     const { body: text, lens: asked } = splitLensCommand(draft.trim(), lenses.map((l) => l.name));
     if (!text) return;
     setError(null);
-    replyInThread(thread, name, text, asked ? messageLensOf(asked, thread.lens) : undefined);
+    replyInThread(thread, name, text, asked ? messageLensOf(asked, thread.lens) : undefined, assetIds(pictures.list));
     setDraft('');
+    pictures.change(() => []);
   };
   const setLens = (lens: ThreadLens | null) => {
     setError(null);
@@ -743,11 +755,12 @@ function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeIt
   // What the thread's messages are drawn with stays the same as the bar is typed in, so they are not drawn again
   // (Conversation): only the bar is.
   const edit = useCallback(
-    (body: string, lens?: { name: string }) => {
+    (body: string, lens?: { name: string }, images?: string[]) => {
       setDraft(lens ? `^${lens.name} ${body}` : body);
+      if (images?.length) putPictures(picturesHere, picturesOf(images));
       field.current?.focus();
     },
-    [setDraft],
+    [setDraft, picturesHere],
   );
   const openThread = useCallback((id: string) => go.timeline(board.id, id), [board.id]);
   // The yarn: the conversation's, drawn against the thread's messages, its own strand leading (yarn.tsx), in the
@@ -818,6 +831,7 @@ function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeIt
             field={field}
             lenses={lenses}
             error={error ?? removeError}
+            pictures={pictures}
           />
         </div>
       )}

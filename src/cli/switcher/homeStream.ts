@@ -17,7 +17,7 @@
 // to.
 import { cardOf } from '../../core/cards';
 import { samePerson } from '../../core/format';
-import type { ChatItem, ChatPlace, NumberedPlace } from '../../core/chatStream';
+import { sentPictures, type ChatItem, type ChatPlace, type NumberedPlace } from '../../core/chatStream';
 import {
   askedWhileWaiting,
   homeRelays,
@@ -38,7 +38,7 @@ import {
 } from '../../core/homeConversation';
 import { inConversation } from '../../core/roles';
 import { askedTag } from '../../core/threadList';
-import { shownTitle } from '../../core/threads';
+import { shownTitle, type PictureAt } from '../../core/threads';
 import type { Board, Thread } from '../../core/types';
 
 // What an item of Home's conversation is, beyond its message.
@@ -71,6 +71,7 @@ export interface HomeInput {
   now: number;
   cards?: readonly CardRelay[]; // what a part relays of its cards
   link?: (card: { kind: string; id: string }) => string | undefined; // a part's card's page on the board
+  pictureAt?: PictureAt; // where a picture a person sent with a message is: its file, from the terminal's data folder
 }
 
 export interface HomeStream {
@@ -101,7 +102,7 @@ function relayPlace(board: Board, relay: Relay): ChatPlace | undefined {
 const relaySig = (relay: Relay, stacked: boolean): string =>
   JSON.stringify([relay.kind, relay.tone, relay.needsYou, relay.answer, relay.title, relay.label, relay.body, relay.by, relay.earlier, stacked]);
 
-export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], link }: HomeInput): HomeStream {
+export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], link, pictureAt }: HomeInput): HomeStream {
   const conversation = (board.threads ?? []).filter(inConversation);
   const owned = ownedThreads(board);
   const said = homeSaid(board, conversation, owned, (thread) => thread.messages, (message) => message, (message) => message);
@@ -144,6 +145,7 @@ export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], 
     } else {
       const { thread, message, first, inWork, sentOn, taken } = row.said;
       const tag = first ? askedTag(thread, board) : undefined;
+      const images = sentPictures(message, pictureAt);
       push({
         key: `thread:${thread.id}:${message.id}`,
         id: message.id,
@@ -151,6 +153,7 @@ export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], 
         body: message.body,
         at: message.at,
         ...(message.reactions?.length && { reactions: message.reactions }),
+        ...(images && { images }),
         place: placeOf(thread),
         home: { kind: 'said', ...(tag && { tag }), inWork },
         sig: `${tag ?? ''}\u0000${inWork}`,

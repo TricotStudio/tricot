@@ -29,7 +29,7 @@ interface Props {
   after: Pick<ThreadMessage, 'author' | 'said'>[]; // what came after it in the same discussion
   onItsWay?: 'sending' | 'failed';
   outgoing?: Outgoing;
-  onEdit?: (body: string, lens?: MessageLens) => void; // a message not sent goes back to the reply box, with the lens it asked for
+  onEdit?: (body: string, lens?: MessageLens, images?: string[]) => void; // a message not sent goes back to the reply box, with the lens it asked for and its pictures
   onConnect?: () => void; // before the connect panel opens: e.g. the threads panel closes
   children?: ReactNode; // the message's reactions
 }
@@ -96,7 +96,7 @@ export function MessageFoot({ board, where, said, after, onItsWay, outgoing, onE
             className="delivery-action"
             onClick={() => {
               outbox.remove(outgoing.key);
-              onEdit(outgoing.body, outgoing.lens);
+              onEdit(outgoing.body, outgoing.lens, outgoing.images);
             }}
           >
             Edit

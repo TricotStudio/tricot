@@ -167,6 +167,7 @@ export interface ThreadsAccess {
   send: ThreadsSend;
   cards?: readonly ChatCard[]; // the kinds of card a message can name and link to; none: no card is linked
   relays?(board: Board, me: string): CardRelay[]; // what a part relays of its cards into Home's conversation (a card blocked); none: nothing
+  pictureAt?: (assetId: string) => string; // where a picture a person sent with a message is, to open: none, it shows by its id
 }
 
 export interface ThreadsHost {
@@ -589,7 +590,7 @@ export class ThreadsTab {
     const now = this.host.now();
     const key = () => [presence.map((p) => `${p.name}\u0001${p.state}`).join('\u0002'), this.visit.since, this.visit.arrived, this.asked.size, new Date(now).toDateString()].join('\u0000');
     if (this.streamOf?.board === board && this.streamOf.key === key()) return this.streamOf.home;
-    const home = homeStream({ board, me: access.me, onBoard: presence, asked: this.asked, visit: this.visit, now, cards: access.relays?.(board, access.me) ?? [], link: (card) => this.cardPage(board, card) });
+    const home = homeStream({ board, me: access.me, onBoard: presence, asked: this.asked, visit: this.visit, now, cards: access.relays?.(board, access.me) ?? [], link: (card) => this.cardPage(board, card), pictureAt: access.pictureAt });
     // A question relayed while its thread waits on a person is remembered, so it stays once the thread moves on.
     for (const id of home.waiting) this.asked.add(id);
     for (const id of this.asked) if (this.asked.size > ASKED_KEPT) this.asked.delete(id);
@@ -610,7 +611,7 @@ export class ThreadsTab {
   private shown(): StreamItem[] {
     const picked = this.pickedThread();
     if (!picked) return this.stream();
-    if (this.shownOf?.thread !== picked) this.shownOf = { thread: picked, items: threadChat(picked) };
+    if (this.shownOf?.thread !== picked) this.shownOf = { thread: picked, items: threadChat(picked, this.host.access?.pictureAt) };
     return this.shownOf.items;
   }
 

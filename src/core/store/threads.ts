@@ -1,3 +1,4 @@
+import type { Assets } from './assets';
 import type { Canvases } from './canvases';
 import { BoardError } from './errors';
 import type { EventQuery } from './eventTables';
@@ -28,8 +29,9 @@ import { type Actor, type Block, type Board, type Group, type MessageLens, type 
 // (pageId), with blocks selected there (blockIds: it is about them), or
 // in Files, about the file open there (`file`: the path its block is
 // named by, and how to make or bring up the block, which is done once the
-// thread can start and no sooner); and the lens its first message asks for in
-// a ^Name of its own (messageLens), which is not the thread's.
+// thread can start and no sooner); the lens its first message asks for in
+// a ^Name of its own (messageLens), which is not the thread's; and the
+// pictures a person sent with it (images: asset ids an upload saved).
 export interface ThreadStart {
   general?: boolean;
   door?: ThreadDoor;
@@ -37,6 +39,7 @@ export interface ThreadStart {
   blockIds?: string[];
   file?: { named: string; make: () => { page: ScratchPage; block: Block } };
   messageLens?: LensInput | null;
+  images?: string[];
   // One a coordinator sends work to (routeToThread): its title, and the agent
   // that owns it, where its work stands and which agent Tricot starts as it,
   // and the topics of its work (core/topics.ts), as topicsOf keeps them; and
@@ -86,12 +89,15 @@ export interface Marked {
 // coordinator's word that it sent a message on (`routed`), a person's message
 // a coordinator moved here from the thread it was asked in (`movedFrom`), one
 // agent's word to another, marked (`marked`), or the summary a coordinator
-// closes the work with (`closing`, closeThread).
+// closes the work with (`closing`, closeThread); and the pictures sent with it
+// (`images`: asset ids an upload saved), a person's own, or theirs carried
+// where a coordinator moves or hands on their message.
 export interface PostedAs {
   routed?: { sent: NonNullable<ThreadMessage['sent']>; summary: string };
   movedFrom?: string;
   marked?: Marked;
   closing?: true;
+  images?: string[];
 }
 
 // Whether a thread holds nothing but the person's message sent on, as one the chat bar starts does until it is
@@ -177,7 +183,19 @@ export class Threads {
     private readonly people: People,
     private readonly canvases: Canvases,
     private readonly pins: Pins,
+    private readonly assets: Assets,
   ) {}
+
+  // The pictures sent with a message (ThreadMessage.images), as it keeps them: each a picture an upload saved here
+  // (POST /api/assets), once, in the order given, and no more than a message holds. None for none.
+  private picturesSent(images: readonly string[] | undefined): string[] | undefined {
+    if (!images?.length) return undefined;
+    const sent = [...new Set(images)];
+    if (sent.length > LIMITS.messageImages) throw new BoardError(`A message can carry at most ${LIMITS.messageImages} pictures.`);
+    const missing = sent.find((assetId) => !this.assets.hasAsset(assetId));
+    if (missing !== undefined) throw new BoardError(`No picture "${clip(missing, 40)}" was uploaded here: upload it, then send the message with the id that gave back.`);
+    return sent;
+  }
 
   // `general` starts the board's General thread (askInGeneral), titled so;
   // `door`, one a person started from a tab's chat bar, aimed at what that
@@ -194,10 +212,11 @@ export class Threads {
   // file, or its lens's, where that is one, else the one seen last; one that
   // @-mentions another agent, or goes to an agent that coordinates nothing, is
   // no coordinator's.
-  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, title, owner: given, topics, said }: ThreadStart = {}): Thread {
+  startThread(boardId: string, body: string, actor: Actor, lens?: LensInput | null, { general = false, door, pageId, blockIds, file, messageLens, images, title, owner: given, topics, said }: ThreadStart = {}): Thread {
     const board = this.repo.getBoard(boardId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
+    const pictures = this.picturesSent(images);
     if (file && (pageId !== undefined || blockIds?.length)) throw new BoardError("A thread about a file is started on the file alone: leave out the page and the blocks.");
     const over = pageId === undefined ? undefined : board.pages?.find((p) => p.id === pageId);
     if (pageId !== undefined && !over) throw new BoardError(`No Sketchbook page "${pageId}" on ${board.title}.`, 'not_found');
@@ -239,7 +258,7 @@ export class Threads {
       startedBy: actor,
       startedAt: now,
       updatedAt: now,
-      messages: [{ id: randomId(8), author: actor, body: text, at: now, ...(own ? { lens: own } : {}), ...(mentions.length ? { mentions } : {}), ...(skill ? { skill } : {}), ...(said && { said }) }],
+      messages: [{ id: randomId(8), author: actor, body: text, at: now, ...(own ? { lens: own } : {}), ...(mentions.length ? { mentions } : {}), ...(pictures && { images: pictures }), ...(skill ? { skill } : {}), ...(said && { said }) }],
     };
     const first = thread.messages[0];
     board.threads = [...(board.threads ?? []), thread];
@@ -367,10 +386,11 @@ export class Threads {
   // `movedFrom`: a person's message a coordinator moved here, from the thread it was asked in.
   // `marked`: one agent's word to another (postMarked), which @-mentions that agent first, or a coordinator's hand-off
   // of a person's words to the owner (routeToThread), which reads as the plain message it was but for its mark.
-  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing }: PostedAs = {}): Thread {
+  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing, images }: PostedAs = {}): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
+    const pictures = this.picturesSent(images);
     const own = actor.kind === 'human' ? this.messageLensOf(thread.lens, messageLens) : undefined;
     const named = refs.map((raw) => this.threadRefOf(board, raw));
     const now = new Date().toISOString();
@@ -417,6 +437,7 @@ export class Threads {
       at: now,
       ...(own ? { lens: own } : {}),
       ...(mentions.length ? { mentions } : {}),
+      ...(pictures && { images: pictures }),
       ...(skill ? { skill } : {}),
       ...(via ? { via } : {}),
       ...(shown.length ? { refs: shown } : {}),
@@ -551,6 +572,8 @@ export class Threads {
     const went = before && board.threads?.find((t) => t.id === before.sent!.threadId);
     if (went) throw new BoardError(`That message was sent on already, to thread "${clip(went.title, 60)}" [thread id: ${went.id}].`);
     const topics = topicsOf(target.topics);
+    // The pictures the person sent with it go on with it, those still saved.
+    const images = message.images?.filter((assetId) => this.assets.hasAsset(assetId));
     const quoted = clip(message.body, QUOTED).split('\n').map((line) => `> ${line}`).join('\n');
     const asked = `${message.author.name} asked in "${clip(from.title, 60)}":\n\n${quoted}`;
     // Sent on to another agent that owns the work, it is the coordinator's hand-off, marked so (core/talkKinds.ts send);
@@ -564,7 +587,7 @@ export class Threads {
       const kept = withTopics(to, topics);
       if (kept) to.topics = kept;
       if (alone(from, messageId, actor)) {
-        this.postToThread(to.id, message.body, message.author, [], undefined, { movedFrom: from.id });
+        this.postToThread(to.id, message.body, message.author, [], undefined, { movedFrom: from.id, images });
         board.threads = board.threads!.filter((t) => t !== from);
         this.repo.unindexThread(from.id);
         this.repo.record(board, actor, 'thread_routed', `moved ${message.author.name}'s message from thread "${clip(from.title, 60)}", which held nothing else, into thread "${clip(to.title, 60)}"`, { item: to.id });
@@ -573,11 +596,11 @@ export class Threads {
       // A follow-up sets its work back to work, as the person's own message would; one waiting for review stays there.
       if (to.status && to.status !== 'working' && to.status !== 'in-review') to.status = 'working';
       const said = handOff(to.owner);
-      this.postToThread(to.id, asked, actor, [], undefined, said ? { marked: { said } } : {});
+      this.postToThread(to.id, asked, actor, [], undefined, { ...(said && { marked: { said } }), images });
     } else {
       const brief = optional(target.brief);
       const said = handOff(target.owner);
-      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch }, topics, ...(said && { said }) });
+      to = this.startThread(board.id, brief ? `${asked}\n\n${brief}` : asked, actor, undefined, { title: target.title, owner: { name: target.owner, status: 'working', launch: target.launch }, topics, images, ...(said && { said }) });
       started = true;
     }
     const summary = `sent ${message.author.name}'s message in thread "${clip(from.title, 60)}" on to thread "${clip(to.title, 60)}"`;

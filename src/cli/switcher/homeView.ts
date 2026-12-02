@@ -152,7 +152,7 @@ export function homeLines(item: StreamItem, { width, me, sending, selected, look
   if (home.kind === 'said') {
     const mine = item.author.kind === 'human' && samePerson(item.author.name, me);
     const head: Part[] = [mark, [mine ? 'You' : safe(item.author.name), BOLD], ...(item.author.kind === 'agent' ? ([['  agent', DIM]] as Part[]) : []), ...(home.tag ? ([[` · ${safe(home.tag)}`, DIM]] as Part[]) : []), [` · ${sending ? 'sending…' : clock(item.at)}`, DIM]];
-    lines.push(cutParts(head, room), ...messageRows(item.body, item.reactions, width, me, card));
+    lines.push(cutParts(head, room), ...messageRows(item.body, item.reactions, width, me, card, item.images));
     return lines;
   }
   if (home.kind === 'sent') {

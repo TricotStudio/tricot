@@ -19,6 +19,7 @@ export interface Outgoing {
   place: string; // the discussion it goes to: "task:<id>", "decision:<id>", "thread:<id>"
   body: string;
   lens?: MessageLens; // the lens a thread message asked for (^Name), on it alone
+  images?: string[]; // the pictures a thread message carries, as asset ids (threads/pictures.tsx), back in its bar with Edit
   at: string; // when it was sent
   known: string[]; // the ids in that discussion when it was sent: its own is none of them
   state: 'sending' | 'sent' | 'failed';
@@ -82,8 +83,18 @@ class Outbox {
   // The key a message on the board was drawn under while it was being sent.
   keyOf = (id: string): string | undefined => this.keys.get(id);
 
-  send(place: string, body: string, known: string[], post: Post, lens?: MessageLens, again?: Again): Outgoing {
-    const outgoing: Outgoing = { key: `out-${Date.now().toString(36)}-${this.next++}`, place, body, ...(lens && { lens }), at: new Date().toISOString(), known, state: 'sending', ...(again && { again }) };
+  send(place: string, body: string, known: string[], post: Post, lens?: MessageLens, again?: Again, images?: string[]): Outgoing {
+    const outgoing: Outgoing = {
+      key: `out-${Date.now().toString(36)}-${this.next++}`,
+      place,
+      body,
+      ...(lens && { lens }),
+      ...(images?.length && { images }),
+      at: new Date().toISOString(),
+      known,
+      state: 'sending',
+      ...(again && { again }),
+    };
     this.posts.set(outgoing.key, post);
     this.update([...this.items, outgoing]);
     this.attempt(outgoing.key);

@@ -433,6 +433,44 @@
 .thread-message.is-unsent .thread-bubble {
   box-shadow: inset 0 0 0 1px var(--danger);
 }
+
+/* The pictures a person sent with a message (pictures.tsx), under its text, in
+   their bubble or in the prose: thumbnails of one height that keep their
+   shape, so one that loads moves nothing below it, each opening the picture
+   whole. */
+.message-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.message-picture {
+  display: block;
+  max-width: 100%;
+  line-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.12s;
+}
+.thread-prose .message-picture {
+  background: var(--surface-2);
+}
+.message-picture:hover {
+  border-color: var(--border-strong);
+}
+.message-picture:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.message-picture img {
+  display: block;
+  width: auto;
+  max-width: min(260px, 100%);
+  height: 128px;
+  object-fit: contain;
+}
 .thread-message-meta {
   display: flex;
   flex-wrap: wrap;

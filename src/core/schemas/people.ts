@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ASSET_ID } from '../blocks/image/check';
 import { createContent, patchFields, pinParts } from '../blocks/people';
 import { APPROVAL_REASON_LIMIT, APPROVAL_SESSION_ITEM, APPROVAL_SESSION_ITEMS, MAX_QUESTION_ANSWER, MAX_QUESTION_TEXT, MAX_QUESTIONS, approvalHarnesses } from '../approvals';
 import { doors } from '../doors';
@@ -56,6 +57,11 @@ const lens = lensInput.nullable();
 // The lens a person asked for on one message (^Name): the same fields, and no
 // agent (it is never routed). Absent, or null, asks for none.
 const messageLens = lensInput.omit({ agent: true }).nullable().optional();
+// The pictures a person sends with a message: the id POST /api/assets gave back for each, in the order pasted (the Store
+// refuses one no upload saved).
+const images = sized(z.string().regex(ASSET_ID, { error: 'Send a picture by the id its upload gave back.' }), {
+  max: [LIMITS.messageImages, `A message can carry at most ${LIMITS.messageImages} pictures.`],
+}).optional();
 
 export const people = {
   createBoard: z.object({ ...by, title: fields.boardTitle, goal: fields.goal.optional(), folder: fields.folder.optional() }),
@@ -88,13 +94,14 @@ export const people = {
   // A 👍, 👎 or 👀 on a comment or thread message, or taking one's own back.
   react: reactionInput.extend(by),
   message: z.object({ ...by, body: fields.message }), // in a thread's General ask
-  // A message in a thread, with the lens it asks for on this message alone, if any (core/lensCommand.ts).
-  threadMessage: z.object({ ...by, body: fields.message, messageLens }),
+  // A message in a thread, with the lens it asks for on this message alone, if any (core/lensCommand.ts), and the pictures sent with it.
+  threadMessage: z.object({ ...by, body: fields.message, messageLens, images }),
   // `door`: the tab whose chat bar it was started from, or the threads list (core/doors.ts);
   // `messageLens`: the lens its first message asks for, which is not the thread's own (`lens`);
   // `pageId`: the Sketchbook page whose chat bar it was started from;
   // `blockIds`: the blocks selected there, which it is about (core/threadSelection.ts);
-  // `file`: the project file open in Files, whose block it is about (core/fileThread.ts), by its path from the project folder.
+  // `file`: the project file open in Files, whose block it is about (core/fileThread.ts), by its path from the project folder;
+  // `images`: the pictures sent with its first message.
   startThread: z.object({
     ...by,
     body: fields.message,
@@ -104,6 +111,7 @@ export const people = {
     pageId: z.string().optional(),
     blockIds: sized(z.string(), { max: [LIMITS.blocks, `Start a thread about at most ${LIMITS.blocks} blocks at once.`] }).optional(),
     file: z.string().min(1).max(1024).optional(),
+    images,
   }),
   threadLens: z.object({ ...by, lens }),
   // A verdict on a thread's work waiting for review (core/roles.ts): it looks good and is to be committed, or it needs

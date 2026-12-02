@@ -354,12 +354,15 @@ function linkedRows(text: string, room: number, card?: CardLink): Part[][] {
 }
 
 // A message's text under who wrote it, wrapped to `width` and indented, a
-// control character as its picture (asSent), and the line of its reactions
-// under it, if it has any: the chat's stream draws its items so (chatView.ts).
-export function messageRows(body: string, reactions: Reaction[] | undefined, width: number, me: string, card?: CardLink): Part[][] {
+// control character as its picture (asSent), a row for each picture a person
+// sent with it, where its file is (`images`: "Image: /…/assets/k2x….png", to
+// open), and the line of its reactions under it, if it has any: the chat's
+// stream draws its items so (chatView.ts).
+export function messageRows(body: string, reactions: Reaction[] | undefined, width: number, me: string, card?: CardLink, images?: readonly string[]): Part[][] {
   const rows: Part[][] = [];
   const room = Math.max(1, width - INDENT - 1);
   for (const text of body.split(/\r\n|\r|\n/)) rows.push(...linkedRows(asSent(text), room, card));
+  for (const file of images ?? []) rows.push(...wrapLine(`Image: ${safe(file)}`, room).map((row): Part[] => [[' '.repeat(INDENT) + row, DIM]]));
   const reacted = reactionsLine(reactions, me, Math.max(1, width - 1));
   if (reacted) rows.push(reacted);
   return rows;

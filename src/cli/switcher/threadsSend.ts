@@ -23,6 +23,8 @@
 // reaction to a comment goes by where it is: a card's (a part pinned on its
 // canvas included) or a pin's on the board context. Each answers with the
 // comment, as it is now.
+import path from 'node:path';
+import { ASSETS_FOLDER } from '../../core/blocks/image/check';
 import type { CardKindName } from '../../core/pins';
 import type { Emoji } from '../../core/reactions';
 import { routes, routeUrl } from '../../core/routes';
@@ -129,10 +131,13 @@ export interface ThreadsAccessOptions {
   answers: Answers;
   cards?: readonly ChatCard[]; // the kinds of card it can comment on and link to: none given, none
   relays?: ThreadsAccess['relays']; // what a part relays of its cards into Home's conversation: none given, none
+  dataDir?: string; // the running board's data folder, where the pictures people send are: none given, they show by their ids
 }
 
 // Everything the Tricot tab's threads need of the board: reading it, who is
-// asking, what can be asked of each agent, and sending as the person.
-export function threadsAccess({ url, board, headers, me, answers, cards = [], relays }: ThreadsAccessOptions): ThreadsAccess {
-  return { me, read: threadsReader({ url, board, headers }), skills: skillsReader({ url, board, headers }), send: threadsSender(board, answers, cards), cards, ...(relays && { relays }) };
+// asking, what can be asked of each agent, sending as the person, and where
+// the pictures sent with a message are (the store's, core/store/assets.ts).
+export function threadsAccess({ url, board, headers, me, answers, cards = [], relays, dataDir }: ThreadsAccessOptions): ThreadsAccess {
+  const pictureAt = dataDir === undefined ? undefined : (assetId: string) => path.resolve(dataDir, ASSETS_FOLDER, path.basename(assetId));
+  return { me, read: threadsReader({ url, board, headers }), skills: skillsReader({ url, board, headers }), send: threadsSender(board, answers, cards), cards, ...(relays && { relays }), ...(pictureAt && { pictureAt }) };
 }

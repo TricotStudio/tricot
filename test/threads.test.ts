@@ -50,6 +50,9 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 
+// A picture, as a person pastes one into a chat bar to send with their message.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
 // The kinds of card these tests' boards hold, as a part registers them (core/cards.ts): made up, as nothing here is a part's.
 before(() => {
   useBoardCards(askableCards());
@@ -106,6 +109,35 @@ describe('Threads over MCP and REST', () => {
     assert.equal((await request('GET', '/threads/nope')).status, 404);
     assert.equal((await request('POST', '/threads/nope/messages', { actor: 'Sam', body: 'Hi' })).status, 404);
     assert.equal((await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: ' ' })).status, 400);
+
+    // Pictures a person pasted into the chat bar: each uploaded first (routes.uploadAsset), the message carries their ids,
+    // and an agent reads each as a file it can open, on a line under the message.
+    const [shot, menu] = [store.saveAsset(PNG), store.saveAsset(PNG)];
+    const file = store.assetPath(shot);
+    assert.ok(path.isAbsolute(file) && existsSync(file), file);
+    const sinceShot = store.getBoard(boardId).seq;
+    const withShot = await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'The dialog looks off', images: [shot] });
+    assert.equal(withShot.status, 201);
+    const shotThread = withShot.json.id as string;
+    assert.deepEqual(withShot.json.messages[0].images, [shot]);
+    const heardShot = await callText('Claude', 'wait_for_updates', { board_id: boardId, since: sinceShot, timeout_seconds: 1 });
+    assert.ok(heardShot.includes(`[thread id: ${shotThread}]: "The dialog looks off". For any agent: the first to reply answers, with reply_in_thread(thread_id: ${shotThread}).\n  Image: ${file}`), heardShot);
+    const readShot = await callText('Claude', 'get_thread', { thread_id: shotThread });
+    assert.match(readShot, /\[message id: \w+\]: The dialog looks off\n {2}Image: (.+)\n/);
+    assert.equal(/\]: The dialog looks off\n {2}Image: (.+)/.exec(readShot)![1], file);
+    const both = await request('POST', `/threads/${shotThread}/messages`, { actor: 'Sam', body: 'And the menu', images: [menu, shot] });
+    assert.equal(both.status, 200);
+    assert.deepEqual(both.json.messages.at(-1).images, [menu, shot], 'in the order pasted');
+    // An agent that meets the first only as what came before the latest still reads where its picture is.
+    const fresh = await callText('Codex', 'get_board', { board_id: boardId });
+    assert.ok(fresh.includes(`: "The dialog looks off"\n    Image: ${file}`), fresh);
+    // Refused, and nothing posted: an id no upload saved, one that isn't an asset's, and more than a message carries.
+    const unknown = await request('POST', `/threads/${shotThread}/messages`, { actor: 'Sam', body: 'This one', images: ['aaaaaaaaaaaa.png'] });
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.json.error, /^No picture "aaaaaaaaaaaa\.png" was uploaded here/);
+    assert.equal((await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Look', images: ['../../lock.json'] })).status, 400);
+    assert.equal((await request('POST', `/threads/${shotThread}/messages`, { actor: 'Sam', body: 'All', images: Array(7).fill(shot) })).status, 400);
+    assert.equal(store.getThread(shotThread).thread.messages.length, 2);
   });
 
   // An agent shows on the board as what it is, though its address borrowed another agent's name (core/agents/registry.ts
@@ -613,11 +645,13 @@ describe('Threads over MCP and REST', () => {
     const board = () => store.getBoard(boardId);
     const pies = () => store.getThread(work.id).thread;
     const router: Actor = { kind: 'agent', name: 'Router' };
-    const asked = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Bake pies for Friday.' })).json as Thread;
+    const pie = store.saveAsset(PNG);
+    const asked = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Bake pies for Friday.', images: [pie] })).json as Thread;
     const { to: work } = store.routeToThread(asked.id, asked.messages[0].id, router, { title: 'Pies', brief: 'Apple first.', owner: 'Claude · Pies', launch: 'claude' });
     const owner: Actor = { kind: 'agent', name: work.owner! };
     const first = work.messages[0];
     assert.deepEqual([first.said, first.body, first.mentions], ['send', 'Sam asked in "Bake pies for Friday.":\n\n> Bake pies for Friday.\n\nApple first.', undefined], 'the new thread opens with it');
+    assert.deepEqual(first.images, [pie], 'with the pictures Sam sent');
     const mark = saidMark(first, false, work.owner);
     assert.deepEqual([mark?.kind.words.verb, mark?.to, mark?.waits, talkOf(first)], ['Sent', 'Claude · Pies', false, undefined], 'marked, said to the owner, and no talk between the agents');
     assert.equal(threadChat(pies())[0].said, 'sent Claude · Pies', "the terminal's head of it");
@@ -1974,7 +2008,8 @@ describe("Home's conversation", () => {
       await tick();
       store.postToThread(quick.id, 'The sign-in fix, then the changelog.', router);
       await tick();
-      const ask = store.startThread(board.id, 'Fix sign-in on mobile.', sam, null, { door: 'threads' });
+      const shot = store.saveAsset(PNG);
+      const ask = store.startThread(board.id, 'Fix sign-in on mobile.', sam, null, { door: 'threads', images: [shot] });
       await tick();
       store.postToThread(ask.id, 'Sending it to Claude.', router);
       await tick();
@@ -2013,7 +2048,7 @@ describe("Home's conversation", () => {
 
       // The terminal draws it: the card knits the work's strand off the conversation's, and the question stitches into it.
       const tab = new ThreadsTab({
-        access: { me: 'Sam', read: async () => ({ ok: true, board: store.getBoard(board.id) }), skills: async () => [], send: {} as never },
+        access: { me: 'Sam', read: async () => ({ ok: true, board: store.getBoard(board.id) }), skills: async () => [], send: {} as never, pictureAt: (assetId) => `/data/assets/${assetId}` },
         live: () => ({ board: board.id, steps: [], approvals: [], presence: onBoard.map((p) => ({ ...p, lastSeen: new Date().toISOString() }) as AgentPresence), chatVer: 1 }),
         now: () => Date.now(),
         changed: () => {},
@@ -2030,6 +2065,7 @@ describe("Home's conversation", () => {
       assert.match(card ?? '', /^ ├─╮ /, 'the work knits off where the ask was sent on');
       assert.match(wide.find((row) => row.includes('Claude asks you')) ?? '', /^ │ • {3}■ Sign-in on mobile · Claude asks you · /);
       assert.ok(wide.some((row) => row.endsWith('Which tablets: iPads alone, or Android too?')));
+      assert.equal(wide.filter((row) => row.endsWith(`Image: /data/assets/${shot}`)).length, 1, 'the picture Sam sent with the ask, as a file to open');
       assert.ok(!wide.some((row) => row.includes('Sent to "')), "the coordinator's word is the card, not a message");
       assert.ok(wide.some((row) => row.includes('to Sign-in on mobile, the latest')), 'what is typed answers the question, in its thread');
       assert.match(drawn(50).find((row) => row.includes('↳')) ?? '', /^ ├╴ /, 'a narrow window keeps a column of marks');
@@ -2040,6 +2076,7 @@ describe("Home's conversation", () => {
       assert.match(drawn(100).find((row) => row.includes('↳')) ?? '', /❯ {3}↳ Sign-in on mobile/);
       tab.key({ kind: 'enter' });
       assert.equal(drawn(100)[0], '  Only Sign-in on mobile · Esc for everything');
+      assert.ok(drawn(100).some((row) => row === `    Image: /data/assets/${shot}`), 'and under the ask the coordinator sent on, in its thread');
 
       // Work waiting for Sam's review (core/roles.ts) is relayed as a review: its owner's summary, needing him, in the
       // in-review colour, and its owner is not started meanwhile. A plain reply leaves it waiting; his verdict, read

@@ -434,6 +434,7 @@ export interface ThreadMessage {
   at: string; // shared with its event, which finds one from the other
   lens?: MessageLens; // a person's ^Lens on this message alone; none: the thread's lens
   mentions?: string[]; // the board's agents and people it @-mentions (core/mentions.ts)
+  images?: string[]; // pictures a person sent with it: the board's asset ids (store/assets.ts), in the order pasted
   skill?: SkillRequest; // a person's request that agents run a skill (core/skills.ts)
   via?: string; // an agent's reply to a skill request: the skill's name
   refs?: ThreadRef[]; // what it led to, shown under it as it is now

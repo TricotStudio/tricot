@@ -105,8 +105,8 @@ export class Deletions {
 
   // Deletions past 30 days, or past a board's last 50, can't come back, so
   // they go. So do the versions of a block that went with them, and the pictures
-  // of earlier versions deleted with them, unless something still shows them or
-  // keeps them to restore.
+  // of earlier versions deleted with them, or that people sent in a thread
+  // deleted with them, unless something still shows them or keeps them to restore.
   pruneDeleted(board: Board): void {
     if (!board.deleted) return;
     const kept = pruneDeletions(board.deleted);
@@ -116,7 +116,9 @@ export class Deletions {
       const stillAway = d.kind === 'block' && !d.restored && !this.repo.hasItem(d.id) && !kept.some((k) => k.kind === 'block' && k.id === d.id && !k.restored);
       if (stillAway) this.repo.dropVersions(board, d.id);
     }
-    const pictures = gone.flatMap((d) => (d.kind === 'version' ? (d.kept?.versions ?? []) : [])).flatMap((v) => (findKind(v.type)?.assets?.(v) ?? []));
+    const versions = gone.flatMap((d) => (d.kind === 'version' ? (d.kept?.versions ?? []) : [])).flatMap((v) => (findKind(v.type)?.assets?.(v) ?? []));
+    const sent = gone.flatMap((d) => (d.kind === 'thread' ? (d.kept?.thread?.messages ?? []) : [])).flatMap((m) => m.images ?? []);
+    const pictures = [...versions, ...sent];
     if (pictures.length) this.assets.removeUnusedAssets(pictures);
   }
 

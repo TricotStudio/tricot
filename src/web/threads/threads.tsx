@@ -34,6 +34,7 @@ import { lensChoices, messageLensOf } from './lensChoices';
 import { LensChip, LensLine, LensPicker } from './lenses';
 import { useAgents } from '../agents';
 import { CommentText, ViaSkill } from '../shared/mentions';
+import { assetIds, MessagePictures, picturesOf, putPictures, usePictures } from './pictures';
 import { AskPeek } from './askPeek';
 import { ThreadsList } from './threadsList';
 import { useThreadsSeen } from './threadsSeen';
@@ -459,6 +460,9 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   fieldKey.current = draftKey;
   const draft = drafts[draftKey] ?? '';
   const setDraft = (key: string, body: string) => set((current) => ({ drafts: { ...current.drafts, [key]: body } }));
+  // The pictures pasted to go with what's sent, kept by the same key as its words (pictures.tsx).
+  const picturesAt = (key: string) => `${board.id}:dock:${key}`;
+  const pictures = usePictures(picturesAt(draftKey));
   // On Decisions, with no agent listening, the bar posts the words as a plain question, when the kinds of card registered have one (shared/cardKinds.ts): with none it starts a thread.
   const barWay = through ? barSends(through, listening.length) : 'reply';
   const sends = barWay === 'question' && !asker ? 'thread' : barWay;
@@ -470,10 +474,10 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // opens on the server's thread rather than an empty stand-in.
   // From the floating bar, it is a quick question of the conversation: the bar
   // stays where it is, and its answer peeks over it.
-  const startThread = (text: string, from: ThreadDoor, lens: ThreadLens | null, own?: MessageLens, onPage?: ScratchPage, blockIds?: string[], onFile?: string) => {
+  const startThread = (text: string, from: ThreadDoor, lens: ThreadLens | null, own?: MessageLens, onPage?: ScratchPage, blockIds?: string[], onFile?: string, images?: string[]) => {
     const floating = !docked;
     const sending = sendNewThread(
-      { boardId: board.id, name, names, text, door: from, lens, own, page: onPage, blockIds, file: onFile, to: onPage || onFile ? routedTo : undefined },
+      { boardId: board.id, name, names, text, door: from, lens, own, page: onPage, blockIds, file: onFile, to: onPage || onFile ? routedTo : undefined, images },
       (made) => {
         markSeen(made);
         setStarted((current) => (current?.id === sending.local.id ? made : current));
@@ -525,6 +529,8 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // Decisions' question bar has no lens to ask for.
   const toLens = docked && page === 'thread' ? thread?.lens : docked ? (newLens ?? undefined) : pairedThread?.lens;
   const lenses = useMemo(() => (sends === 'question' ? undefined : lensChoices(toLens)), [sends, toLens]);
+  // Pictures go where the bar replies or starts a thread: not with a plain question, nor over a block's full view.
+  const withPictures = view || (sends === 'question' && asker && !pairedWith) ? undefined : pictures;
 
   const send = () => {
     // The ^Lens it asks for is a command, not content: it goes beside the text.
@@ -533,10 +539,12 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     const own = asked ? messageLensOf(asked, toLens) : undefined;
     if (!text || busy) return;
     setError(null);
+    const images = withPictures && assetIds(withPictures.list);
     if (!through) {
       if (!thread || isLocal(thread)) return; // nothing goes to a thread the server hasn't made yet
-      replyInThread(thread, name, text, own);
+      replyInThread(thread, name, text, own, images);
       setDraft(thread.id, '');
+      withPictures?.change(() => []);
       return;
     }
     // Over a full view that pairs with a session of its own, in its thread: a word there sets it back to work. Its
@@ -555,13 +563,14 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     const about = through === 'threads' && overPage && selection ? selection : undefined;
     // Pairing with one of the board's agents, the words are addressed to it, as a request while pairing is (core/pairing.ts).
     const said = pairedWith ? addressTo(text, pairedWith, agentsOf(board, present).map((a) => a.name)) : text;
-    startThread(said, through, through === 'threads' ? newLens : null, own, overPage, about?.blockIds, through === 'threads' ? overFile?.path : undefined);
+    startThread(said, through, through === 'threads' ? newLens : null, own, overPage, about?.blockIds, through === 'threads' ? overFile?.path : undefined, images);
+    withPictures?.change(() => []);
     about?.clear?.();
   };
 
   // One not sent goes back where it was typed: a thread just started back to
-  // its bar, a reply back to its thread's.
-  const editUnsent = (said: string, lens?: MessageLens) => {
+  // its bar, a reply back to its thread's, with its pictures.
+  const editUnsent = (said: string, lens?: MessageLens, images?: string[]) => {
     const body = lens ? `^${lens.name} ${said}` : said; // its ^Lens goes back with it
     if (isLocal(thread)) {
       const from = thread?.door ?? door;
@@ -569,10 +578,12 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
         setStarted(null);
         set(patch);
       };
+      if (images?.length) putPictures(picturesAt(from === 'threads' ? 'new' : 'bar'), picturesOf(images));
       if (from === 'threads') dock(true, back((current) => ({ page: 'new', newLens: thread?.lens ?? null, drafts: { ...current.drafts, new: body } })));
       else dock(false, back((current) => ({ open: false, drafts: { ...current.drafts, bar: body } })));
     } else if (thread) {
       setDraft(thread.id, body);
+      if (images?.length) putPictures(picturesAt(thread.id), picturesOf(images));
       focusBar();
     }
   };
@@ -648,6 +659,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
       to={pairedWith}
       ownEscape={Boolean(view)}
       error={docked ? null : error}
+      pictures={withPictures}
     />
   );
   // Over the floating bar, the list rises from its threads button. Its
@@ -896,7 +908,7 @@ export const Conversation = memo(function Conversation(props: {
   thread: Thread | undefined;
   name: string;
   onOpen: () => void;
-  onEdit: (body: string, lens?: MessageLens) => void;
+  onEdit: (body: string, lens?: MessageLens, images?: string[]) => void;
   onThread?: (id: string) => void;
   children?: ReactNode; // drawn in the scroller after the messages (Home's yarn beside them)
   scroller?: RefObject<HTMLDivElement | null>; // the scroller, for what is drawn over it as it scrolls (Home's ball of yarn)
@@ -1019,7 +1031,7 @@ export function MessageRow(props: {
   foot: boolean;
   arriving: boolean;
   onOpen: () => void;
-  onEdit: (body: string, lens?: MessageLens) => void;
+  onEdit: (body: string, lens?: MessageLens, images?: string[]) => void;
   onThread?: (id: string) => void;
   tag?: ReactNode;
   when?: (iso: string) => string;
@@ -1074,6 +1086,7 @@ export function MessageRow(props: {
         <div className="thread-message-main">
           <div className="thread-bubble" aria-label={`You, ${when(message.at)}`}>
             <CommentText comment={message} />
+            <MessagePictures ids={message.images} />
           </div>
           <div className="thread-message-meta">
             {last && tag}
@@ -1101,6 +1114,7 @@ export function MessageRow(props: {
         </div>
         <div className="thread-prose">
           <CommentText comment={message} />
+          <MessagePictures ids={message.images} />
           {mark?.kind.carries.files && message.files?.length ? <ToldFiles files={message.files} /> : null}
         </div>
         {rest}

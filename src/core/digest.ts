@@ -13,7 +13,7 @@ import { kindOf } from './blocks/registry';
 import { askingWords, partAsks, partHooks, partOf } from './parts';
 import { requestHeading, requestsDigest } from './requests';
 import { threadGroupHeading } from './threadSelection';
-import { commentLensNote, isThreadEvent, threadEventLine, threadsDigest, threadsSection } from './threads';
+import { commentLensNote, isThreadEvent, pictureLines, threadEventLine, threadsDigest, threadsSection, type PictureAt } from './threads';
 import { agentsIn, mentionEventLine, mentionsDigest, peopleIn } from './mentions';
 import { reactionEventLine } from './reactions';
 import { answersPerson } from './talkKinds';
@@ -75,7 +75,8 @@ export function boardListDigest(boards: BoardSummary[], told?: Told): string {
 // refreshes and commits waiting on the agent, the open work a coordinator reads back (core/threads.ts openWorkDigest),
 // and the decisions and tasks, which a board read with none says nothing of. `reader` is what the agent reads of the
 // board (cardReading.ts): one that reads only the thread it owns is named no request or message for any agent.
-export function boardDigest(board: Board, viewer?: string, now = Date.now(), shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}): string {
+// `pictureAt` is where the pictures a person sent with a message are, which the server knows (threads.ts pictureLines).
+export function boardDigest(board: Board, viewer?: string, now = Date.now(), shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}, pictureAt?: PictureAt): string {
   const lead = viewer ? told?.part('delegate', board, viewer) : undefined;
   const lines = [...(lead ? [lead, ''] : []), `# ${board.title} [id: ${board.id}]`];
   if (board.archived) {
@@ -115,7 +116,7 @@ export function boardDigest(board: Board, viewer?: string, now = Date.now(), sho
   if (sync) lines.push(sync);
   const asked = requestsDigest(board, viewer, kind, told, reader);
   if (asked) lines.push(asked);
-  const talk = threadsDigest(board, viewer, shown, kind, told, reader);
+  const talk = threadsDigest(board, viewer, shown, kind, told, reader, pictureAt);
   if (talk) lines.push(talk);
   const looks = told?.part('first-looks', board, viewer, { now });
   if (looks) lines.push(looks);
@@ -347,7 +348,7 @@ export function canvasDigest(board: Board, canvas: Canvas, held?: CanvasCard, pa
 // them), on a card (the group that has cards says how to reply: its `card-reply` part, which
 // is none on another agent's task), or that an agent has answered since (of the agents' talk to each other,
 // agentTalk.ts, what talkKinds.ts answersPerson reads as an answer): those read as logged.
-function personLine(e: BoardEvent, board: Board, viewer: string | undefined, shown: Shown | undefined, target: string, logged: string, told?: Told): string | undefined {
+function personLine(e: BoardEvent, board: Board, viewer: string | undefined, shown: Shown | undefined, target: string, logged: string, told?: Told, pictureAt?: PictureAt): string | undefined {
   if (e.actor.kind !== 'human' || !viewer || (e.type !== 'comment_added' && !isThreadEvent(e))) return undefined;
   if (agentsIn(board, e.mentions).length || peopleIn(board, e.mentions).length) return undefined;
   const found = discussionAt(e, board);
@@ -364,7 +365,7 @@ function personLine(e: BoardEvent, board: Board, viewer: string | undefined, sho
   const reply = onCard ? cardReply : isThreadEvent(e) ? undefined : `comment(pin_id: ${e.itemId})`;
   const lens = isThreadEvent(e) ? undefined : commentLensNote(said);
   const line = `- (${e.seq}) ${who(e.actor)} ${summary}${target}${reply ? `. Reply with ${reply}.` : ''}${lens ? ` ${lens}` : ''}`;
-  return [line, ...answerContext(discussion, said, viewer, shown)].join('\n');
+  return [line, ...pictureLines(said, pictureAt, shown), ...answerContext(discussion, said, viewer, shown, pictureAt)].join('\n');
 }
 
 // An event's summary as the log has it, where a server that offers no board context says none: the log names it after
@@ -378,14 +379,14 @@ function loggedSummary(event: BoardEvent, told?: Told): string {
 // (mentionEventLine, threadEventLine), and a person's reaction to its comment
 // as to "your comment" (reactionEventLine). A person's message for it comes
 // whole, with what its session (`shown`) needs to answer it, and what a tag
-// asks of it (`kind`: which agent it is).
-export function eventsDigest(events: BoardEvent[], cursor: number, about?: { board: Board; viewer?: string; shown?: Shown; kind?: AgentBrowserHalf }, more = false, told?: Told): string {
+// asks of it (`kind`: which agent it is), and a line under it for each picture sent with it, where it is (`pictureAt`).
+export function eventsDigest(events: BoardEvent[], cursor: number, about?: { board: Board; viewer?: string; shown?: Shown; kind?: AgentBrowserHalf; pictureAt?: PictureAt }, more = false, told?: Told): string {
   if (events.length === 0) return `No new activity. Cursor: ${cursor}`;
   const lines = events.map((e) => {
     const addressed =
       about &&
       (mentionEventLine(e, about.board, about.viewer, about.shown, about.kind) ??
-        threadEventLine(e, about.board, about.viewer, about.shown, about.kind, told) ??
+        threadEventLine(e, about.board, about.viewer, about.shown, about.kind, told, about.pictureAt) ??
         reactionEventLine(e, about.board, about.viewer));
     if (addressed) return addressed;
     // A board context thread's comments are about its pin.
@@ -395,7 +396,7 @@ export function eventsDigest(events: BoardEvent[], cursor: number, about?: { boa
     const tagged = cards.find((card) => boardCardKindNamed(card.kind)?.idInEvents);
     const target = tagged ? ` [id: ${tagged.id}]` : pin ? ` [pin id: ${pin}]` : thread ? ` [thread id: ${thread}]` : '';
     const logged = loggedSummary(e, told);
-    return (about && personLine(e, about.board, about.viewer, about.shown, target, logged, told)) || `- (${e.seq}) ${who(e.actor)} ${logged}${target}`;
+    return (about && personLine(e, about.board, about.viewer, about.shown, target, logged, told, about.pictureAt)) || `- (${e.seq}) ${who(e.actor)} ${logged}${target}`;
   });
   // A person changing what a card offers may change what's best on it: a line of the group that has cards.
   const changed = [...new Set(events.filter((e) => e.actor.kind === 'human').flatMap((e) => eventCards(e).filter((card) => boardCardKindNamed(card.kind)?.revisedEvent === e.type).map((card) => card.id)))];

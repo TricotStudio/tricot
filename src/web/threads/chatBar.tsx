@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import { LISTEN_PHRASE, notListeningHere, sayTo } from '../../core/delivery';
 import { ApprovalChip } from '../access';
 import { listNames, samePerson } from '../../core/format';
@@ -12,6 +12,7 @@ import { useAgents } from '../agents';
 import { DrawOptions, DrawToolbar, useDrawTools } from '../canvas';
 import { useCardKinds } from '../shared/cardKindsContext';
 import { MentionInput, type LensChoice } from '../shared/mentions';
+import { addPictures, droppedPictures, pastedPictures, PictureChips, uploading, type BarPictures } from './pictures';
 import './chatBar.css';
 
 // The chat bar: the one input people talk to agents through. It floats at
@@ -22,6 +23,8 @@ import './chatBar.css';
 // threads button; at its right, who's listening and Send. Enter sends; @
 // mentions an agent or a person, / calls an agent's skill, and ^ asks for a
 // lens on that one message (^Design), which is left out of what is sent.
+// Where what it sends can carry pictures, a screenshot pasted into it, or a
+// picture dropped on it, waits beside the field until it is sent (pictures.tsx).
 // Floating, a canvas's drawing tools sit beside it on its left (ToolsCapsule),
 // whichever view draws it: the dock's bar, or a view's own (Home's). The
 // threads button is the dock's bar's alone (Home has its own ball of yarn),
@@ -58,16 +61,45 @@ interface Props {
   // Floating over a block's full view, which hears Escape on the window: the bar's Escape stays the bar's.
   ownEscape?: boolean;
   error?: string | null;
+  // The pictures that go with what's sent, where the send carries them: none elsewhere, where a paste stays the field's.
+  pictures?: BarPictures;
 }
 
 export function ChatBar(props: Props) {
-  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, ownEscape = false, error } = props;
+  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, ownEscape = false, error, pictures } = props;
   // A ^Lens alone says nothing to send.
   const said = lenses ? splitLensCommand(value, lenses.map((l) => l.name)).body : value.trim();
-  const ready = Boolean(said) && !busy;
+  // Pictures go with words, and once they have uploaded.
+  const shown = pictures?.list.length ?? 0;
+  const waiting = Boolean(pictures && uploading(pictures.list));
+  const ready = Boolean(said) && !busy && !waiting;
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const take = (files: File[]) => {
+    if (pictures) addPictures(files, pictures, setPictureError);
+  };
+  // A pasted screenshot is the bar's; anything else pasted is the field's, as ever.
+  const onPaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    const files = pictures ? pastedPictures(event.clipboardData) : [];
+    if (!files.length) return;
+    event.preventDefault();
+    take(files);
+  };
+  const onDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (pictures && event.dataTransfer.types.includes('Files')) event.preventDefault();
+  };
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    const files = pictures ? droppedPictures(event.dataTransfer) : [];
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation(); // the bar's, not the canvas's under it
+    take(files);
+    field.current?.focus();
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) onSend();
+    if (!ready) return;
+    setPictureError(null);
+    onSend();
   };
   // Floating, Esc lets go of the bar, keeping what's typed, and nothing else;
   // docked, it closes the conversation (threads.tsx).
@@ -77,7 +109,7 @@ export function ChatBar(props: Props) {
     if (ownEscape) event.stopPropagation();
   };
   const bar = (
-    <form className={`chat-bar${docked ? ' is-docked' : ''}`} onSubmit={submit} aria-label="Talk to agents">
+    <form className={`chat-bar${docked ? ' is-docked' : ''}`} onSubmit={submit} onPaste={onPaste} onDragOver={onDragOver} onDrop={onDrop} aria-label="Talk to agents">
       {!docked && <ThreadsButton threads={threads} />}
       {context && (
         <span className="chat-context" title={context.title}>
@@ -90,6 +122,7 @@ export function ChatBar(props: Props) {
           )}
         </span>
       )}
+      {pictures && <PictureChips pictures={pictures} />}
       <MentionInput
         skills
         lenses={lenses}
@@ -99,17 +132,23 @@ export function ChatBar(props: Props) {
         onValue={onValue}
         onKeyDown={onKeyDown}
         maxLength={THREAD_TEXT_LIMIT}
-        placeholder={placeholder}
+        placeholder={shown && !value.trim() ? `Say what ${shown === 1 ? 'the picture is' : 'the pictures are'} about, to send ${shown === 1 ? 'it' : 'them'}…` : placeholder}
         aria-label={label}
       />
       <ApprovalChip />
       <Listening quiet={docked} replying={replying} to={to} />
-      <button type="submit" className={`chat-send${ready ? ' is-ready' : ''}`} disabled={!ready} aria-label={sendLabel} title={`${sendLabel} (Enter)`}>
+      <button
+        type="submit"
+        className={`chat-send${ready ? ' is-ready' : ''}`}
+        disabled={!ready}
+        aria-label={sendLabel}
+        title={waiting ? `${sendLabel} once the pictures have uploaded` : `${sendLabel} (Enter)`}
+      >
         <Icon name="arrow-up" />
       </button>
-      {error && (
+      {(error || pictureError) && (
         <p className="error chat-error" role="alert">
-          {error}
+          {error ?? pictureError}
         </p>
       )}
     </form>

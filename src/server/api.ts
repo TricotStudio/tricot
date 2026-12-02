@@ -406,17 +406,18 @@ export function createApiRouter(
 
   // In Files, `file` is the project file open there: the thread starts on its
   // block on the Files canvas, made, or brought up to the file, with the thread.
-  // Reading the file is the person's, as Files' own routes are.
+  // Reading the file is the person's, as Files' own routes are. `images` are the
+  // pictures sent with its first message, each uploaded first (routes.uploadAsset).
   on(routes.startThread, async (req, res) => {
     const body = bodies.startThread.parse(req.body);
     const boardId = param(req, 'boardId');
     if (body.file === undefined) {
-      res.status(201).json(store.startThread(boardId, body.body, human(body.actor), body.lens, { door: body.door, pageId: body.pageId, blockIds: body.blockIds, messageLens: body.messageLens }));
+      res.status(201).json(store.startThread(boardId, body.body, human(body.actor), body.lens, { door: body.door, pageId: body.pageId, blockIds: body.blockIds, messageLens: body.messageLens, images: body.images }));
       return;
     }
     if (body.pageId !== undefined || body.blockIds?.length) throw new BoardError('A thread about a file is started on the file alone: leave out the page and the blocks.');
     const read = await readProjectFile(projectFolderOf(store.getBoard(boardId)), body.file);
-    res.status(201).json(store.startThreadOnFile(boardId, body.body, human(body.actor), body.lens, blockCode(read), { door: body.door, messageLens: body.messageLens }));
+    res.status(201).json(store.startThreadOnFile(boardId, body.body, human(body.actor), body.lens, blockCode(read), { door: body.door, messageLens: body.messageLens, images: body.images }));
   });
 
   // What the Board Context's Ask agents bar sent, before the chat bar: a
@@ -432,7 +433,7 @@ export function createApiRouter(
 
   on(routes.postToThread, (req, res) => {
     const body = bodies.threadMessage.parse(req.body);
-    res.json(store.postToThread(param(req, 'threadId'), body.body, human(body.actor), [], body.messageLens));
+    res.json(store.postToThread(param(req, 'threadId'), body.body, human(body.actor), [], body.messageLens, body.images));
   });
 
   // Agents answer through the lens from then on.

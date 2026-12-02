@@ -43,6 +43,18 @@ export const TITLE_LENGTH = 100;
 // get_board lists the latest threads; older ones are a search or get_thread away.
 const LISTED = 12;
 
+// Where an agent opens a picture a person sent with a message (ThreadMessage.images): its file's absolute path, which
+// only the server knows (store/assets.ts assetPath). This runs in the browser too, so the server hands it in.
+export type PictureAt = (assetId: string) => string;
+
+// The pictures sent with a message given whole, a line each under it, for an agent to open: none without the server's
+// paths, and none for a message the agent's session (`shown`) has read already, as its text is not said again either.
+// Ask before answerContext marks the message read.
+export function pictureLines(message: { id: string; images?: string[] }, pictureAt: PictureAt | undefined, shown?: Shown): string[] {
+  if (!pictureAt || !message.images?.length || shown?.hasRead(message.id)) return [];
+  return message.images.map((assetId) => `  Image: ${pictureAt(assetId)}`);
+}
+
 // A thread's title, from its first message: its first sentence, without the
 // mentions it opens with, which only say who it's for, and a tag on one of
 // `agents` with them ("@Claude:opus:high", agentTags.ts).
@@ -351,8 +363,8 @@ function through(board: Board, thread: Thread, viewer: string | undefined, shown
 }
 
 // What an agent answering a message in a thread needs under its line (answering.ts).
-function context(board: Board, thread: Thread, message: ThreadMessage, viewer: string | undefined, shown: Shown | undefined, told?: Told): string[] {
-  return answerContext(threadAsRead(board, thread, viewer, told), message, viewer, shown);
+function context(board: Board, thread: Thread, message: ThreadMessage, viewer: string | undefined, shown: Shown | undefined, told?: Told, pictureAt?: PictureAt): string[] {
+  return answerContext(threadAsRead(board, thread, viewer, told), message, viewer, shown, pictureAt);
 }
 
 // What the General thread aims at, where a group has it (`thread.general`): people ask there from the board context, which a server with none has not.
@@ -405,18 +417,18 @@ function forAnyAgent(board: Board, thread: Thread, message: ThreadMessage, viewe
 // way, until it writes there or answers it with a 👍 or 👎 (agentAsking). An
 // agent that reads only the thread it owns (`reader`, cardReading.ts) is not
 // named a message for any agent: it is none of its work.
-export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}): string | undefined {
+export function threadsDigest(board: Board, viewer?: string, shown?: Shown, kind?: AgentBrowserHalf, told?: Told, reader: Reader = {}, pictureAt?: PictureAt): string | undefined {
   const lines = (board.threads ?? []).flatMap((thread) => {
     const waiting = threadWaiting(board, thread);
     const fromAgent = viewer ? agentAsking(board, thread, viewer) : undefined;
-    const withContext = (message: ThreadMessage, line: string) => [[line, ...context(board, thread, message, viewer, shown, told)].join('\n')];
+    const withContext = (message: ThreadMessage, line: string) => [[line, ...pictureLines(message, pictureAt, shown), ...context(board, thread, message, viewer, shown, told, pictureAt)].join('\n')];
     // A word for its next call that opened this call's result is said there alone (server/mcp/steers.ts).
     const talk = fromAgent && talkOf(fromAgent);
     const nextCall = talk?.delivery === 'next-call' ? talk : undefined;
     const agentLine =
       fromAgent && fromAgent !== waiting?.message && !shown?.inThisResult(fromAgent.id) && !(nextCall && shown?.hasRead(fromAgent.id))
         ? nextCall
-          ? [`${fromAgent.author.name} ${steeredYou(board, thread, fromAgent, nextCall, viewer, shown)}`]
+          ? [[`${fromAgent.author.name} ${steeredYou(board, thread, fromAgent, nextCall, viewer, shown)}`, ...pictureLines(fromAgent, pictureAt, shown)].join('\n')]
           : withContext(fromAgent, `${fromAgent.author.name} ${askedYou(board, thread, fromAgent, viewer, shown, kind, told)}`)
         : [];
     if (!waiting || shown?.inThisResult(waiting.message.id)) return agentLine;
@@ -469,7 +481,7 @@ function newsLine(lead: string, board: Board, thread: Thread, message: ThreadMes
 // answered with a steer; a word for its next call (a steer) as what it is to
 // act on; and every agent it is not for reads a marked message as news
 // (agentTalk.ts).
-export function threadEventLine(event: BoardEvent, board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
+export function threadEventLine(event: BoardEvent, board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told, pictureAt?: PictureAt): string | undefined {
   const thread = isThreadEvent(event) ? board.threads?.find((t) => t.id === event.itemId) : undefined;
   if (!thread) return undefined;
   const lead = `- (${event.seq}) ${who(event.actor)}`;
@@ -483,9 +495,10 @@ export function threadEventLine(event: BoardEvent, board: Board, viewer: string 
   const talk = talkOf(message);
   if (address.to === 'others') return talk ? newsLine(lead, board, thread, message, talk, address.agents) : `${lead} asked ${listNames(address.agents)} in ${named(thread)}. Not for you; carry on.`;
   if (address.to === 'you' && message.held) return `${lead} ${talk ? talk.words.did : 'mentioned'} you in ${named(thread)}: "${clip(withoutLeadingMentions(message.body, message.mentions ?? []), 200)}"; ${heldWords(message.held)}.`;
-  const withContext = (line: string) => [line, ...context(board, thread, message, viewer, shown, told)].join('\n');
-  if (address.to === 'you' && talk && !talk.waits) return `${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`;
-  if (address.to === 'you' && talk?.delivery === 'next-call') return `${lead} ${steeredYou(board, thread, message, talk, viewer, shown)}`;
+  const withPictures = (line: string) => [line, ...pictureLines(message, pictureAt, shown)].join('\n');
+  const withContext = (line: string) => [line, ...pictureLines(message, pictureAt, shown), ...context(board, thread, message, viewer, shown, told, pictureAt)].join('\n');
+  if (address.to === 'you' && talk && !talk.waits) return withPictures(`${lead} told you in ${named(thread)}${heard(board, message, viewer, shown).quoted}.${touched(message)} Nothing to answer: keep it in your picture of the work.`);
+  if (address.to === 'you' && talk?.delivery === 'next-call') return withPictures(`${lead} ${steeredYou(board, thread, message, talk, viewer, shown)}`);
   if (address.to === 'you') return withContext(`${lead} ${askedYou(board, thread, message, viewer, shown, kind, told)}`);
   if (event.actor.kind !== 'human' || threadWaiting(board, thread)?.message !== message) return undefined;
   const wrote = event.type === 'thread_started' ? 'started' : 'wrote in';
@@ -658,7 +671,8 @@ export function openWorkDigest(board: Board, viewer?: string, answering?: (name:
 
 // A thread in full, for get_thread: its lens, every message with its id
 // (which react takes) and reactions, and who it waits on.
-export function threadDetail(board: Board, thread: Thread, viewer?: string, told?: Told): string {
+// `pictureAt`: where each picture sent with a message is, for a line of its own under it.
+export function threadDetail(board: Board, thread: Thread, viewer?: string, told?: Told, pictureAt?: PictureAt): string {
   const waiting = threadWaiting(board, thread);
   const lines = [`# Thread "${thread.title}" [thread id: ${thread.id}]`, `Started by ${who(thread.startedBy)} at ${thread.startedAt} on ${board.title} [board id: ${board.id}]`];
   const lens = thread.lens;
@@ -682,6 +696,7 @@ export function threadDetail(board: Board, thread: Thread, viewer?: string, told
     const tag = address.to === 'you' ? asks : address.to === 'others' ? ` (for ${listNames(address.agents)}: not for you)` : '';
     const via = message.via ? ` (via /${message.via})` : '';
     lines.push(`- ${who(message.author)} at ${message.at} [message id: ${message.id}]${via}${tag}: ${message.body.replace(/\n/g, '\n  ')}`);
+    lines.push(...pictureLines(message, pictureAt));
     lines.push(...skillInstructionLines(message.skill, viewer));
     const own = messageLensNote(thread, message);
     if (own) lines.push(`  ${own}`);

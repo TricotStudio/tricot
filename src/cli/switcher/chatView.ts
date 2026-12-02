@@ -125,7 +125,7 @@ function headRow(item: ChatItem, width: number, me: string, now: number, sending
 // reactions.
 function itemLines(item: StreamItem, width: number, me: string, now: number, sending: boolean, selected: boolean, look: Look, card?: CardLink): Part[][] {
   if (item.home) return homeLines(item, { width, me, sending, selected, look, card });
-  return [headRow(item, width, me, now, sending, selected), ...messageRows(item.body, item.reactions, width, me, card)];
+  return [headRow(item, width, me, now, sending, selected), ...messageRows(item.body, item.reactions, width, me, card, item.images)];
 }
 
 // ---- laying out only what shows ---------------------------------------------------------

@@ -386,6 +386,9 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   // the page, then what still waits on the agent. A wait (`waited`) adds that
   // nothing came, or nothing for it, and the ready work to hand out before
   // waiting again. What the session was told in full isn't told again (core/answering.ts).
+  // Where a picture a person sent with a message is, for the line under it that an agent opens it from.
+  const pictureAt = (assetId: string) => store.assetPath(assetId);
+
   function updates(board: Board, since: number, waited?: Waited): string {
     const read = readable(board, visibleEvents(board, since));
     const { events, cursor, more } = updatesPage(read.kept, board.seq);
@@ -397,7 +400,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     told.begin();
     // An owner's updates say how many events they left out up to their cursor: with those alone, nothing new is for it.
     const left = read.left.filter((event) => event.seq <= cursor).length;
-    const listed = events.length || !left ? eventsDigest(events, cursor, { board: view, viewer, shown: told, kind }, more, said) : `No new activity for you. Cursor: ${cursor}`;
+    const listed = events.length || !left ? eventsDigest(events, cursor, { board: view, viewer, shown: told, kind, pictureAt }, more, said) : `No new activity for you. Cursor: ${cursor}`;
     const digest = left ? `${listed}\n${leftOutLine(left)}` : listed;
     // A decision settled or a task finished: refresh the status, said once
     // for each, however often its event is read again (a part of the group that has the status).
@@ -409,7 +412,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
       ...(options.pairing?.lines(boardKey(board), viewer) ?? []),
       said.part('sync', view, viewer),
       requestsDigest(view, viewer, kind, said, reader),
-      threadsDigest(view, viewer, told, kind, said, reader),
+      threadsDigest(view, viewer, told, kind, said, reader, pictureAt),
       mentionsDigest(view, viewer, told, kind, said),
       said.part('first-looks', view, viewer, { now: store.now() }),
       said.part('refresh', view, viewer),

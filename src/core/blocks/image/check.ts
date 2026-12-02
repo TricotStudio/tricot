@@ -10,6 +10,11 @@ export const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gi
 
 export type ImageExt = keyof typeof IMAGE_TYPES;
 
+// An asset's id, as the store names a picture it saves (store/assets.ts saveAsset): twelve letters and its type's
+// extension. The file is that name in the data folder's `ASSETS_FOLDER`.
+export const ASSET_ID = new RegExp(`^[a-z2-9]{12}\\.(${Object.keys(IMAGE_TYPES).join('|')})$`);
+export const ASSETS_FOLDER = 'assets';
+
 // Identify an image by its leading bytes rather than trusting a declared type.
 export function sniffImage(data: Uint8Array): ImageExt | null {
   const ascii = (from: number, to: number) => String.fromCharCode(...data.subarray(from, to));
