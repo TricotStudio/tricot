@@ -1,8 +1,8 @@
 {
   "name": "tricot",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "A shared board of canvases, threads and files where humans and agents work together, over MCP",
-  "releaseNotes": "Agents now talk to each other in the open: a thread's agent can tell its coordinator what it found or ask it a question, and the coordinator can steer, close or restart that work. The Agents list folds away agents not connected. After updating, restart your Tricot terminal.",
+  "releaseNotes": "Paste or drop a screenshot into the chat bar to send it with your message. A block's full view and Files now ask as you read, with the chat bar floating over them. A click on what needs you marks exactly where it lands, and the agents card shows only what's happening now.",
   "license": "Apache-2.0",
   "author": "Tricot Studio",
   "homepage": "https://tricotstudio.com",
