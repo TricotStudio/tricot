@@ -1,6 +1,6 @@
 // Chart blocks: a table of numbers drawn as a bar, line, area, stacked bar or
 // pie chart, with its table beside it (Data). People pin its bars and points,
-// and open it full screen to pair with an agent on them (chartView.tsx).
+// and open it full screen to ask an agent about them (chartView.tsx).
 
 import type { Block } from '../../../../core/types';
 import { tabular } from '../../clip';
@@ -11,11 +11,11 @@ import { ChartView } from './chartView';
 
 type ChartBlock = Extract<Block, { type: 'chart' }>;
 
-// Open: its full view, to see it large or pair with an agent on its bars and points.
+// Open: its full view, to see it large or ask an agent about its bars and points.
 function ChartTools({ block, viewing }: ToolsProps<ChartBlock>) {
   const canvas = useCanvas();
   return (
-    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to see it large or pair with an agent on its bars and points (Enter)">
+    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to see it large or ask an agent about its bars and points (Enter)">
       Open
     </button>
   );

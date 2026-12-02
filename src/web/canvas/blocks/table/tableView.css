@@ -50,21 +50,23 @@
   box-shadow: inset 0 0 0 2.5px var(--pin);
 }
 
-/* Pointing: a cell picks it, a column's name or a row's number the whole of it. */
-.table-full.is-pointing {
+/* Pointing: a cell's words are text, selected as anywhere; a column's name or
+   a row's number asks about the whole of it, so it shows it can be clicked.
+   A drag of cells selects no words on its way. */
+.table-full.is-dragging {
   user-select: none;
-}
-.table-full.is-pointing td {
-  cursor: cell;
+  -webkit-user-select: none;
 }
 .table-full.is-pointing thead th[data-cell],
 .table-full.is-pointing .table-full-num {
   cursor: pointer;
 }
-.table-full.is-pointing td:not(.pin-cell):hover,
 .table-full.is-pointing thead th[data-cell]:not(.pin-cell):hover,
 .table-full.is-pointing .table-full-num:not(.pin-cell):hover {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pin-draft) 70%, var(--border-strong));
+}
+.table-full td.pin-cell.is-linked {
+  cursor: pointer;
 }
 
 .table-full-empty {

@@ -8,7 +8,7 @@
 // pins.
 //
 // Its parts take no requests (a shape or a drawing has none, core/parts.ts),
-// so the shell has no Pair (`pairs={false}`) and the bar no mode switch.
+// so the shell has no Ask chip (`pairs={false}`) and the bar no mode switch.
 // What was said about it, and the work pinned to it, are its pins on the
 // whole block, which the canvas draws no chip for: their chips are under it
 // (blockPins.tsx), a comment's opening its thread there, and the view opens

@@ -214,8 +214,8 @@ function ChartFigure({ block, placed }: { block: ChartBlock; placed: PlacedPin[]
 // on a bar, a point or a slice (or Enter, on the one the arrow keys are on)
 // picks it, while `pinnable`. In a chart's full view (chartView.tsx), `full`:
 // the parts marked are tinted, each marked element names its marks in
-// data-pair-anchor, the legend's series pick too, and, while not pinnable, a
-// click on a marked part opens it (`onOpen`).
+// data-pair-anchor, the legend's series pick too, and a click on a marked
+// part opens what was said about it (`onOpen`) instead of picking it.
 export function ChartPlot(props: {
   block: ChartBlock;
   marks: ChartMark[];
@@ -252,16 +252,17 @@ export function ChartPlot(props: {
 
   const pin = (category: number | null, series: number | null) => (event: MouseEvent) => {
     if (event.shiftKey || event.metaKey || event.ctrlKey) return;
-    if (pinnable) {
-      event.stopPropagation();
-      onPick(category, many || category === null ? series : null);
-      return;
-    }
-    // Reading the full view: a click on a pinned part opens what was said about it.
+    // In the full view, a click on a pinned part opens what was said about it
+    // (once: a double-click's second click leaves it open).
     const on = onOpen && marks.find((m) => !m.draft && pointCovers(m, category, series));
     if (on) {
       event.stopPropagation();
-      onOpen(on.id);
+      if (event.detail < 2) onOpen(on.id);
+      return;
+    }
+    if (pinnable) {
+      event.stopPropagation();
+      onPick(category, many || category === null ? series : null);
     }
   };
   const enter = (category: number, series: number | null) => () => setHover({ category, series });

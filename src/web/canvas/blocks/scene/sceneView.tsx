@@ -1,8 +1,10 @@
 // A 3D scene's full view, in the pairing shell (canvas/pairing/piece.tsx): the
 // scene drawn large, turned by dragging, zoomed with the wheel, its spots
-// numbered on it. Viewed on your own, or paired with an agent: click a named
-// object to ask the agent to change it, or to leave a note (the spot goes
-// where the click landed on it). The agent sends the scene's JSON whole; the
+// numbered on it. Looking at it, a click (not a drag, which turns it) on a
+// named object asks about it: the agent paired with, or any agent, to change
+// it, or a note on it (the spot goes where the click landed on it). It waits
+// a moment first, so a double-click edits without asking; a spot's number
+// opens what was said about it. The agent sends the scene's JSON whole; the
 // view draws it anew from where it was being seen, and each spot stays on its
 // object, found by its uuid or its name, wherever it has moved. Its spots'
 // pins are listed under the scene too, those whose object went among them.
@@ -11,8 +13,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Mous
 import { editableSource, findObject, nextSpot, readScene, sceneMakeUp, spotQuote, type SceneFacts } from '../../../../core/blocks/scene/scene';
 import type { SceneView as SceneViewpoint } from '../../../../core/types';
 import { Icon } from '../../../shared/components';
-import { useCanvas } from '../../context';
+import { useCanvas, type PinDraft } from '../../context';
 import { DRAFT_ANCHOR, PieceView, type PieceBodyProps } from '../../pairing/piece';
+import { useClickPick } from '../../pins';
 import { dragged } from '../interaction';
 import type { OverlayProps } from '../kind';
 import { factsOf, loadViewer, type SceneBlock } from './scene';
@@ -170,17 +173,19 @@ function SceneParts({ block, placed, pointing, chosen, open, pick, openPin }: Pi
     return () => clearTimeout(timer);
   }, [note]);
 
-  // Pairing, a click (not a drag, which turns it) on a named object asks about a spot on it.
+  // A click (not a drag, which turns it) on a named object asks about a spot
+  // on it, once it isn't the first of a double-click, which edits.
+  const later = useClickPick();
   const onClick = (event: MouseEvent) => {
     const view = viewer.current;
-    if (!pointing || !view?.shown || !host.current || dragged(event, pressedAt.current)) return;
+    if (!pointing || event.detail !== 1 || !view?.shown || !host.current || dragged(event, pressedAt.current)) return;
     const rect = host.current.getBoundingClientRect();
     const hit = view.pick((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
     if (!hit) return;
     const named = hit.object && facts ? findObject(facts, hit.object.uuid, hit.object.name) : undefined;
-    if (!named) return setNote('That part has no name, so there is nothing to ask about it by: click a named object.');
     const [x, y, z] = hit.local;
-    pick({ blockId: block.id, part: { kind: 'spot', object: named.uuid ?? named.name, x, y, z, view: view.view() }, quote: spotQuote(next, named.name) });
+    const draft: PinDraft | null = named ? { blockId: block.id, part: { kind: 'spot', object: named.uuid ?? named.name, x, y, z, view: view.view() }, quote: spotQuote(next, named.name) } : null;
+    later.later(() => (draft ? pick(draft) : setNote('That part has no name, so there is nothing to ask about it by: click a named object.')));
   };
 
   const ready = shown === 'shown';
@@ -192,6 +197,7 @@ function SceneParts({ block, placed, pointing, chosen, open, pick, openPin }: Pi
           pressedAt.current = { x: e.clientX, y: e.clientY };
         }}
         onClick={onClick}
+        onDoubleClickCapture={later.cancel}
         title={pointing ? 'Click a named object to ask about it; drag to turn the scene' : 'Drag to turn it, the wheel zooms'}
       >
         <div ref={host} className="scene-view" />
@@ -291,7 +297,7 @@ export function SceneFullView({ block, name, version, pinId, pinAsked, paired, o
       icon={<Icon name="scene" />}
       title={block.title || (facts?.named[0] ? `Scene "${facts.named[0].name}"` : '3D scene')}
       from={from}
-      browse={{ label: 'View', hint: 'Turn it and zoom on your own; click a spot to see what was said about it' }}
+      browse={{ label: 'View', hint: 'Turn it and zoom: click a named object to ask about it, or a spot to see what was said about it' }}
       it="the scene"
       point="click a named object"
       does="changes the scene"

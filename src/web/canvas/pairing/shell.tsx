@@ -1,20 +1,22 @@
 // One full-screen frame for a piece people work on with an agent: a website,
-// a Google Doc, and in later steps code, notes, diagrams, images, tables,
-// charts and scenes (core/pairing.ts). The same top bar on each: the piece's
-// mark, its title and where it is from, the mode switch (Browse, or Read,
-// and "Pair with <agent> ▾", where the agent is picked), the piece's own view
-// controls, and Close. While pairing, a band says how to point at a part, on
-// one line (all of it in its tooltip), and the session's requests are listed
-// beside the piece once it has one: before, the band says it all, and the
-// piece keeps the room. A piece people can
-// edit by hand has Edit between the two (piece.tsx, edit.tsx).
+// a Google Doc, code, notes, diagrams, images, tables, charts and scenes
+// (core/pairing.ts). The same top bar on each: the piece's mark, its title and
+// where it is from, the mode switch for a piece people can edit by hand (Read,
+// or the piece's own word, and Edit: piece.tsx, edit.tsx), the chip that says
+// who a request goes to and picks it ("Ask <agent> ▾"), the piece's own view
+// controls, and Close. Reading is pointing: a part pointed at opens the prompt
+// that asks about it, and the first request starts the pairing session
+// (session.ts). A band says how to point at a part, on one line (all of it in
+// its tooltip), until the person dismisses it, once for each kind of piece in
+// this browser; and the session's requests are listed beside the piece once it
+// has one: before, the band says it all, and the piece keeps the room.
 //
 // The piece is the body. It knows how to point at one of its parts, show the
 // pins on its parts and come back after a change (the site reloads in place,
 // the doc follows its draft), and says what opening one of its pins does
 // (onOpenRequest), for the session's list. A piece whose parts take no
-// requests (a diff's lines, a shape, a comparison) has the frame without
-// Pair (`pairs={false}`), and its whole block's pins under it (blockPins.tsx).
+// requests (a diff's lines, a shape, a comparison) has the frame without the
+// chip (`pairs={false}`), and its whole block's pins under it (blockPins.tsx).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Pin } from '../../../core/types';
@@ -78,7 +80,7 @@ const STATE_WORDS: Record<AgentChoice['state'], string> = {
   unseen: 'not on the board now',
 };
 
-// What pairing means now, in a sentence: with a session of its own, whether the person's first request starts it,
+// What asking means now, in a sentence: with a session of its own, whether the person's first request starts it,
 // it is starting, or it is up; with an agent of the board's, where it is (reachWords).
 export function pairingReach(pairing: Pairing): string {
   const { agent, who, ownState } = pairing;
@@ -90,7 +92,7 @@ export function pairingReach(pairing: Pairing): string {
   return agent ? reachWords(pairing.agents.find((a) => a.name === agent), agent) : '';
 }
 
-// What pairing with an agent means while it is where it is, in a sentence.
+// What asking an agent means while it is where it is, in a sentence.
 export function reachWords(choice: AgentChoice | undefined, agent: string): string {
   switch (choice?.state) {
     case 'listening':
@@ -107,24 +109,43 @@ export function reachWords(choice: AgentChoice | undefined, agent: string): stri
 type Browse = { label: string; hint: string }; // Browse or Read
 
 // What a piece pairs on. One whose parts take requests gives its session
-// (session.ts), what pairing does in it and how to point at a part, and what
+// (session.ts), what asking does in it and how to point at a part, and what
 // opening a pin from the session's list does. One whose parts take none
 // (`pairs={false}`: a diff's lines, a drawing, a comparison, core/parts.ts)
-// has no Pair and no session: its bar has Read and Edit where people can
+// has no chip and no session: its bar has Read and Edit where people can
 // edit it, and nothing else.
 type ShellPairs =
   | {
       pairs?: true;
       pairing: Pairing;
       browse: Browse;
-      pairHint: string; // what pairing does in this piece
-      pairBand: ReactNode; // how to point at a part, while pairing
+      pairHint: string; // what asking does in this piece, at the head of the chip's tooltip
+      pairBand: ReactNode; // how to point at a part, while reading
       open?: string | null; // the pin whose thread is open
       onOpenRequest(pin: Pin): void;
     }
   | { pairs: false; pairing?: never; browse?: Browse; pairHint?: never; pairBand?: never; open?: never; onOpenRequest?: never };
 
 const READ: Browse = { label: 'Read', hint: 'Read it' };
+
+// The band that says how to point at a part, dismissed once for each kind of piece, in this browser.
+const BAND_SHUT = 'tricot:point-band-shut:';
+
+function bandShut(part: string): boolean {
+  try {
+    return localStorage.getItem(BAND_SHUT + part) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function shutBand(part: string): void {
+  try {
+    localStorage.setItem(BAND_SHUT + part, '1');
+  } catch {
+    // Storage unavailable: it shows again next time.
+  }
+}
 
 export function PairingShell(
   props: ShellPairs & {
@@ -145,7 +166,10 @@ export function PairingShell(
   const { edit, label, icon, title, from, fromTitle, browse = READ, pairHint = '', pairBand, band, controls, onClose, className, foot, children } = props;
   const paired = props.pairs === false ? undefined : props;
   const pairing = paired?.pairing;
-  const isPairing = pairing?.mode === 'pair';
+  const asks = Boolean(pairing && !pairing.readOnly);
+  const part = pairing?.part;
+  const [shut, setShut] = useState(() => (part ? bandShut(part) : false));
+  const showBand = asks && !edit?.on && Boolean(pairBand) && !shut;
   // The block shown stays selected on the canvas underneath, where Delete and
   // Backspace would remove it, so they never reach the canvas while the view
   // is open. Typed in a field (a prompt, a reply, a doc's paragraph), they
@@ -183,7 +207,7 @@ export function PairingShell(
     <div
       ref={root}
       tabIndex={-1}
-      className={`pair-shell nowheel nodrag nopan${isPairing ? ' is-pairing' : ''}${className ? ` ${className}` : ''}`}
+      className={`pair-shell nowheel nodrag nopan${className ? ` ${className}` : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={label}
@@ -198,17 +222,30 @@ export function PairingShell(
             {from}
           </p>
         </div>
-        {(pairing ? !pairing.readOnly : edit) && <ModeSwitch pairing={pairing} edit={edit} browse={browse} pairHint={pairHint} />}
+        {edit && <ModeSwitch edit={edit} browse={browse} />}
+        {pairing && asks && <AskChip pairing={pairing} pairHint={pairHint} />}
         {controls && <div className="pair-controls">{controls}</div>}
         <button className="btn btn-small btn-quiet pair-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
           <Icon name="x" />
         </button>
       </header>
-      {isPairing && (
+      {showBand && (
         <div className="pair-band" role="status">
           <span className="pair-band-text" title={typeof pairBand === 'string' ? pairBand : undefined}>
             {pairBand}
           </span>
+          <button
+            type="button"
+            className="pair-band-close"
+            onClick={() => {
+              if (part) shutBand(part);
+              setShut(true);
+            }}
+            aria-label="Dismiss"
+            title="Got it: don't show this again"
+          >
+            <Icon name="x" />
+          </button>
         </div>
       )}
       {pairing?.note && (
@@ -222,75 +259,65 @@ export function PairingShell(
       {band}
       <div className="pair-main">
         <div className="pair-body">{children}</div>
-        {paired && isPairing && paired.pairing.requests.length > 0 && <PairingList pairing={paired.pairing} open={paired.open} onOpen={paired.onOpenRequest} />}
+        {paired && paired.pairing.session && paired.pairing.requests.length > 0 && <PairingList pairing={paired.pairing} open={paired.open} onOpen={paired.onOpenRequest} />}
       </div>
       {foot}
     </div>
   );
 }
 
-// Browse (or Read), Edit for a piece people can edit, and "Pair with Claude ▾"
-// for one that pairs: the last picks the agent. Leaving Edit saves what was
-// typed; if it can't yet, Edit stays on and its band says why.
-function ModeSwitch(props: { pairing?: Pairing; edit?: ShellEdit; browse: Browse; pairHint: string }) {
-  const { pairing, edit, browse, pairHint } = props;
+// Read (or the piece's own word) and Edit, for a piece people can edit by
+// hand. Leaving Edit saves what was typed and goes back to reading; if it
+// can't save yet, Edit stays on and its band says why.
+function ModeSwitch(props: { edit: ShellEdit; browse: Browse }) {
+  const { edit, browse } = props;
+  const editing = edit.on;
+  return (
+    <div className="pair-modes" role="group" aria-label="Mode">
+      <button type="button" className={`pair-mode${editing ? '' : ' is-on'}`} aria-pressed={!editing} onClick={() => editing && void edit.stop()} title={browse.hint}>
+        {browse.label}
+      </button>
+      <button type="button" className={`pair-mode${editing ? ' is-on' : ''}`} aria-pressed={editing} onClick={() => !editing && edit.start()} title={edit.hint}>
+        Edit
+      </button>
+    </div>
+  );
+}
+
+// "Ask Claude ▾": who a request asked here goes to, with its live dot, its
+// tooltip what asking it means now (pairingReach); it opens the picker. It is
+// no mode: pointing at a part asks whoever it names.
+function AskChip({ pairing, pairHint }: { pairing: Pairing; pairHint: string }) {
   const [picking, setPicking] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setPicking(false), []);
   useDismiss(picking, close, root);
-  const on = pairing?.mode === 'pair';
-  const editing = Boolean(edit?.on);
-  const reading = !on && !editing;
-  const agent = pairing?.agent;
-  const who = pairing?.who;
-  const choice = pairing?.agents.find((a) => a.name === agent);
-  const dot = pairing?.own ? (pairing.ownState === 'up' ? (choice?.state ?? 'listening') : 'asleep') : (choice?.state ?? 'away');
-  const pair = (name?: string) => {
-    if (!edit?.on) return pairing?.pair(name);
-    void edit.stop().then((closed) => closed && pairing?.pair(name));
-  };
+  const { agent, who } = pairing;
+  const choice = pairing.agents.find((a) => a.name === agent);
+  const dot = pairing.own ? (pairing.ownState === 'up' ? (choice?.state ?? 'listening') : 'asleep') : (choice?.state ?? 'away');
+  const reach = who ? pairingReach(pairing) : 'No agent has been on this board yet: a request goes to whoever you @-mention.';
   return (
-    <div className="pair-modes" role="group" aria-label="Mode" ref={root}>
+    <div className="pair-ask-chip" ref={root}>
       <button
         type="button"
-        className={`pair-mode${reading ? ' is-on' : ''}`}
-        aria-pressed={reading}
-        onClick={() => (edit?.on ? void edit.stop() : pairing?.browse())}
-        title={browse.hint}
+        className="pair-ask-who"
+        aria-haspopup="menu"
+        aria-expanded={picking}
+        aria-label={who ? `Ask ${who}: choose who your requests go to` : 'Choose who your requests go to'}
+        title={pairHint ? `${pairHint} ${reach}` : reach}
+        disabled={pairing.busy}
+        onClick={() => setPicking((was) => !was)}
       >
-        {browse.label}
+        {who && <span className={`live-dot pair-dot live-${dot}`} aria-hidden />}
+        <span className="pair-ask-name">{who ? `Ask ${who}` : 'Ask an agent'}</span>
+        <Icon name="chevron-down" />
       </button>
-      {edit && (
-        <button type="button" className={`pair-mode${editing ? ' is-on' : ''}`} aria-pressed={editing} onClick={() => !editing && edit.start()} title={edit.hint}>
-          Edit
-        </button>
-      )}
-      {pairing && (
-        <span className={`pair-mode pair-mode-pair${on ? ' is-on' : ''}`}>
-          <button type="button" className="pair-mode-main" aria-pressed={on} disabled={pairing.busy} onClick={() => pair()} title={who ? `${pairHint} ${pairingReach(pairing)}` : pairHint}>
-            {who && <span className={`live-dot pair-dot live-${dot}`} aria-hidden />}
-            {who ? `Pair with ${who}` : 'Pair'}
-          </button>
-          <button
-            type="button"
-            className="pair-mode-pick"
-            aria-haspopup="menu"
-            aria-expanded={picking}
-            aria-label="Choose the agent to pair with"
-            title="Choose the agent to pair with"
-            disabled={pairing.busy}
-            onClick={() => setPicking((was) => !was)}
-          >
-            <Icon name="chevron-down" />
-          </button>
-        </span>
-      )}
-      {picking && pairing && (
+      {picking && (
         <AgentPicker
           pairing={pairing}
           onPick={(name) => {
             setPicking(false);
-            pair(name);
+            pairing.pick(name);
           }}
         />
       )}
@@ -298,16 +325,16 @@ function ModeSwitch(props: { pairing?: Pairing; edit?: ShellEdit; browse: Browse
   );
 }
 
-// What to pair with: a session of its own first, where one can be had (theirs on this page again, else a new one
-// Tricot's terminal starts); then the board's agents, with where each is now, the coordinator last, which stays free
-// for the chat bar unless picked. The one picked is paired with.
+// Who to ask: a session of its own first, where one can be had (theirs on this page again, else a new one Tricot's
+// terminal starts); then the board's agents, with where each is now, the coordinator last, which stays free for the
+// chat bar unless picked. The one picked is asked from then on, and a session open moves to it.
 function AgentPicker({ pairing, onPick }: { pairing: Pairing; onPick: (name: string) => void }) {
   const { agents, agent, fresh, own } = pairing;
   // Beside a session of its own, the agents on the board now: one that has gone isn't worth starting a pairing with.
   const here = fresh ? agents.filter((a) => a.state !== 'unseen' && a.name !== fresh.name) : agents;
   const listed = [...here.filter((a) => !a.coordinator), ...here.filter((a) => a.coordinator)];
   return (
-    <div className="pair-picker" role="menu" aria-label="Pair with">
+    <div className="pair-picker" role="menu" aria-label="Ask">
       {fresh && (
         <ul className="pair-picker-fresh">
           <li>

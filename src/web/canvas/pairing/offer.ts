@@ -1,5 +1,5 @@
-// What a piece names, for which agent its full view offers to pair with
-// ("Pair with Claude") before anyone picks one. The choice itself is the
+// What a piece names, for which agent its full view's chip asks ("Ask
+// Claude") before anyone picks one. The choice itself is the
 // one rule every place that names an agent asks (core/whoAnswers.ts): the
 // agent picked in the view, or paired with there; else the one agent the
 // piece names while it is on the board (on a task's canvas the agent the task
@@ -7,8 +7,8 @@
 // else the most reachable agent on the board, listening, asleep (Tricot wakes
 // it), then working, the agent this browser last paired with breaking a tie;
 // with none of them there, the one the piece names, else the board's first
-// agent, at the top of the Pair menu. Pairing goes straight to the agent, so
-// the board's coordinator has no say in it.
+// agent, at the top of the chip's menu. A request there goes straight to the
+// agent, so the board's coordinator has no say in it.
 //
 // Pure: the page's choice depends on nothing but what it is given.
 

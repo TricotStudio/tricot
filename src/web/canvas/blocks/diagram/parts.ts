@@ -61,10 +61,11 @@ export function drawnParts(svg: SVGSVGElement, graph: DiagramGraph, part: DrawnP
 }
 
 // The part under a click, wherever a click on a diagram picks one or looks one
-// up: `picking`, where it picks it (pairing in the full view; on the canvas,
-// a block whose parts are pinned), a box or an arrow that is a link (a
-// Mermaid click … href line) is picked and not followed; where it picks
-// nothing (viewing, a block that pins nothing), its link is left alone.
+// up: `picking`, where it picks it (in the full view, a click that asks
+// about it, which on a link is one with ⌥ held; on the canvas, a block whose
+// parts are pinned), a box or an arrow that is a link (a Mermaid click …
+// href line) is picked and not followed; where it picks nothing (a link
+// clicked in the full view, a block that pins nothing), its link is left alone.
 export function clickedPart(graph: DiagramGraph, blockId: string, event: MouseEvent, picking: boolean): PinDraft | null {
   const part = diagramPart(graph, blockId, event.target as Element);
   if (part && picking) event.preventDefault();

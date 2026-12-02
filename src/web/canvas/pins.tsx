@@ -291,14 +291,6 @@ export function wordsReleased(pressed: HTMLElement | null, selection: Selection 
   return range.intersectsNode(pressed) ? selectedWords(pressed, range) : null;
 }
 
-// The text of a pinnable element as people read it, and where a point in it
-// (a caret's node and offset) falls in that text: a note's full view takes
-// the sentence under a click with them.
-export function readText(container: HTMLElement): { text: string; at(node: Node, offset: number): number } {
-  const nodes = textNodes(container);
-  return { text: nodes.map((n) => n.data).join(''), at: (node, offset) => offsetOf(nodes, node, offset) };
-}
-
 // A single click picks a cell or a node, but the first click of a
 // double-click (which edits it) must not: picking waits a moment to see.
 export function useClickPick() {

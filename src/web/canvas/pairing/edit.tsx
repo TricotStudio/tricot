@@ -1,11 +1,11 @@
 // Editing a piece by hand in its full view (piece.tsx), as the canvas lets
 // people edit it: Edit in the bar, or a double-click while reading, opens the
-// kind's editor in place of the piece. Pair stays for pointing at parts.
+// kind's editor in place of the piece. Reading stays for pointing at parts.
 //
 // A kind edits in one of two ways:
 // - text: its words or source in a field (a note's Markdown, a diagram's or a
 //   scene's source, an image's caption), with what it will look like beside
-//   them. It saves when the person goes back to Read or Pair, presses Esc or
+//   them. It saves when the person goes back to reading, presses Esc or
 //   closes the view, as one new revision by them. If someone (an agent, most
 //   often) changes the piece meanwhile, what they typed isn't saved over it
 //   unasked: a band says so, and they keep theirs or take the new one.
@@ -77,7 +77,7 @@ export function useHandEdit<B extends Block>(block: B, name: string, edit: Piece
     setError(null);
   }, []);
 
-  // A press on Read, Pair, Close or Esc while saving waits for it.
+  // A press on Read (or the piece's own word), Close or Esc while saving waits for it.
   const pending = useRef<Promise<boolean> | null>(null);
   const stop = useCallback(async (): Promise<boolean> => {
     if (pending.current) return pending.current;

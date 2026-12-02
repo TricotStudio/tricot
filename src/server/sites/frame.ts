@@ -2,15 +2,18 @@
 // website it serves (inject.ts), to run inside the frame the board shows it
 // in. It does nothing until Tricot's page asks: only messages from its parent
 // window, at Tricot's own origin, are taken (acceptsMessage). Asked, it
-//   - in edit mode, outlines the element under the pointer, and a click picks
-//     it (a heading, a paragraph, a link…) instead of following it, and
-//     describes it to the page: a selector, its tag, its text, and on a page
-//     from a folder, the file and line it starts on;
+//   - lets people point at a part of the page while they browse it: text
+//     they highlight is said with the element that holds it, and while ⌥
+//     (Alt) is held the element under the pointer is outlined, and a click
+//     picks it (a heading, a paragraph, a link…) instead of following it. An
+//     element is described to the page as a selector, its tag, its text, and
+//     on a page from a folder, the file and line it starts on;
 //   - finds the elements pinned on the page again (findElement) and says
 //     where they are as the page scrolls, and which it couldn't find;
 //   - says when the site's files change, so the page reloads it.
-// In browse mode it only says which page is shown, and opens links to other
-// sites in a tab of their own.
+// Whatever else people do is the site's own: a plain click follows a link,
+// and one to another site opens in a tab of its own. It always says which
+// page is shown.
 //
 // The script is these functions as written (Function.toString), so each
 // reads only its arguments, the browser's globals and the functions before
@@ -124,17 +127,17 @@ function tricotFrame(config: { origins: string[] }): void {
   const send = (message: Record<string, unknown>) => {
     for (const origin of to) window.parent.postMessage({ ...message, tricot: 'site' }, origin);
   };
-  const rectOf = (el: Element) => {
-    const r = el.getBoundingClientRect();
-    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
-  };
+  const boxOf = (r: DOMRect) => ({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) });
+  const rectOf = (el: Element) => boxOf(el.getBoundingClientRect());
 
-  let editing = false;
+  let pointing = false; // people may point at parts: highlight text, ⌥-click an element
+  let alt = false; // ⌥ (Alt) is held, while pointing
   let changes: EventSource | null = null;
   let pinned: PinnedElement[] = [];
   let found = new Map<string, Element>();
-  let chosen: Element | null = null;
-  let hovered: Element | null = null;
+  let chosen: Element | null = null; // the element being asked about…
+  let quoted: Range | null = null; // …or the text highlighted, which shows as the page's own selection
+  let hovered: Element | null = null; // the element a click would pick, under the pointer
 
   // Outlines, drawn over the page: the element under the pointer, and the one being asked about.
   const outline = (color: string, fill: string, dashed: boolean) => {
@@ -156,21 +159,27 @@ function tricotFrame(config: { origins: string[] }): void {
     Object.assign(box.style, { display: 'block', left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` });
   };
 
+  // Where what is being asked about is: the element, or the text highlighted (none once the page drops it).
+  const chosenRect = () => {
+    if (chosen) return chosen.isConnected ? rectOf(chosen) : null;
+    const r = quoted?.getBoundingClientRect();
+    return r && (r.width || r.height) ? boxOf(r) : null;
+  };
   let queued = false;
   const report = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      place(hoverBox, editing ? hovered : null);
+      place(hoverBox, alt ? hovered : null);
       place(chosenBox, chosen);
-      if (!pinned.length && !chosen) return;
+      if (!pinned.length && !chosen && !quoted) return;
       const pins: Record<string, unknown> = {};
       for (const p of pinned) {
         const el = found.get(p.id);
         pins[p.id] = el && el.isConnected ? rectOf(el) : null;
       }
-      send({ type: 'rects', pins, chosen: chosen && chosen.isConnected ? rectOf(chosen) : null, scrollY: Math.round(window.scrollY) });
+      send({ type: 'rects', pins, chosen: chosenRect(), scrollY: Math.round(window.scrollY) });
     });
   };
 
@@ -205,48 +214,160 @@ function tricotFrame(config: { origins: string[] }): void {
   };
 
   const ours = (target: EventTarget | null) => target instanceof Element && target.hasAttribute('data-tricot');
-  document.addEventListener(
-    'mouseover',
+  // A field the page's own words are typed in: what is selected or held there is typing.
+  const editable = (el: Element | null) => Boolean(el && (el.closest('input, textarea, select') || (el as HTMLElement).isContentEditable));
+
+  // ⌥ (Alt) held outlines the element under the pointer, which a click then
+  // picks. Known from the keys while the frame has them, from Tricot's page
+  // while it has them ('alt'), and from the pointer as it moves; let go of
+  // as the frame loses the focus. ⌥ typed into a field is typing.
+  const holdAlt = (held: boolean) => {
+    const now = pointing && held;
+    if (now === alt) return;
+    alt = now;
+    document.documentElement.style.cursor = alt ? 'crosshair' : '';
+    report();
+  };
+  const altClick = (e: MouseEvent) => pointing && e.altKey && !e.ctrlKey && !e.metaKey;
+  window.addEventListener(
+    'keydown',
     (e) => {
-      if (!editing || ours(e.target)) return;
-      hovered = pickable(e.target as Element);
-      report();
+      if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !editable(document.activeElement)) holdAlt(true);
     },
     true,
   );
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (e.key === 'Alt') holdAlt(false);
+    },
+    true,
+  );
+  window.addEventListener('blur', () => holdAlt(false));
+  document.addEventListener(
+    'mouseover',
+    (e) => {
+      if (!pointing || ours(e.target)) return;
+      hovered = pickable(e.target as Element);
+      holdAlt(altClick(e));
+      if (alt) report();
+    },
+    true,
+  );
+  document.addEventListener('mousemove', (e) => pointing && holdAlt(altClick(e)), { capture: true, passive: true });
   document.addEventListener(
     'mouseleave',
     () => {
       hovered = null;
-      report();
+      if (alt) report();
     },
     true,
   );
-  // In edit mode a click picks; nothing on the page follows it.
-  for (const type of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'dblclick', 'auxclick', 'submit']) {
-    document.addEventListener(
+  // An ⌥-click picks, before the page's own listeners hear it: nothing on the
+  // page follows it, and the browser neither selects, focuses, nor downloads
+  // a link (⌥-click's own meaning in some browsers).
+  for (const type of ['pointerdown', 'pointerup']) {
+    window.addEventListener(type, (e) => altClick(e as MouseEvent) && e.stopImmediatePropagation(), true);
+  }
+  for (const type of ['mousedown', 'mouseup', 'dblclick', 'auxclick']) {
+    window.addEventListener(
       type,
       (e) => {
-        if (!editing) return;
+        if (!altClick(e as MouseEvent)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
       },
       true,
     );
   }
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (!altClick(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const el = pickable(e.target as Element);
+      if (!el || ours(el)) return;
+      chosen = el;
+      quoted = null;
+      send({ type: 'select', element: describe(el) });
+      report();
+    },
+    true,
+  );
+
+  // Text highlighted, with the pointer or with Shift and the keys, once it
+  // settles: said with the element that holds it, at the text's own place.
+  // The page keeps its selection, and the keys, so ⌘C copies it. Text in a
+  // field is typing, and a press or a key that leaves the selection as it was
+  // says nothing. One that lets go of the text being asked about (a press
+  // elsewhere, or Escape) says so: Tricot's page closes the prompt about it if
+  // nothing is typed there, and else keeps it, by the text's place.
+  const selectionNow = (): unknown[] => {
+    const s = document.getSelection();
+    return s && s.rangeCount ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : [];
+  };
+  const settle = (was: unknown[]) => {
+    if (!pointing) return;
+    const now = selectionNow();
+    if (now.length === was.length && now.every((v, i) => v === was[i])) return;
+    const s = document.getSelection();
+    if (!s || !s.rangeCount || s.isCollapsed) {
+      if (quoted) send({ type: 'unselect' });
+      return;
+    }
+    if (editable(document.activeElement)) return;
+    const text = s.toString().trim();
+    const range = s.getRangeAt(0);
+    const elementOf = (node: Node) => (node instanceof Element ? node : node.parentElement);
+    const inside = elementOf(range.commonAncestorContainer);
+    if (!text || !inside || editable(inside) || ours(inside)) return;
+    // The element a person would name that holds it all, else the one it starts in.
+    const start = elementOf(range.startContainer);
+    const holder = pickable(inside) ?? (start && pickable(start));
+    if (!holder) return;
+    chosen = null;
+    quoted = range.cloneRange();
+    send({ type: 'select', element: { ...describe(holder), rect: boxOf(range.getBoundingClientRect()) }, quote: text.slice(0, 2000) });
+    report();
+  };
+  let pressedOn: unknown[] = [];
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.isPrimary && e.button === 0) pressedOn = selectionNow();
+    },
+    true,
+  );
+  window.addEventListener(
+    'pointerup',
+    (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      const was = pressedOn;
+      setTimeout(() => settle(was), 0); // the selection a press makes is the page's once it is over
+    },
+    true,
+  );
+  let keyedFrom: unknown[] = [];
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Shift' && !e.repeat) keyedFrom = selectionNow();
+      else if (e.key === 'Escape' && quoted) send({ type: 'unselect' });
+    },
+    true,
+  );
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (e.key === 'Shift') settle(keyedFrom);
+    },
+    true,
+  );
+
   document.addEventListener(
     'click',
     (e) => {
-      if (editing) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        const el = pickable(e.target as Element);
-        if (!el) return;
-        chosen = el;
-        send({ type: 'select', element: describe(el) });
-        report();
-        return;
-      }
       // Browsing: a link to another site opens in a tab of its own, as the frame can't show it.
       const link = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!link || e.defaultPrevented) return;
@@ -268,19 +389,24 @@ function tricotFrame(config: { origins: string[] }): void {
 
   window.addEventListener('message', (e) => {
     if (!acceptsMessage(e, window.parent, origins)) return;
-    const m = e.data as { type: string; edit?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string };
+    const m = e.data as { type: string; point?: boolean; held?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string };
     if (m.type === 'mode') {
-      editing = Boolean(m.edit);
+      pointing = Boolean(m.point);
       hoverBox ??= outline('rgba(31,35,40,.75)', 'rgba(31,35,40,.04)', true);
       chosenBox ??= outline('#d97706', 'rgba(217,119,6,.12)', false);
-      document.documentElement.style.cursor = editing ? 'crosshair' : '';
-      if (!editing) hovered = null;
+      if (!pointing) {
+        holdAlt(false);
+        hovered = null;
+      }
       report();
+    } else if (m.type === 'alt') {
+      holdAlt(Boolean(m.held));
     } else if (m.type === 'pins' && Array.isArray(m.pins)) {
       pinned = m.pins.slice(0, 500);
       findAll();
     } else if (m.type === 'choose') {
       chosen = null;
+      quoted = null;
       if (m.selector) {
         try {
           chosen = document.querySelector(m.selector);

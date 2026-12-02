@@ -86,10 +86,13 @@
   inherits: false;
   initial-value: 0px;
 }
-.board-layout:has(> .chat-float > .chat-bar) {
+/* A block's full view (pairing.css), which the bar floats over, keeps room with it. */
+.board-layout:has(> .chat-float > .chat-bar),
+.board-layout:has(> .chat-float > .chat-bar) .pair-shell {
   --bar-room: 88px;
 }
-.board-layout:has(> .chat-float > .chat-threads-only) {
+.board-layout:has(> .chat-float > .chat-threads-only),
+.board-layout:has(> .chat-float > .chat-threads-only) .pair-shell {
   --bar-room: 64px;
 }
 .board-layout > .thread-dock {

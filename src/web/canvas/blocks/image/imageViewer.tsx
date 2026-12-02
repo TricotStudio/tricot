@@ -4,14 +4,16 @@
 // drawn at its real size on screen, never a small one scaled up, so it stays
 // sharp at every zoom.
 //
-// Viewed on your own, dragging pans it. Paired with an agent, dragging draws
-// a box round a region, and a click takes a small box round the spot, to ask
-// the agent to change it, or to leave a note; the arrow keys still pan. The
-// agent sends a new version of the picture, which the view shows at once,
-// keeping its zoom; boxes are fractions of the picture, so they stay where
-// they were drawn. An earlier version shows as it was, with no boxes.
+// Looking at it, dragging pans it and a double-click zooms. A click on the
+// picture takes a small box round the spot, and a drag with ⌥ (Alt) held
+// draws a box round a region, to ask the agent paired with, or any agent, to
+// change it, or to leave a note; a click waits a moment first, so a
+// double-click zooms without asking. The arrow keys pan. The agent sends a
+// new version of the picture, which the view shows at once, keeping its
+// zoom; boxes are fractions of the picture, so they stay where they were
+// drawn. An earlier version shows as it was, with no boxes.
 
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { nextBox } from '../../../../core/blocks/image/boxes';
 import { atVersion } from '../../../../core/canvas';
 import type { Block } from '../../../../core/types';
@@ -20,11 +22,15 @@ import { useCanvas } from '../../context';
 import { DRAFT_ANCHOR, PieceView, type PieceBodyProps } from '../../pairing/piece';
 import { boxBetween, isClick, spotBox, type Rect } from '../../pairing/pointing';
 import { usePanDrag, useZoom, ZOOM_KEYS, ZoomControls, ZoomHint, type Size } from '../../pairing/zoom';
+import { useClickPick } from '../../pins';
 import type { OverlayProps } from '../kind';
 import './imageViewer.css';
 import { routes, routeUrl } from '../../../../core/routes';
 
 type ImageBlock = Extract<Block, { type: 'image' }>;
+
+// The key held to draw a box, as the keyboard names it.
+const ALT = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌥' : 'Alt';
 
 const LABELS = {
   fit: { label: 'Fit', title: 'The whole picture (0)' },
@@ -51,7 +57,7 @@ function usePictureZoom(block: ImageBlock) {
 type Picturing = ReturnType<typeof usePictureZoom>;
 
 // The picture on its stage, with the boxes drawn on it.
-function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturing }: PieceBodyProps<ImageBlock> & { picturing: Picturing }) {
+function Picture({ block, placed, pointing, chosen, open, pick, unpick, openPin, picturing }: PieceBodyProps<ImageBlock> & { picturing: Picturing }) {
   const canvas = useCanvas();
   const { src, setLoaded, zoom } = picturing;
   const { natural, view, sheet: placedAt, active, fit, actual, pannable, percent, setHint, show } = zoom;
@@ -68,10 +74,16 @@ function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturi
     return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
   };
 
-  // Reading, dragging pans and two fingers pinch (zoom.tsx); pairing, dragging draws a box.
+  const pickBox = (box: Rect) => pick({ blockId: block.id, part: { kind: 'box', ...box }, quote: `box ${next}` });
+  const later = useClickPick();
+  const drew = useRef(false); // a box was just drawn: the click it ends in is not a spot
+  const spotted = useRef(false); // the last single click asked about its spot: a double-click it began zooms instead
+
+  // Dragging pans and two fingers pinch (zoom.tsx); with ⌥ held, dragging draws a box.
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    if (pointing && natural && sheet.current) {
+    drew.current = false;
+    if (pointing && e.altKey && natural && sheet.current) {
       e.currentTarget.setPointerCapture(e.pointerId);
       from.current = onPicture(e);
       setDrawing(boxBetween(from.current, from.current));
@@ -88,16 +100,35 @@ function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturi
     if (from.current) {
       const start = from.current;
       from.current = null;
+      drew.current = true;
       setDrawing(null);
       if (!natural) return;
       const shown = { width: natural.width * view.scale, height: natural.height * view.scale };
       const dragged = boxBetween(start, onPicture(e));
       const box = isClick(dragged, shown) ? spotBox(start, natural) : dragged;
-      if (box.w <= 0 || box.h <= 0) return;
-      pick({ blockId: block.id, part: { kind: 'box', ...box }, quote: `box ${next}` });
+      if (box.w > 0 && box.h > 0) pickBox(box);
       return;
     }
     pan.handlers.onPointerUp(e);
+  };
+  // A click on the picture (not a drag, which pans) asks about the spot, once
+  // it isn't the first of a double-click, which zooms. A double-click slower
+  // than that wait asks first: its zoom closes the prompt its first click
+  // opened.
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (drew.current) {
+      drew.current = false;
+      return;
+    }
+    if (e.detail === 1) spotted.current = false;
+    if (!pointing || !natural || !sheet.current || e.detail !== 1 || (e.target as Element).closest('button, a')) return;
+    const at = onPicture(e);
+    if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return; // the paper round it
+    const spot = spotBox(at, natural);
+    later.later(() => {
+      spotted.current = true;
+      pickBox(spot);
+    });
   };
 
   const asked = chosen?.part.kind === 'box' ? chosen.part : null;
@@ -105,7 +136,7 @@ function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturi
     ...placed.flatMap(({ pin, place }) => (place?.kind === 'box' ? [{ key: pin.id, box: place, n: place.n, pin }] : [])),
     ...(drawing ? [{ key: 'drawing', box: drawing, n: next, pin: undefined }] : asked ? [{ key: DRAFT_ANCHOR, box: asked, n: next, pin: undefined }] : []),
   ];
-  const cursor = pointing ? ' is-pointing' : pan.dragging ? ' is-dragging' : pannable ? ' is-pannable' : ' is-fitted';
+  const cursor = drawing ? ' is-boxing' : pan.dragging ? ' is-dragging' : pannable ? ' is-pannable' : ' is-fitted';
 
   return (
     <div className="image-full">
@@ -123,8 +154,12 @@ function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturi
           onPointerUp(e);
         }}
         onClickCapture={pan.handlers.onClickCapture}
+        onClick={onClick}
         onDoubleClick={(e) => {
-          if (pointing) return;
+          later.cancel();
+          if ((e.target as Element).closest('button, a')) return;
+          if (spotted.current) unpick();
+          spotted.current = false;
           const rect = e.currentTarget.getBoundingClientRect();
           const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
           if (active === 'fit') show(fit < actual - 0.001 ? 'actual' : 'double', at);
@@ -167,7 +202,7 @@ function Picture({ block, placed, pointing, chosen, open, pick, openPin, picturi
             </div>
           ))}
         </div>
-        <ZoomHint zoom={zoom}>{pointing ? 'Drag a box round a part, or click a spot · scroll to zoom' : 'Scroll or pinch to zoom · drag to pan'}</ZoomHint>
+        <ZoomHint zoom={zoom}>{pointing ? `Click a spot to ask about it, or ${ALT}-drag a box · drag to pan · scroll to zoom` : 'Scroll or pinch to zoom · drag to pan'}</ZoomHint>
       </div>
     </div>
   );
@@ -195,9 +230,9 @@ export function ImageView({ block, name, version, pinId, pinAsked, paired, onClo
       icon={<Icon name="image" />}
       title={title}
       from={from}
-      browse={{ label: 'View', hint: 'Zoom and pan on your own' }}
+      browse={{ label: 'View', hint: 'Zoom and pan: click a spot to ask about it' }}
       it="the image"
-      point="drag a box round a part, or click a spot,"
+      point={`click a spot, or ${ALT}-drag a box round a part,`}
       does="makes a new version of the image"
       example="make the button blue, say"
       controls={

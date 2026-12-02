@@ -1,21 +1,23 @@
 // A diagram's full view, in the pairing shell (canvas/pairing/piece.tsx):
 // the diagram drawn large on the paper, its pinned nodes and arrows in blue,
-// with their markers under it. Viewed on your own, or paired with an agent:
-// click a box, an arrow or an arrow's label (whatever the diagram's kind calls
-// them: a participant or a message, a class or a relation, a state or a
-// transition, an entity or a relationship, and in any other kind a labelled
-// piece, a mindmap's node or a Gantt chart's task; core/blocks/diagram/readers.ts) to
-// ask the agent to change it, or to leave a note; a box that is a link (a
-// click … href line) is picked, not followed. The agent changes the diagram's
-// Mermaid source; the view draws it anew, and each pin stays on its node (by
-// its id, or failing that its text) or its arrow (by the nodes it joins).
-// Edit, or a double-click while viewing, edits its source by hand, drawn
+// with their markers under it. Looking at it, a click on a box, an arrow or
+// an arrow's label (whatever the diagram's kind calls them: a participant or
+// a message, a class or a relation, a state or a transition, an entity or a
+// relationship, and in any other kind a labelled piece, a mindmap's node or
+// a Gantt chart's task; core/blocks/diagram/readers.ts) asks about it: the
+// agent paired with, or any agent, to change it, or a note on it. It waits a
+// moment first, so a double-click edits without asking. A click on a pinned
+// part opens what was said about it; a box that is a link (a click … href
+// line) is followed, and asked about with ⌥ (Alt) held. The agent changes
+// the diagram's Mermaid source; the view draws it anew, and each pin stays
+// on its node (by its id, or failing that its text) or its arrow (by the
+// nodes it joins). Edit, or a double-click, edits its source by hand, drawn
 // beside it as it is typed.
 //
 // It zooms as an image does (canvas/pairing/zoom.tsx): the wheel or a pinch
 // round the pointer, Fit, 100% and 200% in the bar, and dragging pans, while
-// a click still opens or picks the box under it. The drawing is redrawn at
-// its size on screen, so it stays sharp at every zoom.
+// a click still opens or asks about the box under it. The drawing is redrawn
+// at its size on screen, so it stays sharp at every zoom.
 
 import { useCallback, useLayoutEffect, useMemo, useState, type MouseEvent } from 'react';
 import { pinnedKinds, readDiagram, type DiagramGraph } from '../../../../core/blocks/diagram/readers';
@@ -23,6 +25,7 @@ import type { Block } from '../../../../core/types';
 import { Icon } from '../../../shared/components';
 import { DRAFT_ANCHOR, PieceView, type PieceBodyProps } from '../../pairing/piece';
 import { usePanDrag, useZoom, ZOOM_KEYS, ZoomControls, ZoomHint, type Size, type Zoom } from '../../pairing/zoom';
+import { useClickPick } from '../../pins';
 import type { OverlayProps } from '../kind';
 import { clickedPart, drawnParts, pointingWords, useArrowTwins, type DrawnPart } from './parts';
 import { Mermaid } from './Mermaid';
@@ -107,19 +110,24 @@ function DiagramParts({ block, placed, pointing, chosen, open, pick, openPin, si
     };
   }, [svg, chart, placed, chosen, open, block.id]);
 
-  // Pairing, a click picks the node or arrow under it; reading, it opens what was said about it.
+  // A click on a node or an arrow opens what was said about it, when it is
+  // pinned; else it asks about it, unless it is a link, which is followed
+  // (with ⌥ held, asked about). Asking waits out a double-click, which edits.
+  const later = useClickPick();
   const onClick = (event: MouseEvent) => {
-    if (!chart) return;
-    const part = clickedPart(chart, block.id, event, pointing);
+    if (!chart || event.detail > 1) return;
+    const followed = Boolean((event.target as Element).closest('a')) && !event.altKey;
+    const part = clickedPart(chart, block.id, event, pointing && !followed);
     if (!part) return;
-    if (pointing) return pick(part);
     const on = placed.find(({ place }) => {
       if (part.part.kind === 'node') return place?.kind === 'node' && place.nodeId === part.part.nodeId;
       if (part.part.kind !== 'arrow' || place?.kind !== 'arrow') return false;
       const { from, to, n = 0 } = part.part;
       return chart.arrows.find((a) => a.id === place.arrowId && a.from === from && a.to === to && a.n === n) !== undefined;
     });
+    if (pointing && followed) return;
     if (on) openPin(on.pin.id);
+    else if (pointing) later.later(() => pick(part));
   };
 
   const cursor = pan.dragging ? ' is-dragging' : zoom.pannable ? ' is-pannable' : '';
@@ -137,6 +145,7 @@ function DiagramParts({ block, placed, pointing, chosen, open, pick, openPin, si
           className={`zoom-sheet block-diagram diagram-full${zoom.sheet ? '' : ' is-unsized'}${pointing && chart ? ' is-pinnable' : ''}${placed.length ? ' has-pins' : ''}`}
           style={zoom.sheet ?? undefined}
           onClick={onClick}
+          onDoubleClickCapture={later.cancel}
           title={pointing ? (chart ? `${capital(pointingWords(chart).point)} to ask about it` : `Only the boxes and arrows of ${pinnedKinds} can be pointed at`) : undefined}
         >
           <Mermaid source={block.source} onRender={onRender} />
@@ -174,7 +183,7 @@ export function DiagramView({ block, name, version, pinId, pinAsked, paired, onC
       icon={<Icon name="diagram" />}
       title={block.title || 'Diagram'}
       from={from}
-      browse={{ label: 'View', hint: 'Look at it on your own, zooming and panning; click a marked part to see what was said about it' }}
+      browse={{ label: 'View', hint: 'Look at it, zooming and panning: click a part to ask about it, or a marked one to see what was said about it' }}
       it="the diagram"
       point={point}
       does="changes the diagram's source"

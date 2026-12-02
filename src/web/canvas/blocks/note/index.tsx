@@ -1,6 +1,6 @@
 // Note blocks: Markdown, edited in place. Selecting words pins them. A task
 // list in a note ("- [ ] step") ticks in place: a tick rewrites that line.
-// Open shows it full screen, to pair with an agent on its words (noteView.tsx).
+// Open shows it full screen, to ask an agent about its words (noteView.tsx).
 
 import { useRef } from 'react';
 import { retick, setTask, taskLines, taskProgress } from '../../../../core/taskList';
@@ -104,11 +104,11 @@ function NoteHead({ block }: { block: NoteBlock }) {
   );
 }
 
-// Open: its full view, to read it at a reading size or pair with an agent on its words.
+// Open: its full view, to read it at a reading size or ask an agent about its words.
 function NoteTools({ block, viewing }: ToolsProps<NoteBlock>) {
   const canvas = useCanvas();
   return (
-    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it or pair with an agent on its words (Enter)">
+    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it or ask an agent about its words (Enter)">
       Open
     </button>
   );

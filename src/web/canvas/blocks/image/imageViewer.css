@@ -28,9 +28,10 @@
 }
 
 /* ---- in the pairing shell (imageViewer.tsx) -----------------------------------------
-   The stage fills the piece; while pairing, the pointer draws boxes. A box's
-   number opens what was said about it; the markers of its boxes sit in a row
-   under the picture. */
+   The stage fills the piece, panned and zoomed as on its own (zoom.css); a
+   box drawn with ⌥ held draws with a crosshair. A box's number opens what
+   was said about it; the markers of its boxes sit in a row under the
+   picture. */
 
 .image-full {
   flex: 1;
@@ -41,7 +42,7 @@
 .image-full .image-viewer-stage {
   flex: 1;
 }
-.image-viewer-stage.is-pointing {
+.image-viewer-stage.is-boxing {
   cursor: crosshair;
 }
 .image-full-box .pin-box-n {

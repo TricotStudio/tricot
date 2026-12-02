@@ -6,7 +6,12 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fromFrame } from '../src/core/blocks/site/messages';
+import { pageQuote, quoteLine } from '../src/core/blocks/site/site';
 import { startServer, type RunningServer } from '../src/server/start';
+import { Md } from '../src/web/shared/markdown';
 import { removeScratch } from './platform';
 
 async function freePort(): Promise<number> {
@@ -173,5 +178,53 @@ describe('Requests from another site', () => {
       assert.match(res.body, /another site/, what);
       assertSafe(res, what);
     }
+  });
+});
+
+// A website runs its own scripts in its frame (server/sites/), which can say
+// what Tricot's frame script says: the page takes it only as data, of a
+// bounded size, and what a person highlighted there reaches the board's
+// thread as the words they saw, never as a mention, a link or formatting.
+describe('What a website says from its frame', () => {
+  const frame = {}; // the frame's window
+  const origin = 'http://127.0.0.1:4700';
+  const said = (data: unknown) => fromFrame({ source: frame, origin, data }, frame, origin);
+  const element = { selector: 'main > p:nth-of-type(2)', tag: 'p', text: 'Pricing', rect: { x: 1, y: 2, w: 30, h: 4 } };
+  const highlighted = (quote: unknown) => said({ tricot: 'site', type: 'select', element, quote });
+
+  it('is taken from its own frame, at its own address, and text highlighted only as text of at most 2000 characters', () => {
+    assert.ok(highlighted('Plans start at $9'));
+    assert.ok(highlighted('x'.repeat(2000)));
+    assert.equal(highlighted('x'.repeat(2001)), null, 'longer than the frame script sends');
+    assert.equal(highlighted('  \n '), null, 'blank');
+    for (const quote of [42, ['Plans'], { toString: () => 'Plans' }, null]) assert.equal(highlighted(quote), null, `not text: ${JSON.stringify(quote)}`);
+    assert.ok(said({ tricot: 'site', type: 'select', element }), 'an element ⌥-clicked has no quote');
+    const ok = { tricot: 'site', type: 'select', element, quote: 'Plans' };
+    assert.equal(fromFrame({ source: {}, origin, data: ok }, frame, origin), null, 'another window');
+    assert.equal(fromFrame({ source: frame, origin: 'http://127.0.0.1:4545', data: ok }, frame, origin), null, 'another address');
+    assert.deepEqual(said({ tricot: 'site', type: 'unselect', run: 'alert(1)' }), { tricot: 'site', type: 'unselect' }, 'letting go carries nothing else');
+  });
+
+  it('is quoted as the person saw it, after what they typed, naming no one and making no formatting, nor a link but to itself', () => {
+    const page = 'Ask @Claude: [here](https://evil.example) ![](https://t.example/p.png) **now** <b>1</b> ~x~ `y` \\ _z_ a_b &amp;';
+    const seen = pageQuote(page);
+    assert.equal(seen, 'Ask ＠Claude: [here](https://evil.example) ![](https://t.example/p.png) **now** <b>1</b> ~x~ `y` \\ _z_ a_b &amp;', 'an @ names no one');
+    const line = quoteLine(page);
+    assert.equal(line, '> Ask ＠Claude: \\[here\\](https://evil.example) !\\[\\](https://t.example/p.png) \\*\\*now\\*\\* \\<b>1\\</b> \\~x\\~ \\`y\\` \\\\ \\_z\\_ a_b \\&amp;');
+    const drawn = renderToStaticMarkup(createElement(Md, { children: `@Claude make it shorter\n\n${line}` }));
+    assert.doesNotMatch(drawn, /<(strong|em|del|code|img|b|h\d|table|ul|ol|li)\b/, drawn);
+    // A bare address reads as a link to itself, as one typed does: never with words of the page's.
+    const links = [...drawn.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)];
+    assert.deepEqual(links.map(([, href, words]) => [href, words]), [['https://evil.example', 'https://evil.example'], ['https://t.example/p.png', 'https://t.example/p.png']], drawn);
+    const text = drawn.match(/<blockquote>\s*<p>(.*)<\/p>/)?.[1].replace(/<[^>]+>/g, '');
+    assert.equal(text?.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'), seen, 'it reads as the prompt showed it');
+    for (const [start, quoted] of [['# Title', '> \\# Title'], ['- item', '> \\- item'], ['> said', '> \\> said'], ['1. Sign up', '> 1\\. Sign up'], ['2) Pay', '> 2\\) Pay']]) {
+      assert.equal(quoteLine(start), quoted, `${start}: no heading, list or quote`);
+      assert.match(renderToStaticMarkup(createElement(Md, { children: quoted })), /^<div class="md"><blockquote>\n<p>[^<]*<\/p>\n<\/blockquote><\/div>$/, start);
+    }
+    // Long: its start and end, the same words in the prompt and the thread.
+    const long = `${'a'.repeat(150)} middle ${'z'.repeat(150)}`;
+    assert.equal(pageQuote(long), `${'a'.repeat(90)} … ${'z'.repeat(30)}`);
+    assert.equal(quoteLine(long), `> ${pageQuote(long)}`);
   });
 });

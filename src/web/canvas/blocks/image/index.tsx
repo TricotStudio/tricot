@@ -42,7 +42,7 @@ function usePictureSize(block: Extract<Block, { type: 'image' }>): PixelSize | n
 }
 
 // An image block's menu: View opens its picture at full size (where people
-// pair with an agent on it, imageViewer.tsx); Natural size
+// ask an agent about it, imageViewer.tsx); Natural size
 // sizes the block to show the picture at its natural size, at 1x; and what its
 // connector adds, for a picture it brought in (Refresh).
 function ImageTools(props: ToolsProps<ImageBlock>) {
@@ -54,7 +54,7 @@ function ImageTools(props: ToolsProps<ImageBlock>) {
   const FromConnector = block.origin && webConnector(block.origin.connector)?.ImageTools; // what its connector does with a picture it brought in
   return (
     <>
-      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="See the picture at full size, or pair with an agent on it (Enter)">
+      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="See the picture at full size, or ask an agent about it (Enter)">
         View
       </button>
       <button

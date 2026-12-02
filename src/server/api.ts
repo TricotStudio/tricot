@@ -496,7 +496,7 @@ export function createApiRouter(
 
   // Pairing sessions (server/pairing.ts): a person starting one with an agent
   // in a piece's full view, its page saying it is still there, and leaving it.
-  // An ended one answers 404 with ended: the page goes back to browsing.
+  // An ended one answers 404 with ended: the view reads on, and its next request starts one again.
   const pairs = () => {
     if (!pairing) throw new BoardError('Pairing is not offered on this server.');
     return pairing;

@@ -18,7 +18,8 @@ export interface Rect {
   h: number;
 }
 
-// An element a person picked in edit mode, as the frame describes it.
+// An element a person pointed at (⌥-clicked, or holding the text they
+// highlighted), as the frame describes it.
 export interface PickedElement {
   selector: string;
   tag: string;
@@ -40,11 +41,15 @@ export type FromFrame =
   | { tricot: 'site'; type: 'ready'; page: string; title: string; scrollY: number } // a page loaded (or a single-page app moved)
   | { tricot: 'site'; type: 'rects'; pins: Record<string, Rect | null>; chosen: Rect | null; scrollY: number } // where things are, as it scrolls
   | { tricot: 'site'; type: 'found'; page: string; found: string[]; lost: string[] } // which pinned elements it found
-  | { tricot: 'site'; type: 'select'; element: PickedElement } // a person picked an element in edit mode
+  // A person ⌥-clicked an element, or highlighted text (`quote`) in one, whose place is then the text's.
+  | { tricot: 'site'; type: 'select'; element: PickedElement; quote?: string }
+  // The person let go of the text they highlighted (a press elsewhere on the page, or Escape): an empty prompt about it closes.
+  | { tricot: 'site'; type: 'unselect' }
   | { tricot: 'site'; type: 'changed'; scrollY: number }; // the site's files changed: reload it
 
 export type ToFrame =
-  | { tricot: 'site'; type: 'mode'; edit: boolean }
+  | { tricot: 'site'; type: 'mode'; point: boolean } // people may point at parts: highlight text, ⌥-click an element
+  | { tricot: 'site'; type: 'alt'; held: boolean } // ⌥ (Alt) is held, or let go, while Tricot's page has the keys
   | { tricot: 'site'; type: 'pins'; pins: PinnedElement[] }
   | { tricot: 'site'; type: 'choose'; selector: string | null } // keep this element marked as the one being asked about, or none
   | { tricot: 'site'; type: 'scrollTo'; y: number }
@@ -81,8 +86,11 @@ export function fromFrame(event: { source: unknown; origin: string; data: unknow
       const el = data.element as Record<string, unknown> | null;
       const ok = el && isText(el.selector, 500) && isText(el.tag, 40) && isText(el.text) && isRect(el.rect);
       const extra = el && (el.file === undefined || isText(el.file, 400)) && (el.line === undefined || Number.isInteger(el.line));
-      return ok && extra ? (data as FromFrame) : null;
+      const quote = data.quote === undefined || (isText(data.quote) && (data.quote as string).trim() !== '');
+      return ok && extra && quote ? (data as FromFrame) : null;
     }
+    case 'unselect':
+      return { tricot: 'site', type: 'unselect' };
     case 'changed':
       return typeof data.scrollY === 'number' ? (data as FromFrame) : null;
     default:

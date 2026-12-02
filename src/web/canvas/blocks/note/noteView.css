@@ -1,7 +1,8 @@
 /* ---- a note's full view (noteView.tsx) -------------------------------------------
    The note on a sheet, at a reading size, as wide as Markdown's prose goes
-   (markdown.css) where the window has room. While pairing, a selection shows in the amber of a part being
-   asked about. */
+   (markdown.css) where the window has room. A selection, which asks about
+   its words, shows in the amber of a part being asked about; marked words
+   open their thread. */
 
 .note-full-sheet {
   width: min(920px, calc(100% - 48px));
@@ -16,12 +17,6 @@
 }
 .note-full .pin-mark.is-open {
   background: color-mix(in srgb, var(--pin) 26%, var(--surface));
-}
-.note-full.is-pointing {
-  cursor: text;
-}
-.note-full.is-pointing .pin-mark {
-  cursor: text;
 }
 .note-full.is-pointing ::selection {
   background: var(--pin-draft-bg);

@@ -1,7 +1,8 @@
 // Pairing sessions as they run (core/pairing.ts): who is pairing with which
 // agent on which piece, kept in memory like presence and steps. A session
-// starts as a person picks "Pair with <agent>" in a piece's full view, and
-// ends when they leave it (Browse, Close, another agent), when nothing has
+// starts with a person's first request in a piece's full view (or as the view
+// opens where it joins one), and ends when they leave it (Close, another
+// agent picked in its "Ask <agent>" chip), when nothing has
 // happened in it for PAIRING_IDLE_MS, or when its page stops saying it is
 // there (PAIRING_GONE_MS). The board keeps a line as each starts, and the
 // summary as each ends (core/store/pairing.ts); a server restart ends them

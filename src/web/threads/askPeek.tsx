@@ -14,8 +14,14 @@ import './askPeek.css';
 // opens that thread. Open on Home goes to the conversation at the latest of
 // it; ✕ or Esc lets it go, and the next ask takes its place. It changes
 // nothing: the ask is stored as every ask from the bar is.
+//
+// Over a block's full view paired with a session of its own, the bar replies
+// in that session's thread (canvas/viewAim.ts), and the peek holds the
+// exchange there (`thread`, its title): it says so, and Open opens the thread.
+// Esc in it is its own, never the view's under it, which Esc would close.
 
 interface Props {
+  thread?: string; // the thread of work it was said in, by its title, rather than the conversation
   asked?: string; // where it was asked, as Home's conversation tags it: "asked on Tidy docs"
   work?: { thread: Thread; how: 'taken' | 'moved' }; // the work it is now part of
   onHome: () => void;
@@ -24,24 +30,31 @@ interface Props {
   children?: ReactNode; // the exchange; none once its thread has moved into work
 }
 
-export function AskPeek({ asked, work, onHome, onWork, onClose, children }: Props) {
+export function AskPeek({ thread, asked, work, onHome, onWork, onClose, children }: Props) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     e.preventDefault();
+    e.stopPropagation(); // the peek's alone: a full view under it closes on an Escape it hears (pairing/shell.tsx)
     onClose();
   };
   const owner = work?.thread.owner?.split(' · ')[0];
   return (
-    <section className="ask-peek" aria-label="The answer, in the conversation" onKeyDown={onKeyDown}>
+    <section className="ask-peek" aria-label={thread ? `The answer, in ${thread}` : 'The answer, in the conversation'} onKeyDown={onKeyDown}>
       <header className="ask-peek-head">
-        <span className="conversation-swatch" aria-hidden />
+        {thread ? <Icon name="thread" /> : <span className="conversation-swatch" aria-hidden />}
         <span className="ask-peek-where">
-          <strong>In the conversation</strong>
+          <strong>{thread ? `In “${thread}”` : 'In the conversation'}</strong>
           {asked && <span className="ask-peek-asked"> · {asked}</span>}
         </span>
-        <button type="button" className="ask-peek-home" onClick={onHome} title="Open the board's conversation on its Home, at this">
-          Open on Home <Icon name="arrow-right" />
-        </button>
+        {thread ? (
+          <button type="button" className="ask-peek-home" onClick={onHome} title="Open the thread">
+            Open <Icon name="arrow-right" />
+          </button>
+        ) : (
+          <button type="button" className="ask-peek-home" onClick={onHome} title="Open the board's conversation on its Home, at this">
+            Open on Home <Icon name="arrow-right" />
+          </button>
+        )}
         <button type="button" className="ask-peek-close" onClick={onClose} aria-label="Dismiss" title="Dismiss (Esc)">
           <Icon name="x" />
         </button>

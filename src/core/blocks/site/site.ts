@@ -147,6 +147,37 @@ export function elementText(text: string): string {
   return clip(pageText(text), MAX_TEXT);
 }
 
+// Text highlighted on a page, as the prompt about it shows it and a request
+// or a note quotes it: the page's words, as the board keeps them (pageText),
+// their start and end when long, and with their @s made plain so that they
+// name no one on the board. The same words in both, so what is sent is what
+// the person saw.
+const QUOTED = { start: 90, end: 30 };
+export function pageQuote(text: string): string {
+  const words = pageText(text);
+  const kept = words.length <= QUOTED.start + QUOTED.end + 3 ? words : `${words.slice(0, QUOTED.start).trimEnd()} … ${words.slice(-QUOTED.end).trimStart()}`;
+  return kept.replace(/@/g, '＠');
+}
+
+// The same words as a Markdown quote line, after what the person typed: what
+// Markdown would read as formatting escaped, so the page's words read in the
+// board's thread just as the prompt showed them, and make no link with words
+// of their own, picture, HTML, code, emphasis, heading or list there. Only
+// what forms something where it stands is escaped (a # or a - only first, a _
+// only outside a word), so a bare address (https://my-site.example/a_b) keeps
+// its characters and reads as a link to itself, as one a person types does:
+// what it shows is where it goes.
+const WORD = /[\p{L}\p{N}]/u;
+export function quoteLine(text: string): string {
+  const escaped = pageQuote(text)
+    .replace(/[\\`*~[\]<]/g, '\\$&') // code, emphasis, strikethrough, links and pictures, HTML
+    .replace(/_/g, (u, at: number, all: string) => (WORD.test(all[at - 1] ?? '') && WORD.test(all[at + 1] ?? '') ? u : '\\_')) // emphasis
+    .replace(/&(?=#?\w+;)/g, '\\&') // a character reference, which would read as another character
+    .replace(/^[#>+\-=]/, '\\$&') // a heading, a quote in the quote, a list, a rule
+    .replace(/^(\d+)([.)])/, '$1\\$2'); // a numbered list
+  return `> ${escaped}`;
+}
+
 // A selector as the frame script writes one: an id (#hero, one that needs
 // no escaping) or a tag, with :nth-of-type(n) when it has siblings of its
 // kind, joined by " > ". Nothing else is taken, so a selector says nothing

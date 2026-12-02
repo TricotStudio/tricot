@@ -45,7 +45,7 @@ import type { BlocksClip } from './clip';
 import { useTheme } from '../themes';
 import { CanvasContext, type CanvasContextValue, type CanvasOwner, type EvidenceOption, type PinDraft } from './context';
 import type { AddContext } from './blocks/kind';
-import { webKindOf } from './blocks/registry';
+import { blockIcon, webKindOf } from './blocks/registry';
 import { useBoxLeavesGroups } from './boxSelect';
 import { useCopyBlocks } from './copy';
 import { ARROW_HEAD, drawTools, useDrawing, useDrawKeys, useDrawTools } from './tools';
@@ -54,6 +54,7 @@ import { PanHint } from './panHint';
 import { BlockNode, FrameNode, LinkEdge, type CanvasNode, type LinkEdgeType } from './nodes';
 import { PinPrompt, PinThread, wordsPressed, wordsReleased } from './pins';
 import { setPageSelection } from './pageSelection';
+import { hideFullView, showFullView } from './viewAim';
 import { useUndoDelete } from './undo';
 
 const nodeTypes = { block: BlockNode, frame: FrameNode };
@@ -133,7 +134,7 @@ interface Props {
   // What holds it opens a block's full view on it (the Files view): this
   // block's, as soon as it is drawn, and it is told when the person closes it.
   opens?: string;
-  paired?: boolean; // and opens it already paired (the Files view's Pair)
+  paired?: boolean; // and opens it joined to its pairing session (the Files view's Pair)
   onClosed?: () => void;
 }
 
@@ -776,7 +777,7 @@ function CanvasSurface(props: Props) {
   // is open already; else by its chip, out from under another block's full
   // view, shown as a comment's quote shows it once its block is drawn. A
   // pairing opened from Home (`pair`, its agent) opens in the block's full
-  // view, paired with that agent again, where the kind has one.
+  // view, joined to that agent's session again, where the kind has one.
   // Opened, its replies are seen.
   const showPin = useCallback(
     (pin: Pin, pair?: string) => {
@@ -901,6 +902,14 @@ function CanvasSurface(props: Props) {
   const threadPin = thread ? canvas.pins.find((p) => p.id === thread) : undefined;
   const overlaid = overlay ? canvas.blocks.find((b) => b.id === overlay.blockId) : undefined;
   const Overlay = overlaid && webKindOf(overlaid.type).overlay;
+  // The chat bar floats over a block's full view, aimed at the block it shows (viewAim.ts), unless another view covers it.
+  const viewed = overlaid && Overlay && !(readOnly && Overlay.changes) && !covered ? { id: overlaid.id, type: overlaid.type, name: blockName(overlaid, 60) } : undefined;
+  const { id: viewedId, type: viewedType, name: viewedName } = viewed ?? {};
+  useEffect(() => {
+    if (!viewedId || !viewedType || !viewedName) return;
+    showFullView({ blockId: viewedId, name: viewedName, icon: blockIcon(viewedType) });
+    return () => hideFullView(viewedId);
+  }, [viewedId, viewedType, viewedName]);
 
   return (
     <CanvasContext.Provider value={context}>

@@ -46,6 +46,11 @@
   height: 14px;
   border-radius: 4px;
 }
+/* In a thread of work (a pairing session's, over a block's full view): its mark in place of the swatch. */
+.ask-peek-head > .icon {
+  flex: none;
+  color: var(--muted);
+}
 .ask-peek-where {
   flex: 1 1 auto;
   min-width: 0;

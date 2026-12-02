@@ -1,16 +1,19 @@
 // A chart's full view, in the pairing shell (canvas/pairing/piece.tsx): the
 // chart drawn large on a sheet, its pinned bars, points and slices outlined
-// in blue, with their markers under it. Viewed on your own, or paired with an
-// agent: click a bar, a point or a slice (a category, or one series of it),
-// or a series in the legend, to ask the agent to change it, or to leave a
-// note. The agent changes the chart's data; the view draws it anew, and each
-// pin stays on its category and series, found again by their names. Edit,
-// or a double-click while viewing, edits its kind and numbers by hand.
+// in blue, with their markers under it. Looking at it, a click on a bar, a
+// point or a slice (a category, or one series of it), or on a series in the
+// legend, asks about it: the agent paired with, or any agent, to change it,
+// or a note on it. It waits a moment first, so a double-click edits without
+// asking. A click on a pinned part opens what was said about it. The agent
+// changes the chart's data; the view draws it anew, and each pin stays on its
+// category and series, found again by their names. Edit, or a double-click,
+// edits its kind and numbers by hand.
 
 import { CHART_KINDS, CHART_KIND_LABEL } from '../../../../core/blocks/chart/chart';
 import type { Block } from '../../../../core/types';
 import { Icon } from '../../../shared/components';
 import { DRAFT_ANCHOR, PieceView, type PieceBodyProps } from '../../pairing/piece';
+import { useClickPick } from '../../pins';
 import type { OverlayProps } from '../kind';
 import type { BlockPatch } from '../../../shared/api';
 import { ChartData, ChartPlot, chartDraft, chartMarkOf, type ChartMark } from './chart';
@@ -26,13 +29,14 @@ function ChartParts({ block, placed, pointing, chosen, open, pick, openPin }: Pi
     ...placed.flatMap(({ pin, place }) => (place?.kind === 'point' ? [{ id: pin.id, category: place.row, series: place.series, draft: false, open: pin.id === open }] : [])),
     ...(asked ? [asked] : []),
   ];
+  const later = useClickPick();
   const onPick = (category: number | null, series: number | null) => {
     const draft = chartDraft(block, category, series);
-    if (draft) pick(draft);
+    if (draft) later.later(() => pick(draft));
   };
   return (
     <div className="chart-full-wrap">
-      <div className={`piece-sheet chart-full${pointing ? ' is-pointing' : ''}`}>
+      <div className={`piece-sheet chart-full${pointing ? ' is-pointing' : ''}`} onDoubleClickCapture={later.cancel}>
         <ChartPlot block={block} marks={marks} pinnable={pointing} full onPick={onPick} onOpen={openPin} />
       </div>
     </div>
@@ -96,7 +100,7 @@ export function ChartView({ block, name, version, pinId, pinAsked, paired, onClo
       icon={<Icon name="chart" />}
       title={block.title || 'Chart'}
       from={from}
-      browse={{ label: 'View', hint: 'Look at it on your own; click a marked part to see what was said about it' }}
+      browse={{ label: 'View', hint: 'Look at it: click a part to ask about it, or a marked one to see what was said about it' }}
       it="the chart"
       point={pointWords(block)}
       does="changes the chart's data"

@@ -48,17 +48,20 @@ interface Props {
   // The threads button, floating only: how many threads wait on you, and the list it opens.
   threads?: ThreadsOpener;
   // What goes with what's sent, as a chip before the field: blocks selected
-  // on a Sketchbook page ("2 blocks"), its ✕ letting go of them; or, on a
+  // on a Sketchbook page ("2 blocks"), its ✕ letting go of them; the block a
+  // full view shows, which goes while the view is open, with no ✕; or, on a
   // board's Home, the thread the bar is aimed at (timeline.tsx), its ✕
   // putting the thread down.
-  context?: { label: string; title: string; onRemove: () => void; icon?: IconName; remove?: { label: string; title: string } };
+  context?: { label: string; title: string; onRemove?: () => void; icon?: IconName; remove?: { label: string; title: string } };
   replying?: boolean; // answers in a thread that exists, not a new message: it reaches every agent on the board, not only the coordinator
-  to?: string; // answers one agent (a pairing's, on Home): it reaches that agent alone
+  to?: string; // answers one agent (a pairing's, on Home or over a full view): it reaches that agent alone
+  // Floating over a block's full view, which hears Escape on the window: the bar's Escape stays the bar's.
+  ownEscape?: boolean;
   error?: string | null;
 }
 
 export function ChatBar(props: Props) {
-  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, error } = props;
+  const { docked, value, onValue, onSend, placeholder, label, sendLabel, busy, field, lenses, threads, context, replying = false, to, ownEscape = false, error } = props;
   // A ^Lens alone says nothing to send.
   const said = lenses ? splitLensCommand(value, lenses.map((l) => l.name)).body : value.trim();
   const ready = Boolean(said) && !busy;
@@ -66,10 +69,12 @@ export function ChatBar(props: Props) {
     event.preventDefault();
     if (ready) onSend();
   };
-  // Floating, Esc lets go of the bar, keeping what's typed; docked, it
-  // closes the conversation (threads.tsx).
+  // Floating, Esc lets go of the bar, keeping what's typed, and nothing else;
+  // docked, it closes the conversation (threads.tsx).
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape' && !docked) field.current?.blur();
+    if (event.key !== 'Escape' || docked) return;
+    field.current?.blur();
+    if (ownEscape) event.stopPropagation();
   };
   const bar = (
     <form className={`chat-bar${docked ? ' is-docked' : ''}`} onSubmit={submit} aria-label="Talk to agents">
@@ -78,9 +83,11 @@ export function ChatBar(props: Props) {
         <span className="chat-context" title={context.title}>
           <Icon name={context.icon ?? 'group'} />
           <span className="chat-context-label">{context.label}</span>
-          <button type="button" className="chat-context-remove" onClick={context.onRemove} aria-label={context.remove?.label ?? `Leave out ${context.label}`} title={context.remove?.title ?? 'Leave them out (deselects them)'}>
-            <Icon name="x" />
-          </button>
+          {context.onRemove && (
+            <button type="button" className="chat-context-remove" onClick={context.onRemove} aria-label={context.remove?.label ?? `Leave out ${context.label}`} title={context.remove?.title ?? 'Leave them out (deselects them)'}>
+              <Icon name="x" />
+            </button>
+          )}
         </span>
       )}
       <MentionInput

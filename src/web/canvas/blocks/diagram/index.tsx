@@ -3,8 +3,8 @@
 // arrows, a sequence diagram's participants and messages, a class diagram's,
 // a state diagram's, an entity relationship diagram's) can be pinned, and of
 // every other kind, the labelled pieces Mermaid draws (a mindmap's nodes).
-// Double-click edits the source; Open shows it full screen, to pair with an
-// agent on its parts (diagramView.tsx).
+// Double-click edits the source; Open shows it full screen, to ask an agent
+// about its parts (diagramView.tsx).
 
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { readDiagram } from '../../../../core/blocks/diagram/readers';
@@ -106,11 +106,11 @@ function DiagramBody({ block, placed }: { block: Extract<Block, { type: 'diagram
   );
 }
 
-// Open: its full view, to see it large or pair with an agent on its parts.
+// Open: its full view, to see it large or ask an agent about its parts.
 function DiagramTools({ block, viewing }: ToolsProps<Extract<Block, { type: 'diagram' }>>) {
   const canvas = useCanvas();
   return (
-    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to see it large or pair with an agent on its boxes and arrows (Enter)">
+    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to see it large or ask an agent about its boxes and arrows (Enter)">
       Open
     </button>
   );

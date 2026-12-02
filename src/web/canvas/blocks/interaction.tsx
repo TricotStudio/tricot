@@ -44,6 +44,39 @@ export function dragged(event: MouseEvent, from: { x: number; y: number }): bool
   return Math.abs(event.clientX - from.x) + Math.abs(event.clientY - from.y) > 4;
 }
 
+// A press that began on an element, and the button coming up wherever it
+// does, for what a drag from there selected: what it returns goes on the
+// element's onMouseDown, and `onRelease` is called once the button is up and
+// the browser has done with it (after the click), so the selection is what
+// the press left: a click inside words selected earlier has let go of them.
+// A press that comes first (the second of a double-click, quick) takes the
+// place of the one before.
+export function useRelease(onRelease: (event: globalThis.MouseEvent) => void) {
+  const latest = useRef(onRelease);
+  latest.current = onRelease;
+  const waiting = useRef<((event: globalThis.MouseEvent) => void) | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (waiting.current) document.removeEventListener('mouseup', waiting.current);
+      clearTimeout(timer.current);
+    },
+    [],
+  );
+  return (event: MouseEvent) => {
+    if (event.button !== 0) return;
+    if (waiting.current) document.removeEventListener('mouseup', waiting.current);
+    clearTimeout(timer.current);
+    const up = (released: globalThis.MouseEvent) => {
+      document.removeEventListener('mouseup', up);
+      waiting.current = null;
+      timer.current = setTimeout(() => latest.current(released));
+    };
+    waiting.current = up;
+    document.addEventListener('mouseup', up);
+  };
+}
+
 // A click with ⇧, ⌘ or Ctrl held adds the block to the selection, or takes it
 // out, wherever on the block it lands: it doesn't pick a part to pin. With ⇧
 // the canvas takes the press itself, so there is no press here to drag from.

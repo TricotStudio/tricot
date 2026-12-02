@@ -20,6 +20,12 @@
   display: flex;
   justify-content: center;
 }
+/* Over a block's full view, which covers the tab (canvas/pairing/pairing.css),
+   the bar floats over the view too, in the room the view keeps at its foot
+   for it (--bar-room, board.css), aimed at the block it shows (threads.tsx). */
+.chat-float.is-over-view {
+  z-index: var(--z-docked);
+}
 
 /* Over it, what follows from it, stacked up from the bar: the work under way
    (workStrip.tsx) just over it, and over that the answer to what was just
@@ -399,6 +405,11 @@
 .chat-context .icon {
   width: 14px;
   height: 14px;
+}
+/* One with nothing to let go of (a full view's block, which goes while the
+   view is open) ends on its words. */
+.chat-context:not(:has(> .chat-context-remove)) {
+  padding-right: 10px;
 }
 .chat-context-remove {
   display: inline-grid;

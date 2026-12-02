@@ -1,25 +1,26 @@
 // A canvas block's full view in the pairing shell (shell.tsx), for the kinds
 // whose own parts take requests: a code block's lines, a note's words, a
 // diagram's nodes and arrows, boxes on an image (core/parts.ts). The same as
-// a website's or a Google Doc's: Read (or View) on your own, or "Pair with
-// <agent>", where pointing at a part opens a prompt by it to ask the agent
-// to change it, or to leave a note. A request goes straight to the agent
-// paired with (core/pairing.ts addressTo); its thread opens on the part,
-// with the agent's live steps under it (pinLine.tsx); and the session's list
-// is beside the piece once it has a request. When the agent's change lands
-// (a new revision of the block, live from the board), the piece shows it
-// where it was, and its pins stay on their parts as far as the kind finds
+// a Google Doc's: reading it, pointing at a part (or highlighting some of it)
+// opens a prompt by it to ask the agent the bar's chip names ("Ask <agent>
+// ▾") to change it, or to leave a note. The first request starts the pairing
+// session, which the view waits for (session.ts), and closing the view ends
+// it. A request goes straight to that agent (core/pairing.ts addressTo), a
+// reply on a pin to the agent its request went to; its thread opens on the
+// part, with the agent's live steps under it (pinLine.tsx); and the session's
+// list is beside the piece once it has a request. When the agent's change
+// lands (a new revision of the block, live from the board), the piece shows
+// it where it was, and its pins stay on their parts as far as the kind finds
 // them again; those it can't are listed under it, threads and all.
 //
 // A kind the canvas lets people edit can be edited here too (edit.tsx): Edit
 // in the bar, or a double-click while reading, opens its editor in place of
-// the piece, until they go back to Read or Pair, press Esc or close it.
+// the piece, until they go back to Read, press Esc or close it.
 //
 // A kind whose parts take comments but no requests (a diff's lines,
-// core/parts.ts) says `asks={false}`: it has no Pair, its parts are pointed
-// at while reading, and the prompt is the canvas's (a comment, or what the
-// page's kinds of card make of it). The work made so is drawn on its part
-// too, as the canvas draws it.
+// core/parts.ts) says `asks={false}`: it has no chip, and the prompt is the
+// canvas's (a comment, or what the page's kinds of card make of it). The work
+// made so is drawn on its part too, as the canvas draws it.
 //
 // The prompt and a thread open in the view's popover (popover.tsx), drawn on
 // top and placed by their part as the kind opens (`opens`: beside it, or
@@ -30,9 +31,10 @@
 // chip there opens its thread by itself; a card's opens the card. What is
 // settled folds into the row's "N done".
 //
-// Escape closes the popover, then the view; a half-typed ask stays for when
-// its part is pointed at again, as a half-typed reply stays on its thread
-// (pins.tsx).
+// The prompt doesn't take the focus as it opens, so what was highlighted
+// stays selected; typing moves into it (ask.tsx). Escape closes the popover,
+// then the view; a half-typed ask stays for when its part is pointed at
+// again, as a half-typed reply stays on its thread (pins.tsx).
 //
 // The piece draws the body: its parts, marked where they are pinned, and
 // how pointing at one works. It marks each pinned part's element with
@@ -70,10 +72,11 @@ export const DRAFT_ANCHOR = 'draft';
 export interface PieceBodyProps<B extends Block = Block> {
   block: B; // as shown: an earlier version, when one is being looked at
   placed: PlacedPin[]; // its parts' pins people talk about (with `asks={false}`, the work pinned to them too), where each is now (null: lost); none on an earlier version
-  pointing: boolean; // pairing: pointing at a part picks it
+  pointing: boolean; // reading (not editing, not an earlier version): pointing at a part picks it
   chosen: PinDraft | null; // the part being asked about, until it is
   open: string | null; // the pin whose thread is open
   pick(draft: PinDraft): void;
+  unpick(): void; // lets go of the part being asked about: its prompt closes, what was typed in it kept for it
   openPin(id: string): void; // opens its thread by its part
 }
 
@@ -135,9 +138,9 @@ export function PieceView<B extends Block>(props: {
   version?: BlockVersion; // an earlier version: shown, not paired on
   pinId?: string; // a thread to open at
   pinAsked?: number; // counts the asks to open at pinId: asked again for the same pin, it opens it again
-  paired?: boolean | string; // it opens already paired, with this agent when named
+  paired?: boolean | string; // it opens joined to its pairing session, with this agent when named
   part: string; // its part's name (core/parts.ts): 'code', 'note', 'diagram', 'image'
-  asks?: false; // its parts take no requests: no Pair, and pointing works while reading
+  asks?: false; // its parts take no requests: no chip, and the prompt is the canvas's
   opens?: Opens; // where a popover goes by a part: beside it (the default), or under it (words in a paragraph)
   listed?: true; // it marks its parts without a chip of their own: their pins are listed under it too
   label: string;
@@ -162,7 +165,7 @@ export function PieceView<B extends Block>(props: {
   const { seeItem } = canvas;
   const shown = useMemo(() => (version ? (atVersion(block, version) as B) : block), [block, version]);
   const asks = props.asks !== false;
-  const pairing = usePairing(block, name, part, { readOnly: Boolean(version), start: props.paired && asks ? 'pair' : undefined, ...(typeof props.paired === 'string' && { agent: props.paired }) });
+  const pairing = usePairing(block, name, part, { readOnly: Boolean(version), ...(asks ? props.paired && { join: props.paired } : { asks: false as const }) });
   const stage = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLElement>(null);
   const [chosen, setChosen] = useState<PinDraft | null>(null);
@@ -174,15 +177,14 @@ export function PieceView<B extends Block>(props: {
   const [threadBy, setThreadBy] = useState<'part' | 'strip'>('part'); // what the open thread opened from
   const [justPinned, setJustPinned] = useState<Pin | null>(null);
   const hand = useHandEdit(block, name, edit, Boolean(edit) && !pairing.readOnly);
-  const pointing = asks ? pairing.mode === 'pair' : !pairing.readOnly && !hand.on;
+  const pointing = !pairing.readOnly && !hand.on;
   const editingRef = useRef(hand.on);
   editingRef.current = hand.on;
   const startEdit = useCallback(() => {
-    if (pairing.mode === 'pair') pairing.browse();
     setChosen(null);
     setThread(null);
     hand.start();
-  }, [pairing, hand]);
+  }, [hand]);
   // Closing saves what was typed first; it stays open if that can't be saved yet.
   const close = useCallback(() => {
     void hand.stop().then((closed) => closed && onClose());
@@ -217,7 +219,7 @@ export function PieceView<B extends Block>(props: {
     [whole, placed, listed, shown],
   );
 
-  // Leaving Pair drops the part being asked about, keeping what was typed for it.
+  // Editing drops the part being asked about, keeping what was typed for it.
   useEffect(() => {
     if (pointing) return;
     setChosen((was) => {
@@ -332,13 +334,14 @@ export function PieceView<B extends Block>(props: {
     onClose,
   );
 
-  // A request to the agent paired with, or a note on the part.
+  // A request to the agent the chip names, once the session is open (the first
+  // starts it, and waits for it), or a note on the part.
   const submit = async (ask: boolean) => {
     if (!chosen || !askText.trim() || askBusy) return;
     setAskBusy(true);
     setAskError(null);
     try {
-      const body = ask ? pairing.address(askText) : askText;
+      const body = ask ? await pairing.ask(askText) : askText;
       const { pin } = await api.pinComment(block.id, name, { part: chosen.part, body, ask });
       drafts.current.delete(JSON.stringify(chosen.part));
       setJustPinned(pin);
@@ -359,21 +362,34 @@ export function PieceView<B extends Block>(props: {
 
   const who = pairing.who;
   const canEdit = Boolean(edit) && !pairing.readOnly;
-  // Reading, a double-click on the piece opens its editor, unless it was on a control or a pin.
-  const onDoubleClick = (e: React.MouseEvent) => {
-    if (!canEdit || edit?.doubleClick === false || hand.on || pointing) return;
-    if ((e.target as Element).closest('a, button, input, textarea, select, [data-chip-pin], .pair-pin-chip, .pin-thread, .pin-prompt')) return;
-    window.getSelection()?.removeAllRanges(); // the word the double-click selected
-    startEdit();
-  };
-  // Pair, for parts that take requests: what it does, and how to point at one while pairing.
+  // Reading, a double-click on the piece opens its editor, unless it was on a control or a pin; the prompt its
+  // first click opened goes (startEdit). It is taken on its second press, on its way down, before the piece or the
+  // prompt hears it: the first click marked the part it pointed at anew, so the two presses land on different
+  // elements and a browser fires no dblclick, and the prompt closing on that press would take its element away.
+  const doubleClicks = canEdit && edit?.doubleClick !== false && !hand.on;
+  const toEdit = useRef(startEdit);
+  toEdit.current = startEdit;
+  useEffect(() => {
+    if (!doubleClicks) return;
+    const press = (e: MouseEvent) => {
+      const at = e.target as Element;
+      if (e.detail !== 2 || e.button !== 0 || !stage.current?.contains(at)) return;
+      if (at.closest('a, button, input, textarea, select, [data-chip-pin], .pair-pin-chip, .pin-thread, .pin-prompt')) return;
+      e.preventDefault(); // no word selected by it
+      e.stopPropagation();
+      window.getSelection()?.removeAllRanges();
+      toEdit.current();
+    };
+    window.addEventListener('mousedown', press, true);
+    return () => window.removeEventListener('mousedown', press, true);
+  }, [doubleClicks]);
+  // For parts that take requests: what asking does, and how to point at one while reading.
+  const howTo = `${point[0].toUpperCase()}${point.slice(1)}`;
   const pairs = asks
     ? {
         pairing,
         pairHint: `Point at any part to ask the agent to change it, or to leave a note on it.`,
-        pairBand: who
-          ? `Pairing with ${who}: ${point} to ask for a change, or to leave a note. ${pairingReach(pairing)}`
-          : `${point[0].toUpperCase()}${point.slice(1)} to leave a note on it or ask an agent to change it.`,
+        pairBand: who ? `${howTo} to ask ${who} for a change, or to leave a note. ${pairingReach(pairing)}` : `${howTo} to leave a note on it or ask an agent to change it.`,
         open: thread,
         onOpenRequest: openRequest,
       }
@@ -390,11 +406,13 @@ export function PieceView<B extends Block>(props: {
             quote={partQuote({ anchor: chosen.part, quote: chosen.quote }, shown)}
             text={askText}
             busy={askBusy}
+            starting={askBusy && pairing.busy}
             error={askError}
             agent={pairing.who}
             does={does}
             example={example}
             hint={pairing.requests.length === 0}
+            quiet
             onText={(text) => {
               setAskText(text);
               setAskError(null);
@@ -432,7 +450,7 @@ export function PieceView<B extends Block>(props: {
         takeFocus
         giveBack={() => focusBack(stage.current, foot.current, id, !byPart)}
       >
-        <PinThread pin={open} block={shown} name={name} onClose={closeThread} live={live(open)} address={pairing.address} />
+        <PinThread pin={open} block={shown} name={name} onClose={closeThread} live={live(open)} address={pairing.replyTo(open)} />
       </PinPopover>
     );
   }
@@ -462,8 +480,8 @@ export function PieceView<B extends Block>(props: {
       controls={hand.on ? undefined : controls}
       onClose={close}
     >
-      <div className={`piece-stage${pointing ? ' is-pointing' : ''}${hand.on ? ' is-editing' : ''}`} ref={stage} onDoubleClick={onDoubleClick}>
-        {hand.on ? hand.editor : body({ block: shown, placed: version ? [] : drawn, pointing, chosen, open: thread, pick, openPin })}
+      <div className={`piece-stage${pointing ? ' is-pointing' : ''}${hand.on ? ' is-editing' : ''}`} ref={stage}>
+        {hand.on ? hand.editor : body({ block: shown, placed: version ? [] : drawn, pointing, chosen, open: thread, pick, unpick: closeAsk, openPin })}
       </div>
       {strip.length > 0 && !hand.on && (
         <footer className="piece-apart" ref={foot}>

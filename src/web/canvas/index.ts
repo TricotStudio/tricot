@@ -14,6 +14,7 @@ export { coloursOf, highlightLine, type Token } from './highlight';
 export { Mermaid } from './blocks/diagram/Mermaid';
 export { Code } from './lines';
 export { usePageSelection } from './pageSelection';
+export { useFullViewAim, type FullViewAim } from './viewAim';
 export { besidePins, PinnedFrom } from './pins';
 export { ToolbarMenu, type ToolbarMenuApi } from './toolbarMenu';
 export { DrawOptions, DrawToolbar, useDrawTools } from './tools';

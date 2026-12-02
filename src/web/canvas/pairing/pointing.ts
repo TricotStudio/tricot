@@ -1,10 +1,11 @@
-// Pointing at a part of a piece in its full view, while pairing: the rules,
-// with no React or DOM, so they can be tested on their own. A click on a
-// note's words takes their sentence; a drag over code lines takes the range;
-// a click on an image takes a small box round the spot; a drag over a
-// table's cells, its column names or its row numbers takes the cells, the
-// columns or the rows; a click on a chart's bar takes it, in its category
-// and series; and a prompt or a thread opens by the part (popoverPlace).
+// Pointing at a part of a piece in its full view, while reading it: the
+// rules, with no React or DOM, so they can be tested on their own. A drag
+// over code lines (or down their numbers) takes the range; a click on an
+// image takes a small box round the spot, and a drag with ⌥ the box drawn; a
+// drag over a table's cells, its column names or its row numbers takes the
+// cells, the columns or the rows; a click on a chart's bar takes it, in its
+// category and series; and a prompt or a thread opens by the part
+// (popoverPlace).
 
 import { placeBy, type Box, type Place, type Size } from '../../shared/place';
 
@@ -13,30 +14,6 @@ export interface Rect {
   y: number;
   w: number;
   h: number;
-}
-
-// Where a sentence ends: . ! ? or … (and any closing quotes or brackets),
-// then a space or the end; a line break ends one too, as a paragraph,
-// a heading or a list item does.
-const ENDS = /[.!?…]+["'”’)\]]*(?=\s|$)|\n/g;
-
-// The sentence around `offset` in `text`: its start and end, without the
-// space around it. Null when there are no words there (a blank line).
-export function sentenceAt(text: string, offset: number): { start: number; end: number } | null {
-  const at = Math.max(0, Math.min(text.length, offset));
-  const trimmed = (start: number, end: number) => {
-    while (start < end && /\s/.test(text[start])) start++;
-    while (end > start && /\s/.test(text[end - 1])) end--;
-    return end > start ? { start, end } : null;
-  };
-  let start = 0;
-  for (const match of text.matchAll(ENDS)) {
-    // A sentence keeps its full stop; a line break is between two.
-    const end = match[0] === '\n' ? match.index : match.index + match[0].length;
-    if (at <= end) return trimmed(start, end);
-    start = match.index + match[0].length;
-  }
-  return trimmed(start, text.length);
 }
 
 // Lines from where a drag started to where it is: first to last, either way.

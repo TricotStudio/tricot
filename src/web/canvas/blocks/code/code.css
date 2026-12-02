@@ -160,9 +160,10 @@ button.code-path:hover {
 }
 
 /* ---- its full view (codeView.tsx) ----------------------------------------------
-   Every line on a sheet, at a reading size; while pairing, a line under the
-   pointer is marked as one to point at, and a drag over several marks them
-   all. The marker on a pinned line sits at its end. */
+   Every line on a sheet, at a reading size; its code is text, selected as
+   anywhere. A line's number asks about the line, so it shows it can be
+   clicked, marking the line's edge; the lines being asked about are amber.
+   The marker on a pinned line sits at its end. */
 
 .code-full-sheet {
   width: min(1100px, calc(100% - 48px));
@@ -183,9 +184,15 @@ button.code-path:hover {
 .code-full .diff-row.is-open:not(.is-draft) {
   background: var(--pin-bg);
 }
-.code-full.is-pointing .diff-code {
-  user-select: none;
-  -webkit-user-select: none;
+.code-full.is-pointing .diff-num {
+  cursor: pointer;
+}
+.code-full.is-pointing .diff-num:hover {
+  color: var(--pin-ink);
+  opacity: 1;
+}
+.code-full.is-pointing .diff-row:not(.is-draft):has(> .diff-num:hover) {
+  box-shadow: inset 3px 0 0 var(--border-strong);
 }
 .code-full-chips {
   justify-self: start; /* as wide as its chips: a popover goes beside the line's words and them */

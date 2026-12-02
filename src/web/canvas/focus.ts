@@ -5,10 +5,10 @@ import type { Canvas, Pin } from '../../core/types';
 // or the work a thread made (threadWork.tsx) shows a block; a pin's address
 // (an item of what needs the viewer, a notification: see
 // board/BoardView.tsx) opens a pin, and a pairing on Home
-// (threads/relays.ts) opens its pin in its block's full view, paired with its
-// agent (`pair`). Either opens the canvas, which may not be on screen yet, so
-// what to show waits here until a canvas that has it is drawn. Asked again, it
-// is shown again.
+// (threads/relays.ts) opens its pin in its block's full view, joined to its
+// session with its agent (`pair`). Either opens the canvas, which may not be
+// on screen yet, so what to show waits here until a canvas that has it is
+// drawn. Asked again, it is shown again.
 const FOCUS_BLOCK = 'tricot:focus-block';
 let asked: { kind: 'block' | 'pin'; id: string; at: number; pair?: string } | null = null;
 
@@ -20,8 +20,8 @@ function ask(kind: 'block' | 'pin', id: string, pair?: string): void {
 export const focusBlock = (blockId: string): void => ask('block', blockId);
 export const openPin = (pinId: string, options: { pair?: string } = {}): void => ask('pin', pinId, options.pair);
 
-// The agent a pin asked for on a block wants paired with, for a canvas that opens that block's full view itself (the
-// Files view's Pair) before the pin is shown in it.
+// The agent whose session a pin asked for on a block wants joined, for a canvas that opens that block's full view
+// itself (the Files view's Pair) before the pin is shown in it.
 export function askedPair(canvas: Canvas, blockId: string): string | undefined {
   const wanted = asked;
   if (!wanted?.pair || wanted.kind !== 'pin' || Date.now() - wanted.at > 10_000) return undefined;
@@ -30,8 +30,8 @@ export function askedPair(canvas: Canvas, blockId: string): string | undefined {
 
 // For a canvas: shows the block or opens the pin asked for once it is drawn
 // here. `showBlock` brings a block into view and selects it, `showPin` opens
-// a pin (in its block's full view, paired with `pair`, when given); each says
-// when it can't yet.
+// a pin (in its block's full view, joined to the session of `pair`, when
+// given); each says when it can't yet.
 export function useFocusBlock(canvas: Canvas, showBlock: (blockId: string) => boolean, showPin: (pin: Pin, pair?: string) => boolean): void {
   const [tick, setTick] = useState(0);
   useEffect(() => {

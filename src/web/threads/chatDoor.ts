@@ -1,6 +1,7 @@
 import { isTabDoor } from '../../core/doors';
 import { fileLabel } from '../../core/fileThread';
 import { samePerson } from '../../core/format';
+import { ownName } from '../../core/homeConversation';
 import type { ScratchPage, ThreadDoor } from '../../core/types';
 import type { BoardViewName } from '../shared/pages';
 
@@ -39,6 +40,17 @@ export function pageBar(page: Pick<ScratchPage, 'title'>, selected: number, who:
   }
   if (who && lead && samePerson(who, lead)) return { placeholder: `Ask ${who}, or give it work, on this page…`, label: `Ask ${who} about Sketchbook page ${page.title}, or give it work there` };
   return { placeholder: `Ask ${name} about this page…`, label: `Ask ${name} about Sketchbook page ${page.title}` };
+}
+
+// Over a block's full view while it pairs (canvas/viewAim.ts), the bar talks
+// the block through with the agent paired with, not the coordinator: in a
+// thread it starts, or, with a session of its own, in that session's thread
+// (`thread`, its title). Its chip names the block, and says where the words go.
+export function pairedBar(agent: string, block: string, thread?: string): { placeholder: string; label: string; chip: string } {
+  const placeholder = `Talk this block through with ${ownName(agent)}…`;
+  if (!thread) return { placeholder, label: `Start a thread with ${agent}, whom you pair with, about ${block}`, chip: `Goes to ${agent}, whom you pair with on ${block}, rather than the coordinator` };
+  const where = `in “${thread}”, the thread you pair with it in`;
+  return { placeholder, label: `Reply to ${agent} ${where}, about ${block}`, chip: `Goes to ${agent} ${where}, as you pair on ${block}` };
 }
 
 // The placeholder shortens a long path to its end; the label has it whole.

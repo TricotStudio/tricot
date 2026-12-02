@@ -1,9 +1,10 @@
 // Website blocks: a site whose files are in a folder on this computer, or
 // that a dev server on it serves (localhost), shown live. Tricot serves it
 // from a local address of its own (server/sites/), never the board's, so the
-// site's scripts can't reach the board. People browse it, and in edit mode
-// pin notes and requests for agents on its elements (a heading, a button),
-// which agents act on by editing its files. A public site is a link block.
+// site's scripts can't reach the board. People browse it, and pin notes and
+// requests for agents on its elements (a heading, a button) as they go, by
+// highlighting text in one or ⌥-clicking it, which agents act on by editing
+// its files. A public site is a link block.
 
 import type { BlockKind } from '../kind';
 import { blockIs } from '../../canvas';

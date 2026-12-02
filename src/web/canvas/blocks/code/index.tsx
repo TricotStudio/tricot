@@ -1,7 +1,7 @@
 // Code blocks: a source file, or part of one, with line numbers and the lines
 // that matter highlighted. It is named by its path. People add code by
 // pasting it (Add → Code) or dropping text files; they comment on its lines,
-// and open it full screen to pair with an agent on them (codeView.tsx).
+// and open it full screen to ask an agent about them (codeView.tsx).
 
 import { codeBlockSize } from '../../../../core/blocks/code/code';
 import type { Block } from '../../../../core/types';
@@ -49,11 +49,11 @@ function useDrop(enabled: boolean) {
   return { onDragEnter, onDragLeave, clear, overlay: drop && <CodeDropOverlay drop={drop} /> };
 }
 
-// Open: its full view, to read it all or pair with an agent on its lines.
+// Open: its full view, to read it all or ask an agent about its lines.
 function CodeTools({ block, viewing }: ToolsProps<CodeBlock>) {
   const canvas = useCanvas();
   return (
-    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it all or pair with an agent on its lines (Enter)">
+    <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it all or ask an agent about its lines (Enter)">
       Open
     </button>
   );

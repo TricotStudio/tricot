@@ -1,9 +1,10 @@
 /* ---- the pairing shell ------------------------------------------------------
    A piece takes the whole canvas: one bar (its mark, title over where it is
-   from, the mode switch, its own view controls, Close), a band while pairing,
-   then the piece, with the session's list beside it while pairing. Chrome
-   stays neutral; the agent's presence is the only colour in the bar (its dot),
-   and a request waiting on the person is amber in the list. */
+   from, the mode switch, who a request goes to, its own view controls,
+   Close), a band that says how to point at a part until it is dismissed,
+   then the piece, with the session's list beside it once it has a request.
+   Chrome stays neutral; the agent's presence is the only colour in the bar
+   (its dot), and a request waiting on the person is amber in the list. */
 
 .pair-shell {
   position: absolute;
@@ -28,6 +29,15 @@
 @media (min-width: 901px) {
   .pair-shell {
     right: var(--dock-over, 0px);
+  }
+}
+/* The chat bar floats over the view, at the tab's foot (threads/chatBar.css):
+   the view keeps room for it there (--bar-room, board.css), so the bar covers
+   none of the piece, the pins under it or the session's list. On a narrow
+   screen, the board's layout keeps that room under the tab itself. */
+@media (min-width: 901px) {
+  .pair-shell {
+    padding-bottom: var(--bar-room);
   }
 }
 
@@ -114,41 +124,55 @@
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
-/* "Pair with Claude" and its chevron are one segment, two buttons. */
-.pair-mode-pair {
-  padding: 0;
-  gap: 0;
-  cursor: default;
+/* "Ask Claude ▾": who a request goes to, a chip apart from the mode, that
+   opens the picker. Its name is cut short where it is long (a session of
+   its own's), all of it in its tooltip. */
+.pair-ask-chip {
+  position: relative;
+  flex: none;
+  min-width: 0;
 }
-.pair-mode-pair button {
+.pair-ask-who {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: none;
-  background: none;
-  color: inherit;
+  max-width: 260px;
+  padding: 4px 8px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
 }
-.pair-mode-main {
-  padding: 3px 4px 3px 10px;
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+.pair-ask-who:hover,
+.pair-ask-who[aria-expanded='true'] {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
-.pair-mode-pick {
-  padding: 3px 8px 3px 4px;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-.pair-mode-pick .icon {
-  font-size: 12px;
-}
-.pair-mode-pair button:disabled {
+.pair-ask-who:disabled {
   cursor: progress;
 }
-.pair-mode-pair button:focus-visible {
+.pair-ask-who:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
+.pair-ask-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pair-ask-who .icon {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
 .pair-dot {
+  flex: none;
   width: 7px;
   height: 7px;
 }
@@ -291,7 +315,7 @@
   color: var(--muted);
   font-size: 13px;
 }
-/* How to point at a part, while pairing: one line, whatever the width; all
+/* How to point at a part, while reading: one line, whatever the width; all
    of it in its tooltip. */
 .pair-band-text {
   flex: 1;

@@ -4,6 +4,7 @@ import { inWindow } from '../../core/delivery';
 import { barPlaceholder, barSends, doorName } from '../../core/doors';
 import { agentOnFile, type OpenFile } from '../../core/fileThread';
 import { guardedTalk } from '../../core/homePairing';
+import { addressTo } from '../../core/pairing';
 import { listNames, samePerson } from '../../core/format';
 import { splitLensCommand } from '../../core/lensCommand';
 import { boardAgents, splitQuestion } from '../../core/mentions';
@@ -16,11 +17,11 @@ import { api } from '../shared/api';
 import type { PlainQuestion } from '../shared/cardKinds';
 import { useBoardViews } from '../shared/boardViewsContext';
 import { useCardKinds } from '../shared/cardKindsContext';
-import { usePageSelection, useUndoDelete } from '../canvas';
+import { useFullViewAim, usePageSelection, useUndoDelete } from '../canvas';
 import { ChatBar } from './chatBar';
 import { moveDock } from './dockMotion';
 import { lookAtBoard } from './justMade';
-import { fileBar, pageBar, replyPlaceholder, viewOfDoor } from './chatDoor';
+import { fileBar, pageBar, pairedBar, replyPlaceholder, viewOfDoor } from './chatDoor';
 import { agentLineAt, commentAnchor, LoopLine, MessageFoot, onItsWay, outbox, Reactions, SaidTo, settledKeys, showComments, useMentionable, useOutgoing, withOutgoing, type Drawn } from '../conversation';
 import { ActorBadge, Icon, timeAgo } from '../shared/components';
 import { PanelHandle } from '../shared/PanelHandle';
@@ -174,8 +175,10 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   const { open, page, selected, newLens, drafts } = state;
   const [started, setStarted] = useState<Thread | null>(null); // one just started, until the board has it
   // The ask sent last from the floating bar, whose answer peeks over it (askPeek.tsx): its thread's id, and the
-  // thread as last known (the stand-in, then the server's) until the board has it.
-  const [peek, setPeek] = useState<{ id: string; shown: Thread } | null>(null);
+  // thread as last known (the stand-in, then the server's) until the board has it. A reply from the bar in a thread
+  // of work (a pairing session's, over a block's full view) peeks there too: `since` holds the messages the thread had
+  // before it, which the peek leaves out.
+  const [peek, setPeek] = useState<{ id: string; shown: Thread; since?: string[] } | null>(null);
   const landed = useRef(new Set<string>()); // the asks the board has had, so one it no longer has has moved or gone
   const [busy, setBusy] = useState(false); // a question card on its way
   const [error, setError] = useState<string | null>(null);
@@ -426,9 +429,20 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   const draftKey = through === undefined ? thread!.id : through === 'threads' ? 'new' : 'bar';
   // Floating over a Sketchbook page, the bar asks about it, of its agent if it has one.
   const overPage = !docked && door === 'threads' ? shownPage : undefined;
+  // Floating over a block's full view, it floats over the view, aimed at the block it shows (canvas/viewAim.ts).
+  // While a pairing session is open there, the words go to its agent rather than the coordinator: one of the board's,
+  // addressed to it, or a session of its own, in its thread (none until the person's first request starts one, and
+  // then the bar goes where it goes over the page).
+  const fullView = useFullViewAim();
+  const view = docked ? null : fullView;
+  const pairedThread = view?.paired?.thread ? threads.find((t) => t.id === view.paired!.thread) : undefined;
+  const pairedWith = view?.paired && (pairedThread || !view.paired.thread) ? view.paired.agent : undefined;
   // Blocks selected on it go with what's sent, as what the thread it starts is
-  // about: agents talk it through there before they make anything.
-  const selection = usePageSelection(overPage?.id);
+  // about: agents talk it through there before they make anything. Over a full
+  // view, the block it shows goes, and the selection under it stays as it is.
+  const picked = usePageSelection(overPage?.id);
+  const shownOnPage = Boolean(view && overPage?.canvas.blocks.some((b) => b.id === view.blockId));
+  const selection: { blockIds: string[]; names: string[]; clear?: () => void } | null = view ? (shownOnPage ? { blockIds: [view.blockId], names: [view.name] } : null) : picked;
   // The board's coordinator a message from the bar goes to, when it @-mentions none (core/roles.ts): the one seen last.
   const lead = coordinatorOf(present);
   // In Files, with a file open, it asks about the file, of the agent last asked about it, if one was.
@@ -441,6 +455,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   const routedTo = onBoardNow(named, present.map((a) => a.name));
   const pageWords = overPage && pageBar(overPage, selection?.blockIds.length ?? 0, answerer, lead);
   const fileWords = overFile && fileBar(overFile.path, answerer, lead);
+  const pairedWords = pairedWith && view && pairedBar(pairedWith, view.name, pairedThread && shownTitle(pairedThread));
   fieldKey.current = draftKey;
   const draft = drafts[draftKey] ?? '';
   const setDraft = (key: string, body: string) => set((current) => ({ drafts: { ...current.drafts, [key]: body } }));
@@ -508,7 +523,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // What ^ offers, by the lens of the thread the message goes to (the open
   // one's, the new one's, or none): a message's own lens, on it alone.
   // Decisions' question bar has no lens to ask for.
-  const toLens = docked && page === 'thread' ? thread?.lens : docked ? (newLens ?? undefined) : undefined;
+  const toLens = docked && page === 'thread' ? thread?.lens : docked ? (newLens ?? undefined) : pairedThread?.lens;
   const lenses = useMemo(() => (sends === 'question' ? undefined : lensChoices(toLens)), [sends, toLens]);
 
   const send = () => {
@@ -524,12 +539,24 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
       setDraft(thread.id, '');
       return;
     }
-    if (sends === 'question' && asker) return void postQuestion(asker, text);
+    // Over a full view that pairs with a session of its own, in its thread: a word there sets it back to work. Its
+    // answer peeks over the bar, as an ask's does, from the first word said there while the peek stays.
+    if (pairedThread) {
+      replyInThread(pairedThread, name, text, own);
+      carets.current.delete(draftKey);
+      setDraft(draftKey, '');
+      setPeek((current) => (current?.id === pairedThread.id && current.since ? current : { id: pairedThread.id, shown: pairedThread, since: pairedThread.messages.map((m) => m.id) }));
+      return;
+    }
+    if (sends === 'question' && asker && !pairedWith) return void postQuestion(asker, text);
     // With blocks selected on the page, the thread is about them: the
-    // selection goes with the message, and lets go once it is sent.
+    // selection goes with the message, and lets go once it is sent. A full
+    // view's block goes as one selected does, and stays.
     const about = through === 'threads' && overPage && selection ? selection : undefined;
-    startThread(text, through, through === 'threads' ? newLens : null, own, overPage, about?.blockIds, through === 'threads' ? overFile?.path : undefined);
-    about?.clear();
+    // Pairing with one of the board's agents, the words are addressed to it, as a request while pairing is (core/pairing.ts).
+    const said = pairedWith ? addressTo(text, pairedWith, agentsOf(board, present).map((a) => a.name)) : text;
+    startThread(said, through, through === 'threads' ? newLens : null, own, overPage, about?.blockIds, through === 'threads' ? overFile?.path : undefined);
+    about?.clear?.();
   };
 
   // One not sent goes back where it was typed: a thread just started back to
@@ -554,8 +581,8 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // those besides the one open.
   const waitingCount = groups.waiting.length;
   const othersWaiting = groups.waiting.filter((e) => e.thread.id !== thread?.id).length;
-  // Over a page or a file, the bar says what it asks about.
-  const aboutWords = pageWords ?? fileWords;
+  // Over a page or a file, the bar says what it asks about; pairing in a full view, whom.
+  const aboutWords = pairedWords || pageWords || fileWords || undefined;
   // On the list, it says it starts a thread, not a reply to one.
   const onList = docked && page === 'list';
   const placeholder = through
@@ -585,23 +612,41 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
               : `Talk to agents from ${doorName(through) ?? through}`
           : `Reply in ${thread!.title}`
       }
-      sendLabel={sends === 'reply' ? 'Send' : sends === 'question' ? 'Post as a question' : selection ? 'Start a thread about these blocks' : fileWords ? 'Start a thread about this file' : 'Start a thread'}
+      sendLabel={
+        sends === 'reply' || pairedThread
+          ? 'Send'
+          : sends === 'question' && !pairedWith
+            ? 'Post as a question'
+            : selection
+              ? view
+                ? 'Start a thread about this block'
+                : 'Start a thread about these blocks'
+              : fileWords
+                ? 'Start a thread about this file'
+                : 'Start a thread'
+      }
       busy={busy || isLocal(thread)}
       field={field}
       lenses={lenses}
       threads={docked ? undefined : { count: waitingCount, open: listOpen, onOpen: toggleList, button: listButton }}
       context={
-        selection
-          ? {
-              label: `${selection.blockIds.length} block${selection.blockIds.length === 1 ? '' : 's'}`,
-              title: `What the thread you start is about:\n${selection.names.join('\n')}`,
-              onRemove: () => {
-                selection.clear();
-                focusBar();
-              },
-            }
-          : undefined
+        // A full view's block, while it goes with what's sent or a session is open there: closing the view lets go of it.
+        view && (selection || pairedWords)
+          ? { label: 'This block', icon: view.icon, title: pairedWords ? pairedWords.chip : `What the thread you start is about:\n${view.name}` }
+          : selection
+            ? {
+                label: `${selection.blockIds.length} block${selection.blockIds.length === 1 ? '' : 's'}`,
+                title: `What the thread you start is about:\n${selection.names.join('\n')}`,
+                onRemove: () => {
+                  selection.clear?.();
+                  focusBar();
+                },
+              }
+            : undefined
       }
+      replying={Boolean(pairedThread)}
+      to={pairedWith}
+      ownEscape={Boolean(view)}
       error={docked ? null : error}
     />
   );
@@ -622,23 +667,35 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     setPeek(null);
     focusBar();
   };
-  const peekWork = peekThread && !inConversation(peekThread) ? { thread: peekThread, how: 'taken' as const } : movedTo && !inConversation(movedTo) ? { thread: movedTo, how: 'moved' as const } : undefined;
+  // A reply in a thread of work: the exchange from it on, in that thread, which Open opens.
+  const since = peek?.since;
+  const inThread = since && peekThread;
+  const peekWork = inThread
+    ? undefined
+    : peekThread && !inConversation(peekThread)
+      ? { thread: peekThread, how: 'taken' as const }
+      : movedTo && !inConversation(movedTo)
+        ? { thread: movedTo, how: 'moved' as const }
+        : undefined;
   const peekAt = (movedTo?.messages.find((m) => m.movedFrom === peek?.id) ?? peekThread?.messages.at(-1))?.id;
+  const peekShown = inThread ? { ...inThread, messages: inThread.messages.filter((m) => !since.includes(m.id)) } : peekThread;
   const peeking = !docked && !listOpen && peek && (peekThread || peekWork) && (
     <AskPeek
-      asked={peekThread && askedTag(peekThread, board)?.replace(/^Asked/, 'asked')}
+      thread={inThread ? shownTitle(inThread) : undefined}
+      asked={peekThread && !inThread ? askedTag(peekThread, board)?.replace(/^Asked/, 'asked') : undefined}
       work={peekWork}
       onHome={() => {
         setPeek(null);
-        openConversation(board.id, peekAt);
+        if (inThread) showThread(inThread.id);
+        else openConversation(board.id, peekAt);
       }}
       onWork={(id) => showThread(id)}
       onClose={closePeek}
     >
-      {peekThread && (
+      {peekShown && (
         <Conversation
           board={board}
-          thread={peekThread}
+          thread={peekShown}
           name={name}
           onOpen={noop}
           onEdit={(said, lens) => {
@@ -677,7 +734,8 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   if (!docked) {
     return (
       <>
-        <div className="chat-float">
+        {/* Over a block's full view, over the view too (chatBar.css), which keeps room for it (pairing.css). */}
+        <div className={`chat-float${view ? ' is-over-view' : ''}`}>
           {threadsList}
           {!listOpen && (
             <div className="chat-over">

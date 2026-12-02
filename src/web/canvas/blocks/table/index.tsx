@@ -1,6 +1,6 @@
 // Table blocks: columns and rows, edited cell by cell, each cell a line of
 // inline Markdown. Picking cells pins them. Open shows it full screen, to
-// pair with an agent on its cells, rows and columns (tableView.tsx).
+// ask an agent about its cells, rows and columns (tableView.tsx).
 
 import { cellsQuote } from '../../../../core/blocks/table/quote';
 import type { Block } from '../../../../core/types';
@@ -14,13 +14,13 @@ import { TableView } from './tableView';
 
 type TableBlock = Extract<Block, { type: 'table' }>;
 
-// Open: its full view, to read it all or pair with an agent on its cells. A
+// Open: its full view, to read it all or ask an agent about its cells. A
 // table can be made into a chart of its numbers, beside it.
 function TableTools({ block, viewing }: ToolsProps<TableBlock>) {
   const canvas = useCanvas();
   return (
     <>
-      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it all or pair with an agent on its cells, rows and columns (Enter)">
+      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to read it all or ask an agent about its cells, rows and columns (Enter)">
         Open
       </button>
       <button onClick={() => canvas.perform((actor) => api.deriveBlock(block.id, actor))} title="Make a bar chart of this table's numbers, next to it">

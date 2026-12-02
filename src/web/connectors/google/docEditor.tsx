@@ -27,8 +27,9 @@ import { linkTo } from '../../shared/pages';
 // in Google meanwhile. Selecting words in a paragraph opens the canvas's pin
 // prompt, to ask an agent to edit it (or only comment): the thread is pinned
 // to the paragraph, marked by it, and opens under it. It is shown in the
-// pairing shell (canvas/pairing): Read, on your own, or paired with an agent,
-// whom requests then go straight to, with its steps on the pin as it works.
+// pairing shell (canvas/pairing): a request goes straight to the agent its
+// chip names ("Ask <agent> ▾"), the first one starting the pairing session,
+// with the agent's steps on the pin as it works.
 
 type LinkBlock = Extract<Block, { type: 'link' }>;
 type DocAnchor = Extract<PinAnchor, { kind: 'doc' }>;
@@ -136,7 +137,7 @@ export function DocEditor({ block, name, pinId, onClose }: { block: LinkBlock; n
   const page = useRef<HTMLDivElement>(null);
   const selecting = useRef<HTMLTextAreaElement | null>(null);
   const pairing = usePairing(block, name, 'doc', { own: false }); // its requests go through the connector's route
-  const pairedWith = pairing.mode === 'pair' ? pairing.agent : null;
+  const pairedWith = pairing.agent; // whom the chip names
 
   const drive = useLinkFile(useMemo(() => linkSource(block.url), [block.url]));
   const title = block.title || view?.doc.title || drive?.name || 'Google Doc';
@@ -498,7 +499,7 @@ export function DocEditor({ block, name, pinId, onClose }: { block: LinkBlock; n
     try {
       await commit(asking.paragraph);
       await queue.current;
-      const { pin } = await googleApi.pinDocWords(block.id, name, { ...asking, body: ask ? pairing.address(askText) : askText, ask });
+      const { pin } = await googleApi.pinDocWords(block.id, name, { ...asking, body: ask ? await pairing.ask(askText) : askText, ask });
       setJustPinned(pin);
       setThread(pin.id);
       setAsking(null);
@@ -576,7 +577,7 @@ export function DocEditor({ block, name, pinId, onClose }: { block: LinkBlock; n
                   onToggle={() => toggleThread(pin.id)}
                 />
               ))}
-              after={open && <PinThread key={open.id} inline pin={open} block={block} name={name} onClose={() => setThread(null)} live={live(open)} address={pairing.address} />}
+              after={open && <PinThread key={open.id} inline pin={open} block={block} name={name} onClose={() => setThread(null)} live={live(open)} address={pairing.replyTo(open)} />}
               onPress={(e) => {
                 if (e.button === 0) selecting.current = e.currentTarget;
               }}
@@ -621,7 +622,7 @@ export function DocEditor({ block, name, pinId, onClose }: { block: LinkBlock; n
                 name={name}
                 onClose={() => setThread(null)}
                 live={live(gone.find((p) => p.id === thread)!)}
-                address={pairing.address}
+                address={pairing.replyTo(gone.find((p) => p.id === thread)!)}
               />
             )}
           </div>
@@ -667,11 +668,11 @@ export function DocEditor({ block, name, pinId, onClose }: { block: LinkBlock; n
       icon={<SourceIcon mark="google-docs" />}
       title={title}
       from={`Google Doc · ${view ? (draft ? `draft in Tricot, from the version of ${timeAgo(view.doc.pulledAt)}` : `as Google has it, ${timeAgo(view.doc.pulledAt)}`) : 'in Tricot'}`}
-      browse={{ label: 'Read', hint: 'Read and edit the draft on your own; select words to ask agents or comment' }}
+      browse={{ label: 'Read', hint: 'Read and edit the draft by hand; select words to ask agents or comment' }}
       pairHint="Select words to ask the agent to change them in the draft, or to comment."
       pairBand={
         pairing.agent
-          ? `Pairing with ${pairing.agent}: select words to ask ${pairing.agent} to change them; ${pairing.agent} edits the draft and replies on the pin. ${pairingReach(pairing)}`
+          ? `Select words to ask ${pairing.agent} to change them; ${pairing.agent} edits the draft and replies on the pin. ${pairingReach(pairing)}`
           : 'Select words to ask an agent to change them, or to comment.'
       }
       controls={openInGoogle}

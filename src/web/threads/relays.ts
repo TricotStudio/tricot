@@ -17,7 +17,7 @@ import { go, linkTo, openAddress } from '../shared/pages';
 // reply), a thread done with its summary, and what a part relays of its cards
 // through Work's slot (shared/boardViews.ts WorkSlot.relays: a card blocked).
 // Here each gets what opens it (a pairing, its piece's full view at its pin,
-// paired with its agent again), and the questions relayed while their thread
+// joined to its session again), and the questions relayed while their thread
 // waited on a person are remembered, per board in this browser, as a thread
 // that moves on says nothing of them: they stay in the conversation as
 // answered rather than go.
@@ -29,7 +29,7 @@ export type { RelayKind };
 export type Relay = HomeRelay<WorkRelay> & { open(): void; icon?: IconName };
 
 // A pairing's piece, opened where it is (the Sketchbook page, Files, the board context) in its full view at its pin,
-// paired with its agent again (canvas/focus.ts).
+// joined to its session with its agent again (canvas/focus.ts).
 function openPairing(board: Board, on: PairedOn): void {
   openPin(on.pinId, { pair: on.agent });
   openAddress(on.file ? linkTo.files(board.id, on.file, true) : on.pageId ? linkTo.page(board.id, on.pageId) : linkTo.context(board.id));

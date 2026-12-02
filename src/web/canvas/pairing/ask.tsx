@@ -5,12 +5,13 @@
 // marker on a part people asked or commented about, which opens its thread.
 // Both are drawn in the view's popover (popover.tsx), which places them.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pinStanding, type PinStanding } from '../../../core/pairing';
 import { pinComments } from '../../../core/pins';
 import type { Pin } from '../../../core/types';
 import { Icon, type IconName } from '../../shared/components';
 import { askToUnpin } from '../../shared/confirm';
+import { typing } from '../../shared/hooks';
 import { MentionTextarea, COMMENT_LENSES } from '../../shared/mentions';
 import { insideOf } from '../../shared/onTop';
 import { ownedBy, useCanvas } from '../context';
@@ -20,25 +21,34 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The prompt by a part pointed at. Clicking away closes it while it's empty;
 // once something is typed it stays, and pointing at another part moves it
-// there. `agent`: the agent paired with, whom a request goes to. `does`:
+// there. `agent`: the agent the chip names, whom a request goes to. `does`:
 // what an agent does with a request here ("changes the code"), said under it
-// until the session has a request (`hint`).
+// until the session has a request (`hint`). `starting`: the request waits for
+// the session to start.
+// `quiet`: it doesn't take the focus as it opens, so what was highlighted to
+// point at the part stays selected (⌘C copies it); a character typed outside a
+// field on this page moves into it, as clicking into it does, and until it has
+// the focus its field says to click it. (A website's page keeps the keys
+// itself, in its frame: only a click moves them here.)
 export function PairAskPrompt(props: {
   quote: string;
   label?: string; // the dialog's name: "Ask about this part"
   text: string;
   busy: boolean;
+  starting?: boolean;
   error: string | null;
   agent?: string | null;
   does: string;
   example: string; // what a request might say: "rename it, say"
   hint?: boolean;
+  quiet?: boolean;
   onText: (text: string) => void;
   onSubmit: (ask: boolean) => void;
   onClose: () => void;
 }) {
-  const { quote, label = 'Ask about this part', text, busy, error, agent, does, example, hint, onText, onSubmit, onClose } = props;
+  const { quote, label = 'Ask about this part', text, busy, starting, error, agent, does, example, hint, quiet, onText, onSubmit, onClose } = props;
   const root = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState(!quiet);
   const empty = !text.trim();
   const textRef = useRef(text);
   textRef.current = text;
@@ -49,6 +59,22 @@ export function PairAskPrompt(props: {
     document.addEventListener('mousedown', away, true);
     return () => document.removeEventListener('mousedown', away, true);
   }, [onClose]);
+  // Quiet, a character typed where nothing takes it goes into the prompt: the
+  // field takes the focus as the key goes down, and the character lands there.
+  // A key the piece itself acts on (a zoom's + and 0) never gets here.
+  useEffect(() => {
+    if (!quiet) return;
+    const type = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.key.length !== 1 || e.key === ' ') return;
+      if (typing(e.target) || insideOf(e.target as Element, root.current)) return;
+      const field = root.current?.querySelector('textarea');
+      if (!field) return;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+    };
+    window.addEventListener('keydown', type);
+    return () => window.removeEventListener('keydown', type);
+  }, [quiet]);
 
   return (
     <div
@@ -58,6 +84,8 @@ export function PairAskPrompt(props: {
       aria-label={label}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => setFocused(insideOf(e.relatedTarget as Element | null, root.current))}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
@@ -66,7 +94,9 @@ export function PairAskPrompt(props: {
       }}
     >
       <div className="pin-prompt-head">
-        <p className="pin-prompt-quote">{quote}</p>
+        <p className="pin-prompt-quote" title={quote}>
+          {quote}
+        </p>
         <button type="button" className="pin-prompt-close" onClick={onClose} aria-label="Close" title="Close (Esc). What you typed stays for when you come back.">
           <Icon name="x" />
         </button>
@@ -76,9 +106,15 @@ export function PairAskPrompt(props: {
         lenses={COMMENT_LENSES}
         rows={2}
         value={text}
-        placeholder={agent ? `Ask ${agent} to change it (${example}), or leave a note` : `Ask an agent to change it (${example}), or leave a note; @ to pick an agent`}
+        placeholder={
+          quiet && !focused
+            ? `Click here to ask ${agent ?? 'an agent'} about it, or to leave a note`
+            : agent
+              ? `Ask ${agent} to change it (${example}), or leave a note`
+              : `Ask an agent to change it (${example}), or leave a note; @ to pick an agent`
+        }
         aria-label="What should change here?"
-        autoFocus
+        autoFocus={!quiet}
         onValue={onText}
       />
       {error && (
@@ -88,7 +124,7 @@ export function PairAskPrompt(props: {
       )}
       <div className="pin-prompt-actions">
         <button type="button" className="btn btn-small btn-primary" disabled={empty || busy} onClick={() => onSubmit(true)}>
-          {agent ? `Ask ${agent}` : 'Ask an agent'}
+          {starting ? `Starting ${agent ?? 'the session'}…` : agent ? `Ask ${agent}` : 'Ask an agent'}
         </button>
         <button type="button" className="btn btn-small" disabled={empty || busy} onClick={() => onSubmit(false)} title="A note stays on the part, for whoever reads it">
           Add a note

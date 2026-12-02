@@ -1,21 +1,28 @@
 // A website's full view, in the pairing shell (canvas/pairing): the site
-// takes the whole canvas, live, as a Google Doc does. In Browse people
-// scroll, click and move between its pages, at a desktop's width or a
-// phone's; the block keeps the page shown. Paired with an agent, the element
-// under the pointer is outlined, and a click picks it: a request to the
-// agent to change it, or a note on it, pins it, and its thread opens on it,
-// with the agent's steps under the request as it works. The page reloads in
-// place, where it was scrolled to, when the site's files change. The frame
-// runs sandboxed at the site server's address (server/sites/), and only says
-// where things are.
+// takes the whole canvas, live, as a Google Doc does. People browse it, its
+// one mode: they scroll, click and move between its pages, at a desktop's
+// width or a phone's; the block keeps the page shown. Pointing at a part asks
+// about it, while browsing: text highlighted, or an element ⌥-clicked (Alt
+// on Windows and Linux; holding it outlines the element under the pointer).
+// The prompt opens by it: a request to the agent to change it, or a note on
+// it, pins its element, and its thread opens on it, with the agent's steps
+// under the request as it works. Opened on text highlighted, the prompt
+// leaves the keys with the page, so ⌘C copies the text, and a click in it
+// asks; a press elsewhere on the page, or Escape there, closes it while it is
+// empty. Opened on an element ⌥-clicked, it takes them, as there is nothing
+// to copy. The page reloads in place, where it was scrolled to, when the
+// site's files change. The frame runs sandboxed at the site server's address
+// (server/sites/), and only says where things are: what it says never types
+// into Tricot's page.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FromFrame, PickedElement, Rect } from '../../../../core/blocks/site/messages';
-import { elementQuote, siteName, siteSourceWords } from '../../../../core/blocks/site/site';
+import { elementQuote, pageQuote, quoteLine, siteName, siteSourceWords } from '../../../../core/blocks/site/site';
 import { clip } from '../../../../core/format';
 import type { Block, Pin } from '../../../../core/types';
 import { api } from '../../../shared/api';
 import { Icon } from '../../../shared/components';
+import { typing } from '../../../shared/hooks';
 import { useCanvas } from '../../context';
 import { PairAskPrompt, PairPinChip } from '../../pairing/ask';
 import { bodyOf, chipAt, focusBack } from '../../pairing/piece';
@@ -41,7 +48,14 @@ const REVEAL_MS = 3000; // an element asked into view is asked again, as its pag
 
 const pageWords = (page: string) => (page === '/' ? 'Home page' : page);
 // What was typed about an element is kept by its page and its selector: another page's h1 is another element.
-const draftKey = (page: string, selector: string) => `${page} ${selector}`;
+// About text highlighted in it, by the text too.
+const draftKey = (page: string, chosen: Chosen) => `${page} ${chosen.selector}${chosen.quote ? `\n${chosen.quote}` : ''}`;
+
+// What is asked about: an element ⌥-clicked, or the text highlighted in one (`quote`).
+type Chosen = PickedElement & { quote?: string };
+
+// The key that points at an element, as this computer's keyboard names it.
+const ALT = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌥' : 'Alt';
 
 // An element the frame says is at `rect` (in the page shown) as the window
 // has it, for the popover by it: beside a phone's screen when there's room,
@@ -62,9 +76,10 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   const screen = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null); // the body, which is drawn as the site loads: its popovers belong to it
 
-  // Pairing with an agent is picking parts of the page to ask it about.
+  // The agent who answers what is asked about the page. Pointing at its parts
+  // is the view's own: while it is shown, unless it can't be changed here.
   const pairing = usePairing(block, name, 'site');
-  const editing = pairing.mode === 'pair';
+  const pointing = !readOnly;
   const [phone, setPhone] = useState(false);
   const [page, setPage] = useState(block.page);
   const [title, setTitle] = useState(block.pages?.find((p) => p.path === block.page)?.title ?? '');
@@ -72,7 +87,7 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   const [load, setLoad] = useState({ page: block.page, n: 0, scrollY: 0 });
   const [rects, setRects] = useState<Record<string, Rect | null>>({});
   const [lost, setLost] = useState<string[]>([]);
-  const [chosen, setChosen] = useState<PickedElement | null>(null);
+  const [chosen, setChosen] = useState<Chosen | null>(null);
   const [chosenRect, setChosenRect] = useState<Rect | null>(null);
   const [askText, setAskText] = useState('');
   const [askBusy, setAskBusy] = useState(false);
@@ -177,7 +192,7 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
           setRects({});
           setLost([]);
         }
-        tell(frame.current, siteOrigin, { type: 'mode', edit: editing });
+        tell(frame.current, siteOrigin, { type: 'mode', point: pointing });
         tell(frame.current, siteOrigin, { type: 'pins', pins: pinsOnPage(sitePins, message.page) });
         // Each page the frame moves to listens for changes; one already listening keeps its one stream.
         tell(frame.current, siteOrigin, { type: 'watch' });
@@ -208,16 +223,22 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
           opened.current = null;
         }
         break;
-      case 'select':
-        // Once a person types about one element, another can't take its place.
-        if (readOnly || (chosen && askText.trim())) break;
-        setChosen(message.element);
-        setChosenRect(message.element.rect);
+      case 'select': {
+        // Once a person types about one part, another can't take its place.
+        if (!pointing || (chosen && askText.trim())) break;
+        const picked: Chosen = message.quote ? { ...message.element, quote: message.quote } : message.element;
+        setChosen(picked);
+        setChosenRect(picked.rect);
         // What was kept for it comes back into its prompt, kept again as that closes.
-        setAskText(drafts.current.get(draftKey(page, message.element.selector)) ?? '');
-        drafts.current.delete(draftKey(page, message.element.selector));
+        setAskText(drafts.current.get(draftKey(page, picked)) ?? '');
+        drafts.current.delete(draftKey(page, picked));
         setAskError(null);
         setThread(null);
+        break;
+      }
+      case 'unselect':
+        // The text highlighted let go of on the page: its prompt goes while nothing is typed in it.
+        if (chosen?.quote && !askText.trim()) closeAsk();
         break;
       case 'changed': {
         const now = Date.now();
@@ -234,9 +255,35 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
 
   // What the frame is told as things change here.
   useEffect(() => {
-    if (ready.current) tell(frame.current, siteOrigin, { type: 'mode', edit: editing });
-    if (!editing) closeAsk();
-  }, [editing]);
+    if (ready.current) tell(frame.current, siteOrigin, { type: 'mode', point: pointing });
+    if (!pointing) closeAsk();
+  }, [pointing]);
+  // ⌥ (Alt) held while this page has the keys, as it does once a prompt or
+  // the bar has the focus: the frame, which hears keys only while it has it,
+  // is told, so the element under the pointer is outlined at once. ⌥ typed
+  // into a field here is typing, but letting go of it is always told: the
+  // frame may have seen it held on the pointer as it moved over the page.
+  useEffect(() => {
+    if (!pointing || !siteOrigin) return;
+    let held = false;
+    const hold = (now: boolean) => {
+      if (now && held) return; // a key held down repeats
+      held = now;
+      tell(frame.current, siteOrigin, { type: 'alt', held });
+    };
+    const down = (e: KeyboardEvent) => e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !typing(e.target) && hold(true);
+    const up = (e: KeyboardEvent) => e.key === 'Alt' && hold(false);
+    const away = () => held && hold(false); // a press into the frame blurs this window: said only if it was held here
+    window.addEventListener('keydown', down, true);
+    window.addEventListener('keyup', up, true);
+    window.addEventListener('blur', away);
+    return () => {
+      hold(false);
+      window.removeEventListener('keydown', down, true);
+      window.removeEventListener('keyup', up, true);
+      window.removeEventListener('blur', away);
+    };
+  }, [pointing, siteOrigin]);
   useEffect(() => {
     if (ready.current) tell(frame.current, siteOrigin, { type: 'pins', pins: JSON.parse(targetKey) });
   }, [targetKey]);
@@ -252,11 +299,23 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   asking.current = { chosen, askText, page };
   const closeAsk = useCallback(() => {
     const { chosen: was, askText: typed, page: on } = asking.current;
-    if (was && typed.trim()) drafts.current.set(draftKey(on, was.selector), typed);
+    if (was && typed.trim()) drafts.current.set(draftKey(on, was), typed);
     setChosen(null);
     setAskText('');
     tell(frame.current, siteOrigin, { type: 'choose', selector: null });
   }, [siteOrigin]);
+  // A press on the page, which takes the focus into the frame, is a press
+  // away from an empty prompt (which hears only presses on this page): it
+  // closes, as the page goes on with the press.
+  const promptOpen = Boolean(chosen);
+  useEffect(() => {
+    if (!promptOpen) return;
+    const away = () => {
+      if (document.activeElement === frame.current && !asking.current.askText.trim()) closeAsk();
+    };
+    window.addEventListener('blur', away);
+    return () => window.removeEventListener('blur', away);
+  }, [promptOpen, closeAsk]);
 
   // Escape closes the prompt, then a thread, then the view (once a panel of
   // the shell, the agent picker or a list of the row under the page, is closed).
@@ -302,17 +361,21 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
     reveal(pin.id);
   };
 
-  // A note on the element picked, or a request to change it: to the agent
-  // paired with, or for agents.
+  // A note on the part pointed at, or a request to change it: to the agent
+  // paired with, or for agents. Every ask from this view is sent here. The
+  // pin is on the element; text highlighted in it is quoted after what the
+  // person typed, which stays first, as its @-mention leads (core/pairing.ts).
+  // The quote is the words its prompt showed (pageQuote).
   const submitAsk = async (ask: boolean) => {
     if (!chosen || !askText.trim() || askBusy) return;
     setAskBusy(true);
     setAskError(null);
     try {
-      const { selector, tag, text, file, line } = chosen;
-      const body = ask ? pairing.address(askText) : askText;
+      const { selector, tag, text, file, line, quote } = chosen;
+      const said = ask ? await pairing.ask(askText) : askText; // the first ask starts the session
+      const body = quote ? `${said}\n\n${quoteLine(quote)}` : said;
       const { pin } = await api.pinComment(block.id, name, { part: { kind: 'site', page, selector, tag, text, file, line }, body, ask });
-      drafts.current.delete(draftKey(page, selector));
+      drafts.current.delete(draftKey(page, chosen));
       setJustPinned(pin);
       setThread(pin.id);
       setThreadBy('part');
@@ -378,16 +441,19 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
         giveBack={() => focusBack(screen.current, foot.current, null, false)}
       >
         <PairAskPrompt
-          key={chosen.selector}
-          quote={elementQuote(chosen.tag, chosen.text, chosen.selector)}
-          label="Ask about this part of the page"
+          key={draftKey(page, chosen)}
+          quote={chosen.quote ? `“${pageQuote(chosen.quote)}”` : elementQuote(chosen.tag, chosen.text, chosen.selector)}
+          label={chosen.quote ? 'Ask about the text highlighted' : 'Ask about this part of the page'}
           text={askText}
           busy={askBusy}
+          starting={askBusy && pairing.busy}
           error={askError}
           agent={pairing.who}
           does={`changes the site's ${chosen.file ? `file (${chosen.file}${chosen.line ? `, line ${chosen.line}` : ''})` : 'files'}`}
           example="make this shorter, say"
           hint={pairing.requests.length === 0}
+          // On text highlighted, the keys stay with the page, which holds the selection: ⌘C copies it.
+          quiet={Boolean(chosen.quote)}
           onText={(text) => {
             setAskText(text);
             setAskError(null);
@@ -410,7 +476,7 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
         takeFocus
         giveBack={() => focusBack(screen.current, foot.current, id, !byPart)}
       >
-        <PinThread pin={open} block={block} name={name} onClose={() => setThread(null)} live={live(open)} address={pairing.address} />
+        <PinThread pin={open} block={block} name={name} onClose={() => setThread(null)} live={live(open)} address={pairing.replyTo(open)} />
       </PinPopover>
     );
   }
@@ -490,10 +556,8 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
       from={`${pageWords(page)} · ${block.folder ? `folder ${siteName({ ...block, title: undefined })}` : siteSourceWords(block)}`}
       fromTitle={block.folder ?? block.url}
       browse={{ label: 'Browse', hint: 'Scroll, click and move between pages' }}
-      pairHint="Pick any part of the page to ask the agent to change it, or to leave a note on it."
-      pairBand={`${
-        who ? `Pairing with ${who}: click any part of the page to ask for a change, or to leave a note.` : 'Click any part of the page to leave a note on it or ask an agent to change it.'
-      } Links don't open; Browse moves around.${who ? ` ${pairingReach(pairing)}` : ''}`}
+      pairHint={`Highlight text, or hold ${ALT} and click an element, to ask the agent to change it or to leave a note on it.`}
+      pairBand={`Highlight text to ask ${who ?? 'an agent'} about it, or hold ${ALT} and click an element.${who ? ` ${pairingReach(pairing)}` : ''}`}
       band={
         changedAt && (
           <div className="pair-band is-changed" role="status">

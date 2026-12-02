@@ -46,7 +46,7 @@ export interface PairingSession {
   launch?: string;
 }
 
-// How a session ended: the person left it (Browse, Close, another agent), it
+// How a session ended: the person left it (Close, another agent), it
 // went idle, or the page went away.
 export type PairingEnd = 'left' | 'idle' | 'gone';
 
@@ -163,7 +163,9 @@ export function pinLineWords(delivery: Delivery, now: number): string | undefine
   return deliveryWords(delivery, now);
 }
 
-// A request in the session's list, in a few words: what was asked, clipped.
+// A request in the session's list, in a few words: what was asked, clipped, without the quote of the text
+// highlighted that follows it (a website's, siteView.tsx), which its thread shows.
 export function requestWords(request: Pick<PairingRequest, 'asked'>): string {
-  return clip(withoutLeadingMentions(request.asked.body, request.asked.mentions ?? []), 120);
+  const said = withoutLeadingMentions(request.asked.body, request.asked.mentions ?? []).replace(/\n\n(?:> .*(?:\n|$))+\s*$/, '');
+  return clip(said, 120);
 }

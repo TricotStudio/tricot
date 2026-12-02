@@ -1,7 +1,8 @@
 /* ---- a 3D scene's full view (sceneView.tsx) ----------------------------------------
    The scene fills the stage, on the block's own soft backdrop (scene.css);
    its spots are drawn over it, larger; the markers of its spots in a row
-   under it. Pointing, the cursor says a click picks. */
+   under it. It turns as on the canvas, its cursor a hand: a click on a named
+   object asks about it, which its tooltip says. */
 
 .scene-full-wrap {
   flex: 1;
@@ -14,12 +15,6 @@
   margin: 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-}
-.scene-stage.scene-full.is-pointing {
-  cursor: crosshair;
-}
-.scene-stage.scene-full.is-pointing:active {
-  cursor: grabbing;
 }
 .scene-full .scene-spot {
   margin: -12px 0 0 -12px;

@@ -1,7 +1,7 @@
 // 3D scene blocks: a three.js scene, from its JSON, that people turn, zoom
 // and pin spots on (scene.tsx). Agents write it; people add one with Add → 3D
 // scene and edit its JSON, as they do a diagram's source. Open shows it full
-// screen, to pair with an agent on its named objects (sceneView.tsx).
+// screen, to ask an agent about its named objects (sceneView.tsx).
 
 import { SCENE_EXAMPLE, editableSource } from '../../../../core/blocks/scene/scene';
 import { useCanvas } from '../../context';
@@ -14,7 +14,7 @@ function SceneTools({ block, viewing }: ToolsProps<SceneBlock>) {
   const canvas = useCanvas();
   return (
     <>
-      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to look at it large or pair with an agent on its objects (Enter)">
+      <button onClick={() => canvas.openOverlay(block.id, { version: viewing ?? undefined })} title="Open it full screen, to look at it large or ask an agent about its objects (Enter)">
         Open
       </button>
       {!viewing && ( // an earlier version is only for looking at
