@@ -17,7 +17,8 @@ import './peek.css';
 // thread open in a board's Home (AgentWorkOn), and opens over
 // what was clicked where an agent's work is one line (Peek: the pill of a thread an agent owns, the line under a
 // message to an agent), closing on a click away or Escape. It changes nothing. With nothing heard yet it says so,
-// and why: an agent's steps come from Tricot's hooks in its harness.
+// and why: an agent's steps come from Tricot's hooks in its harness. The live card says only what is happening now:
+// work while it goes on, the item of its plan being done and those next, and no trail of its last steps.
 
 const SHOWN_PLAN = 8;
 const SHOWN_PLAN_COMPACT = 5;
@@ -66,18 +67,27 @@ function useWorkNow(agent: string, thread?: string) {
   return { work, live, now, busy: live.some((step) => phaseOf(step, now) === 'live') };
 }
 
-// Its plan, what it is doing, and the files it changed: the peek's body, wherever it shows.
-function WorkSections({ agent, work, live, now, compact = false }: { agent: string; work: AgentWork | undefined; live: AgentStep[]; now: number; compact?: boolean }) {
+// Whether a place an agent works in is at work now: a step of it still shows, or its plan has an item not done yet.
+const goingOn = (work: AgentWork | undefined, live: readonly AgentStep[]): boolean => live.length > 0 || Boolean(work?.plan?.some((item) => item.status !== 'done'));
+
+// Its plan, what it is doing, and the files it changed: the peek's body, wherever it shows. `current`, for the live
+// card, keeps to what is going on now: a plan with items left lists the one being done and those next and counts the
+// done ones in a line, a plan all done is left out, and what it is doing shows only while a step of it still shows,
+// with no trail of its last steps.
+function WorkSections(props: { agent: string; work: AgentWork | undefined; live: AgentStep[]; now: number; compact?: boolean; current?: boolean }) {
+  const { agent, work, live, now, compact = false, current = false } = props;
   const shown = compact ? SHOWN_PLAN_COMPACT : SHOWN_PLAN;
-  const lately = live.length ? [] : [...(work?.trail ?? [])].reverse().slice(0, compact ? 2 : 3);
+  const lately = live.length || current ? [] : [...(work?.trail ?? [])].reverse().slice(0, compact ? 2 : 3);
   const progress = planProgress(work?.plan);
   const plan = work?.plan ?? [];
-  // The plan's window: the item being done in it, those around it first.
-  const from = Math.max(0, Math.min(plan.findIndex((item) => item.status === 'now') - 2, plan.length - shown));
+  // The items listed: for the current work, those left alone; else the whole plan.
+  const listed = current ? plan.filter((item) => item.status !== 'done') : plan;
+  // The window on them: the item being done, those around it first.
+  const from = current ? 0 : Math.max(0, Math.min(plan.findIndex((item) => item.status === 'now') - 2, plan.length - shown));
   const files = work?.files ?? [];
   return (
     <>
-      {progress && (
+      {progress && listed.length > 0 && (
         <section className="peek-sec" aria-label="Its plan">
           <div className="peek-sec-head">
             <span>Its plan</span>
@@ -89,37 +99,40 @@ function WorkSections({ agent, work, live, now, compact = false }: { agent: stri
             <i style={{ width: `${(progress.done / progress.total) * 100}%` }} />
           </div>
           <ul className="peek-plan">
+            {current && progress.done > 0 && <li className="peek-more">{progress.done} done</li>}
             {from > 0 && <li className="peek-more">{from} done before</li>}
-            {plan.slice(from, from + shown).map((item, at) => (
+            {listed.slice(from, from + shown).map((item, at) => (
               <li key={`${from + at}:${item.text}`} className={`is-${item.status}`}>
                 <span className="peek-box" aria-label={item.status === 'done' ? 'Done' : item.status === 'now' ? 'Doing now' : 'Next'} />
                 <span className="peek-item">{item.text}</span>
               </li>
             ))}
-            {from + shown < plan.length && <li className="peek-more">{plan.length - from - shown} more</li>}
+            {from + shown < listed.length && <li className="peek-more">{listed.length - from - shown} more</li>}
           </ul>
         </section>
       )}
-      <section className="peek-sec" aria-label={live.length ? 'Right now' : 'Lately'}>
-        <div className="peek-sec-head">
-          <span>{live.length ? 'Right now' : 'Lately'}</span>
-          {live.some((step) => step.role) && <span className="peek-count">{helpersWords(new Set(live.filter((step) => step.role).map((step) => step.role)).size)}</span>}
-        </div>
-        <div className="peek-rows">
-          {live.map((step) => (
-            <StepRow key={`${step.role ?? ''}:${step.at}:${step.text}`} step={step} live={phaseOf(step, now) === 'live'} agent={agent} />
-          ))}
-          {lately.map((step) => (
-            <div key={`${step.at}:${step.text}`} className="peek-row">
-              <span className="peek-dot" aria-hidden />
-              <span className={`peek-role${step.role ? '' : ' is-own'}`}>{step.role ? roleWords(step.role) : ownName(agent)}</span>
-              <StepText text={step.ms !== undefined ? `${step.text} (${shortDuration(step.ms)})` : step.text} className="peek-what" />
-              <span className="peek-when">{timeAgo(step.at)}</span>
-            </div>
-          ))}
-          {!live.length && !lately.length && <p className="peek-faint">Nothing yet.</p>}
-        </div>
-      </section>
+      {(live.length > 0 || !current) && (
+        <section className="peek-sec" aria-label={live.length ? 'Right now' : 'Lately'}>
+          <div className="peek-sec-head">
+            <span>{live.length ? 'Right now' : 'Lately'}</span>
+            {live.some((step) => step.role) && <span className="peek-count">{helpersWords(new Set(live.filter((step) => step.role).map((step) => step.role)).size)}</span>}
+          </div>
+          <div className="peek-rows">
+            {live.map((step) => (
+              <StepRow key={`${step.role ?? ''}:${step.at}:${step.text}`} step={step} live={phaseOf(step, now) === 'live'} agent={agent} />
+            ))}
+            {lately.map((step) => (
+              <div key={`${step.at}:${step.text}`} className="peek-row">
+                <span className="peek-dot" aria-hidden />
+                <span className={`peek-role${step.role ? '' : ' is-own'}`}>{step.role ? roleWords(step.role) : ownName(agent)}</span>
+                <StepText text={step.ms !== undefined ? `${step.text} (${shortDuration(step.ms)})` : step.text} className="peek-what" />
+                <span className="peek-when">{timeAgo(step.at)}</span>
+              </div>
+            ))}
+            {!live.length && !lately.length && <p className="peek-faint">Nothing yet.</p>}
+          </div>
+        </section>
+      )}
       {files.length > 0 && (
         <p className="peek-files" title={files.join('\n')}>
           Changed {files.length} file{files.length === 1 ? '' : 's'}: {files.slice(-SHOWN_FILES).reverse().join(', ')}
@@ -130,39 +143,46 @@ function WorkSections({ agent, work, live, now, compact = false }: { agent: stri
   );
 }
 
-// The peek's body under an agent in the live card, right away: nothing when the board has heard none of its work.
-// Where it works in more than one place at once (two sessions of one name, or subagents each on a thread of their
-// own, core/roles.ts), each is its own, under the thread it is in (`titleOf`), the latest first.
+// The peek's body under an agent in the live card, right away, for the work it is doing now: nothing when the board
+// has heard none of its work, or when all it heard is finished (no step of it still shows, and its plan, if it wrote
+// one, is done). Where it works in more than one place at once (two sessions of one name, or subagents each on a
+// thread of their own, core/roles.ts), each place at work now is its own, under the thread it is in (`titleOf`), the
+// latest first.
 const SHOWN_PLACES = 3;
 export function AgentWorkNow({ agent, titleOf }: { agent: string; titleOf?: (thread: string) => string | undefined }) {
   const { work, live, now } = useWorkNow(agent);
   const all = useWork().filter((w) => samePerson(w.agent, agent));
-  if (!work && !live.length) return null;
   if (all.length < 2) {
+    if (!goingOn(work, live)) return null;
     return (
       <div className="peek-inline" aria-label={`What ${agent} is working on`}>
-        <WorkSections agent={agent} work={work} live={live} now={now} compact />
+        <WorkSections agent={agent} work={work} live={live} now={now} compact current />
       </div>
     );
   }
+  const places = all
+    .map((place) => ({ place, live: live.filter((step) => (place.thread ? step.thread === place.thread : !step.thread)) }))
+    .filter((at) => goingOn(at.place, at.live));
+  if (!places.length) return null;
   return (
     <div className="peek-inline" aria-label={`What ${agent} is working on`}>
-      {all.slice(0, SHOWN_PLACES).map((place, at) => {
+      {places.slice(0, SHOWN_PLACES).map(({ place, live: there }, at) => {
         const title = place.thread && titleOf?.(place.thread);
         return (
           <div key={`${place.thread ?? ''}:${place.since}:${at}`} className="peek-place">
             <p className="peek-place-head">{title ? `In “${title}”` : 'Elsewhere'}</p>
-            <WorkSections agent={agent} work={place} live={live.filter((step) => (place.thread ? step.thread === place.thread : !step.thread))} now={now} compact />
+            <WorkSections agent={agent} work={place} live={there} now={now} compact current />
           </div>
         );
       })}
-      {all.length > SHOWN_PLACES && <p className="peek-more">{all.length - SHOWN_PLACES} more places</p>}
+      {places.length > SHOWN_PLACES && <p className="peek-more">{places.length - SHOWN_PLACES} more places</p>}
     </div>
   );
 }
 
-// What an agent is doing on one thread, right away, as the live card shows it: under the row of the thread open in a
-// board's Home (threads/timelineWork.tsx). Nothing when the board has heard none of its work there.
+// What an agent is doing on one thread, right away, in the live card's tighter sections, though with its whole plan
+// and its last steps when none is live: under the row of the thread open in a board's Home (threads/timelineWork.tsx).
+// Nothing when the board has heard none of its work there.
 export function AgentWorkOn({ agent, thread }: { agent: string; thread: string }) {
   const { work, live, now } = useWorkNow(agent, thread);
   if (!work && !live.length) return null;

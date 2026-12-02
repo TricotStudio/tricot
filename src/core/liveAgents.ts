@@ -8,7 +8,10 @@
 // that work, never as an agent of the board: an orchestrator named after its
 // work ("Claude · Sign-in flow"), or an agent connected on its own that sent
 // work to threads it owns. The board's agents are the rest: its coordinator,
-// which a person's chat bar goes through, and any others.
+// which a person's chat bar goes through, and any others. Work that is done is
+// not said at all, and an agent whose only work is done is in no group but the
+// agents present: the card says what is happening now, and Home's Work keeps
+// what is finished.
 //
 // Pure: it reads nothing but what it is given.
 
@@ -38,7 +41,6 @@ export interface LiveAgents<A> {
   lead?: A; // the coordinator, else the one agent that owns no thread
   atWork: LiveThread<A>[]; // work its owner says is at work, started or not
   needsYou: LiveThread<A>[]; // waiting on a person or for their review, its owner on the board
-  done: LiveThread<A>[]; // done, its owner still on the board
   others: A[]; // every other agent on the board that owns no thread
   present: A[]; // every agent on the board, the owners of threads too
 }
@@ -53,7 +55,8 @@ const owns = (owners: readonly string[], agent: { name: string }): boolean => ow
 // The board's agents and the work they own, grouped: the lead first (the
 // coordinator seen last that isn't away; else, with no coordinator, the one
 // agent that owns no thread), then the threads at work, those that need a
-// person, those done whose owner is still here, and the other agents.
+// person, and the other agents. A thread that is done is in no group, and its
+// owner, which owns work, is not one of the other agents either.
 export function liveAgents<A extends AgentHereNow>(present: readonly A[], board: Pick<Board, 'threads'>): LiveAgents<A> {
   const work = ownedThreads(board);
   const owners = workOwners(board);
@@ -74,7 +77,6 @@ export function liveAgents<A extends AgentHereNow>(present: readonly A[], board:
     ...(lead && { lead }),
     atWork: of((t) => t.status === 'working', false),
     needsYou: of((t) => t.status === 'needs-you' || t.status === 'in-review', true),
-    done: of((t) => t.status === 'done', true),
     others: free.filter((a) => a !== lead),
     present: [...present],
   };

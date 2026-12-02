@@ -2303,7 +2303,11 @@ describe("Home's conversation", () => {
 
     const live = liveAgents(present, board);
     assert.equal(live.lead?.name, 'Claude');
-    assert.deepEqual([live.atWork.map((t) => [t.thread.id, t.owner?.name]), live.needsYou.map((t) => t.thread.id), live.done.map((t) => t.thread.id), live.others], [[['b', undefined], ['a', 'Claude · Sign-in']], ['d'], ['c'], []], 'an owner is its thread, never an agent; one not started has no owner yet');
+    assert.deepEqual([live.atWork.map((t) => [t.thread.id, t.owner?.name]), live.needsYou.map((t) => t.thread.id), live.others], [[['b', undefined], ['a', 'Claude · Sign-in']], ['d'], []], 'an owner is its thread, never an agent; one not started has no owner yet; done work is in no group, nor its owner, which is among the agents present alone');
+    assert.deepEqual(live.present.map((a) => a.name), present.map((a) => a.name));
+    const finished = liveAgents([here('Claude · Docs', 'asleep')], { threads: [thread('c', 'Claude · Docs', 'done', 3)] });
+    assert.deepEqual([finished.lead, finished.atWork, finished.needsYou, finished.others], [undefined, [], [], []], 'an agent whose only work is done leads nothing and is no other agent: the card says no agent is at work');
+    assert.equal(liveWords(finished), '1 agent');
     assert.equal(liveWords(live), 'Claude · listening · 2 at work');
     assert.equal(liveWords(liveAgents([claude, here('Claude · Docs', 'asleep')], { threads: [thread('c', 'Claude · Docs', 'done', 3)] })), 'Claude · listening');
     assert.equal(liveWords(liveAgents([here('Pi', 'working')], { threads: [] })), 'Pi · working', 'one agent alone, as before');
