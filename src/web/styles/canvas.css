@@ -532,6 +532,18 @@ page.canvas-bottom {
 .canvas:has(.toolbar-add > button[aria-expanded='true'], .add-link) .canvas-empty {
   visibility: hidden;
 }
+/* A page's canvas with nothing drawn (pageCanvas.tsx, the Files view's): a
+   refusal and the Undo after an unpin, over the chat bar at the page's foot. */
+.page-canvas-foot {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  z-index: var(--z-popover);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+}
 .canvas-error {
   background: var(--danger-bg);
   color: var(--danger);

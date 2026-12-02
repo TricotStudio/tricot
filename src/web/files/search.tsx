@@ -91,7 +91,7 @@ export function SearchResults({ board, query, search, file, line }: { board: Boa
             <span className="files-n">{hit.lines.length}</span>
           </a>
           {hit.lines.map((match) => (
-            <a key={match.line} className={`files-hit-line${hit.path === file && match.line === line ? ' is-picked' : ''}`} href={linkTo.files(board.id, hit.path, false, match.line)}>
+            <a key={match.line} className={`files-hit-line${hit.path === file && match.line === line ? ' is-picked' : ''}`} href={linkTo.files(board.id, hit.path, match.line)}>
               <i>{match.line}</i>
               <span>
                 <Marked text={match.text} marks={match.marks} />

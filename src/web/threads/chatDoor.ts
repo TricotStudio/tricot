@@ -46,8 +46,8 @@ export function pageBar(page: Pick<ScratchPage, 'title'>, selected: number, who:
 // the block through with the agent paired with, not the coordinator: in a
 // thread it starts, or, with a session of its own, in that session's thread
 // (`thread`, its title). Its chip names the block, and says where the words go.
-export function pairedBar(agent: string, block: string, thread?: string): { placeholder: string; label: string; chip: string } {
-  const placeholder = `Talk this block through with ${ownName(agent)}…`;
+export function pairedBar(agent: string, block: string, thread?: string, noun = 'block'): { placeholder: string; label: string; chip: string } {
+  const placeholder = `Talk this ${noun} through with ${ownName(agent)}…`;
   if (!thread) return { placeholder, label: `Start a thread with ${agent}, whom you pair with, about ${block}`, chip: `Goes to ${agent}, whom you pair with on ${block}, rather than the coordinator` };
   const where = `in “${thread}”, the thread you pair with it in`;
   return { placeholder, label: `Reply to ${agent} ${where}, about ${block}`, chip: `Goes to ${agent} ${where}, as you pair on ${block}` };

@@ -683,9 +683,9 @@
 /* ---- reading or editing the file ---- */
 /* The head: the path, then, at the right, what isn't saved yet (Edited,
    Discard, Save) or Saved a moment, Preview or Source for a file the board
-   can draw, and Pair. */
-.files-modes,
-.files-pair-button {
+   can draw, and the chip that says who a request about its lines goes to
+   (canvas/pairing/shell.tsx). */
+.files-modes {
   flex: none;
 }
 .files-saved {
@@ -749,7 +749,8 @@
 .files-source .files-source-input {
   margin: 0;
   padding-top: 12px;
-  padding-bottom: 96px;
+  /* --files-room: past the end, while the box or a thread opens under the last lines (ask.tsx). */
+  padding-bottom: calc(96px + var(--files-room, 0px));
   font: 12.5px/1.7 var(--mono);
   letter-spacing: normal;
   tab-size: 4;
@@ -823,11 +824,102 @@
   -webkit-text-fill-color: currentColor;
 }
 
-/* ---- pairing on the file: the Files canvas, under the file's full view ---- */
-.files-pair {
-  position: relative;
+/* ---- asking about its lines (ask.tsx, canvas/pairing/linesAsk.tsx) ---- */
+/* The text, with the pins found on no line under it, and the session's
+   requests beside it while it has some. */
+.files-main {
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+.files-stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Both clear of the chat bar floating over the view's foot (--bar-room,
+   board.css), as a block's full view keeps them; on a narrow screen the
+   board keeps that room under the tab itself, and they have none of it. */
+.files-main > .pair-list {
+  padding-bottom: var(--bar-room);
+}
+.files-stage > .lines-apart {
+  margin-bottom: var(--bar-room);
+}
+/* Lines pinned, the one whose thread is open, and those being asked about,
+   as a code block's full view marks them (code.css). */
+.files-line.is-pinned {
+  background: color-mix(in srgb, var(--pin) 7%, transparent);
+}
+.files-line.is-open {
+  background: var(--pin-bg);
+}
+.files-line.is-draft {
+  background: var(--pin-draft-bg);
+  box-shadow: inset 3px 0 0 var(--pin-draft);
+}
+/* A pin's chips, at the end of its first line: over the field, which a
+   click on them doesn't reach, and a line high. */
+.files-source .lines-chips {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(12.5px * 1.7);
+  margin-left: 10px;
+  vertical-align: top;
+  pointer-events: auto;
+  font-family: var(--font);
+}
+.files-source .lines-chips .pin-chip {
+  margin-left: 0;
+}
+/* The small button beside lines selected: whom it asks, cut short as the
+   chip cuts it, the whole name in its tooltip. Under a draft, quiet: it
+   waits for the save. */
+.files-ask-lines {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: 500 12.5px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.files-ask-lines:hover {
+  background: var(--surface-2);
+}
+.files-ask-lines:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.files-ask-lines .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--pin);
+}
+.files-ask-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.files-ask-lines.is-unsaved {
+  color: var(--muted);
+  box-shadow: none;
+  cursor: default;
+}
+.files-ask-lines.is-unsaved .icon {
+  color: var(--faint);
 }
 
 /* ---- a file drawn as the board draws its kind ---- */

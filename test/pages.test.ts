@@ -30,9 +30,8 @@ describe('The table of the core pages', () => {
     assert.deepEqual(pageAt(linkTo.pin(id, 'p/1?')), board(id, { pinId: 'p/1?' }), 'a pin opens where the registry lands, then moves to its page or the board context');
     assert.deepEqual(pageAt(linkTo.files(id)), board(id, { view: 'files' }));
     assert.deepEqual(pageAt(linkTo.files(id, 'src/a b.ts')), board(id, { view: 'files', file: 'src/a b.ts' }));
-    assert.deepEqual(pageAt(linkTo.files(id, 'src/a.ts', true)), board(id, { view: 'files', file: 'src/a.ts', pair: true }));
-    assert.deepEqual(pageAt(linkTo.files(id, 'src/a.ts', false, 12)), board(id, { view: 'files', file: 'src/a.ts', line: 12 }), 'a file at a line, from a search of the files');
-    assert.deepEqual(pageAt('#/b/x/files?path=&pair'), board('x', { view: 'files' }), 'a file path that is empty is no file, and pairs on nothing');
+    assert.deepEqual(pageAt(linkTo.files(id, 'src/a.ts', 12)), board(id, { view: 'files', file: 'src/a.ts', line: 12 }), 'a file at a line, from a search of the files');
+    assert.deepEqual(pageAt('#/b/x/files?path='), board('x', { view: 'files' }), 'a file path that is empty is no file');
   });
 
   it('builds the addresses links have always had', () => {
@@ -49,8 +48,7 @@ describe('The table of the core pages', () => {
     assert.equal(linkTo.pin('x', 'y'), '#/b/x/overview/p/y');
     assert.equal(linkTo.files('x'), '#/b/x/files');
     assert.equal(linkTo.files('x', 'src/a b.ts'), '#/b/x/files?path=src%2Fa%20b.ts');
-    assert.equal(linkTo.files('x', 'src/a.ts', true), '#/b/x/files?path=src%2Fa.ts&pair');
-    assert.equal(linkTo.files('x', 'src/a.ts', false, 12), '#/b/x/files?path=src%2Fa.ts&line=12');
+    assert.equal(linkTo.files('x', 'src/a.ts', 12), '#/b/x/files?path=src%2Fa.ts&line=12');
     assert.equal(linkTo.context('x'), '#/b/x/overview/context');
     assert.equal(linkTo.askAgents('x'), '#/b/x/overview/context?ask');
   });
@@ -65,7 +63,7 @@ describe('The table of the core pages', () => {
     assert.deepEqual(pageAt('#/b/x/files/'), board('x', { view: 'files' }), 'and the Files, with anything under them');
     assert.deepEqual(pageAt('#/b/x/home/'), board('x', { view: 'timeline' }), 'and Home, with no thread named');
     assert.deepEqual(pageAt('#/b/x/sketchbook/y/more'), board('x', { view: 'scratch', pageId: 'y' }));
-    assert.deepEqual(pageAt('#/b/x/files?path=a%2Fb&pair&more'), board('x', { view: 'files', file: 'a/b', pair: true }));
+    assert.deepEqual(pageAt('#/b/x/files?path=a%2Fb&more'), board('x', { view: 'files', file: 'a/b' }));
     assert.deepEqual(pageAt('#/b/x%2Fy/sketchbook'), board('x/y', { view: 'scratch' }), 'the id as one piece');
   });
 

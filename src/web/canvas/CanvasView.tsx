@@ -37,7 +37,7 @@ import { AddMenu, type AddForm } from './addMenu';
 import { Cloth } from './cloth';
 import { PendingRequests } from './askAgents';
 import { FOCUS_PIN, showComments } from '../conversation';
-import { askedPair, useFocusBlock } from './focus';
+import { useFocusBlock } from './focus';
 import type { KeptBlocks } from '../shared/boardViews';
 import { useBoardViews } from '../shared/boardViewsContext';
 import { useReadOnly } from '../shared/hooks';
@@ -131,11 +131,6 @@ interface Props {
   // button (scratch/pagesMenu.tsx). It is there on a read-only board too,
   // where Add isn't.
   lead?: ReactNode;
-  // What holds it opens a block's full view on it (the Files view): this
-  // block's, as soon as it is drawn, and it is told when the person closes it.
-  opens?: string;
-  paired?: boolean; // and opens it joined to its pairing session (the Files view's Pair)
-  onClosed?: () => void;
 }
 
 const NOTHING_NEW: ReadonlySet<string> = new Set();
@@ -221,7 +216,7 @@ export function CanvasView(props: Props) {
 }
 
 function CanvasSurface(props: Props) {
-  const { board, page, name, emptyNote, evidence = NO_EVIDENCE, highlightOption = null, newItems = NOTHING_NEW, onSeeItem = ignore, covered = false, lead, opens, paired, onClosed } = props;
+  const { board, page, name, emptyNote, evidence = NO_EVIDENCE, highlightOption = null, newItems = NOTHING_NEW, onSeeItem = ignore, covered = false, lead } = props;
   const ownerKind = props.owner?.kind;
   const ownerCard = props.owner?.card;
   const owner = useMemo(() => (ownerKind && ownerCard ? { kind: ownerKind, card: ownerCard } : undefined), [ownerKind, ownerCard]);
@@ -476,18 +471,10 @@ function CanvasSurface(props: Props) {
     const blockId = overlay?.blockId;
     const block = blockId && canvas.blocks.find((b) => b.id === blockId);
     setOverlay(null);
-    if (blockId && blockId === opens) onClosed?.();
     if (!blockId || !block || !webKindOf(block.type).overlay?.refocus) return;
     const node = wrapper.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(blockId)}"]`);
     node?.focus({ preventScroll: true });
-  }, [overlay, canvas, opens, onClosed]);
-  // The block what holds it opens, once it is drawn here (a pin asked for opens it at the pin instead: focus.ts).
-  const openedFor = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!opens || openedFor.current === opens || !canvas.blocks.some((b) => b.id === opens)) return;
-    openedFor.current = opens;
-    if (!overlay) openOverlay(opens, paired ? { paired: askedPair(canvas, opens) ?? paired } : undefined);
-  }, [opens, paired, canvas, overlay, openOverlay]);
+  }, [overlay, canvas]);
   // A block that goes while its overlay is open closes it.
   useEffect(() => {
     if (overlay && !canvas.blocks.some((b) => b.id === overlay.blockId)) setOverlay(null);

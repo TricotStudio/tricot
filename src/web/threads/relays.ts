@@ -32,7 +32,7 @@ export type Relay = HomeRelay<WorkRelay> & { open(): void; icon?: IconName };
 // joined to its session with its agent again (canvas/focus.ts).
 function openPairing(board: Board, on: PairedOn): void {
   openPin(on.pinId, { pair: on.agent });
-  openAddress(on.file ? linkTo.files(board.id, on.file, true) : on.pageId ? linkTo.page(board.id, on.pageId) : linkTo.context(board.id));
+  openAddress(on.file ? linkTo.files(board.id, on.file) : on.pageId ? linkTo.page(board.id, on.pageId) : linkTo.context(board.id));
 }
 
 // The kind of block a pairing is on, for its mark.

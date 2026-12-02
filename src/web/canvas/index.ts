@@ -8,8 +8,15 @@ export type { OverlayProps, ToolsProps, WebBlockKind } from './blocks/kind';
 export { useCanvas } from './context';
 // The full view's frame, and the pins under it, for a kind of block another feature adds with a full view of its own.
 export { BlockPins } from './pairing/blockPins';
-export { PairingShell } from './pairing/shell';
-export { focusBlock, openPin } from './focus';
+export { AskChip, PairingShell } from './pairing/shell';
+// Asking about a block's lines from a view that shows them its own way (the Files view's file), its pairing session,
+// held above the piece shown so it goes on from one to the next, and its page's canvas as the context they need, with
+// nothing of it drawn.
+export { useLinesAsk, type LineMark, type LinesAsk, type LinesHost, type LineSpan } from './pairing/linesAsk';
+export { usePairing, type Pairing } from './pairing/session';
+export type { PartAt } from './pairing/pointing';
+export { PageCanvas } from './pageCanvas';
+export { askedPair, focusBlock, openPin } from './focus';
 export { coloursOf, highlightLine, type Token } from './highlight';
 export { Mermaid } from './blocks/diagram/Mermaid';
 export { Code } from './lines';

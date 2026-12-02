@@ -7,15 +7,16 @@
 // is the file's. Nothing new is stored: this is how everything else reads it.
 //
 // The file's block is the first thing it needs: the Files canvas makes it the
-// first time someone edits or pairs, and a thread on a file makes it the same
-// way, together with the thread and no sooner than it can start (store.ts
-// startThreadOnFile), so a thread that can't start leaves no block behind.
+// first time someone edits a file or asks about its lines, and a thread on a
+// file makes it the same way, together with the thread and no sooner than it
+// can start (store.ts startThreadOnFile), so a thread that can't start leaves
+// no block behind.
 //
 // Agents talk a file's thread through first, as they do one over blocks, and
 // change the file only once the person asks. What they make from it (a
 // decision, tasks) links back to the thread as any thread's does; it isn't
 // pinned to the file's block nor shown in a group, as the Files canvas is
-// only ever seen as one file at a time, in Pair.
+// never drawn: Files shows one file at a time, with the pins on its lines.
 
 import { shortPath } from './blocks/code/code';
 import { samePerson } from './format';

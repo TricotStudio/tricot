@@ -20,8 +20,8 @@ function ask(kind: 'block' | 'pin', id: string, pair?: string): void {
 export const focusBlock = (blockId: string): void => ask('block', blockId);
 export const openPin = (pinId: string, options: { pair?: string } = {}): void => ask('pin', pinId, options.pair);
 
-// The agent whose session a pin asked for on a block wants joined, for a canvas that opens that block's full view
-// itself (the Files view's Pair) before the pin is shown in it.
+// The agent whose session a pin asked for on a block wants joined, for a view that pairs on that block itself before
+// the pin is shown in it (the Files view's file, pairing/linesAsk.tsx).
 export function askedPair(canvas: Canvas, blockId: string): string | undefined {
   const wanted = asked;
   if (!wanted?.pair || wanted.kind !== 'pin' || Date.now() - wanted.at > 10_000) return undefined;

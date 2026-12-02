@@ -2,7 +2,9 @@
 // while pairing, in order, each with its state. Working: what the agent is
 // doing about it (its step on the pin, or where the request stands); done:
 // it replied; waiting on you: it replied with something for the person.
-// Clicking one opens its pin, wherever it is in the piece.
+// Clicking one opens its pin, wherever it is in the piece. `where`: the
+// piece a request is on, when the session spans several (Files' files) and it
+// is another than the one shown.
 
 import { clip } from '../../../core/format';
 import { requestCount, requestWords, type PairingRequest } from '../../../core/pairing';
@@ -14,7 +16,7 @@ import { usePinDelivery } from './pinLine';
 import type { Pairing } from './session';
 
 // The shell shows it once the session has a request (shell.tsx).
-export function PairingList({ pairing, open, onOpen }: { pairing: Pairing; open?: string | null; onOpen: (pin: Pin) => void }) {
+export function PairingList({ pairing, open, onOpen, where }: { pairing: Pairing; open?: string | null; onOpen: (pin: Pin) => void; where?: (pin: Pin) => string | undefined }) {
   const { requests, agent } = pairing;
   const who = agent ?? 'an agent';
   return (
@@ -30,7 +32,7 @@ export function PairingList({ pairing, open, onOpen }: { pairing: Pairing; open?
               <span className="pair-request-n">{i + 1}</span>
               <span className="pair-request-main">
                 <span className="pair-request-text">{requestWords(request)}</span>
-                <span className="pair-request-part">{clip(request.pin.quote, 60)}</span>
+                <span className="pair-request-part">{[where?.(request.pin), clip(request.pin.quote, 60)].filter(Boolean).join(' · ')}</span>
                 <RequestState request={request} agent={who} />
               </span>
             </button>

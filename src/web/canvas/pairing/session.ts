@@ -14,13 +14,21 @@
 // ended as the view closes; what the session asked, read from the board;
 // and, while a session is open, whom the chat bar floating over the view goes
 // to (viewAim.ts).
+//
+// A view that shows a page's pieces one at a time outside its canvas (`on`:
+// the Files view, one file after another) holds one session for all of them
+// while it is open: the piece shown changes under it, and the session goes
+// with each request to the block it is pinned on (`ask`'s `on`), the server's
+// view of it moved there (a new one on that block, then the one before
+// ended: a session of its own counts its views on the page, so its pairing
+// never stops meanwhile). What it asked is read from every block of the page.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { samePerson } from '../../../core/format';
 import { ownName } from '../../../core/homeConversation';
 import { pairedPlace } from '../../../core/homePairing';
 import { findMentions } from '../../../core/mentions';
-import { addressTo, PAIRING_BEAT_MS, pairingRequests, type PairingRequest, type PairingSession } from '../../../core/pairing';
+import { addressTo, PAIRING_BEAT_MS, pairingRequests, pairingSummary, type PairingRequest, type PairingSession } from '../../../core/pairing';
 import { pinComments } from '../../../core/pins';
 import { pairingThreadOf } from '../../../core/roles';
 import type { Block, Comment, Pin } from '../../../core/types';
@@ -28,7 +36,7 @@ import { agentsOf, whoAnswers } from '../../../core/whoAnswers';
 import { api, type RequestError } from '../../shared/api';
 import { useAgents } from '../../agents';
 import { ownedBy, useCanvas } from '../context';
-import { pairFullView } from '../viewAim';
+import { pairFullView, type PairedAim } from '../viewAim';
 import { pieceAgents, type AgentChoice, type CardAgent } from './offer';
 
 export type { AgentChoice } from './offer';
@@ -64,13 +72,29 @@ export interface Pairing {
   // The chip's choice (NEW_SESSION: a session of its own): the next request goes to it, and a session open moves to it.
   pick(agent: string): void;
   // A request's text as it is sent: the session open first (started now when none is, and waited for), then
-  // addressed to its agent. It throws when the session can't start, saying why.
-  ask(text: string): Promise<string>;
+  // addressed to its agent. It throws when the session can't start, saying why. `on`: the block it is pinned on, for a
+  // piece shown outside its canvas, where the session moves first when it pairs on another of the page's.
+  ask(text: string, on?: string): Promise<string>;
   // A text addressed to the agent the chip names (an @ in it still wins).
   address(text: string): string;
   // A reply on a pin's thread, addressed to the agent its request went to, whoever the chip names now.
   replyTo(pin: Pin): (text: string) => string;
+  // Whom the chat bar floating over the view goes to while a session is open (viewAim.ts): a piece shown outside its
+  // canvas aims the bar itself, at whichever piece it shows; a full view's is aimed here.
+  aim: PairedAim | null;
   dismissNote(): void;
+}
+
+// Where a piece shown outside its canvas is: the page its block is on, or goes on once made (null while that page
+// isn't made either, where no session has paired yet), what makes its block, or finds it, for its id, and the block of
+// the page a session pairs on while the piece shown has none (`rest`: the Files view's file last asked about), which
+// joining as the view opens takes, and what the line a session leaves as it ends says it paired on (`piece`: "files"),
+// as it counts what it asked on every block of the page, where the server's counts the block it was on last.
+export interface Outside {
+  pageId: string | null;
+  made(): Promise<string>;
+  rest?: string;
+  piece?: string;
 }
 
 function lastAgent(): string | null {
@@ -104,11 +128,15 @@ function askedOn(comments: Comment[], known: (name: string) => boolean): string 
 // `own: false`: a piece whose requests go another way than a pin's routes (a Google Doc's, its connector's), which the
 // server doesn't see to make a session's thread from: no session of its own is offered.
 // `asks: false`: a piece whose parts take no requests (a diff's lines): no session starts or is joined there.
+// `on`: a piece shown outside its canvas (the Files view's file, its code block on the Files canvas, linesAsk.tsx),
+// whose block is made only as it is first asked about, so `block` is none until then, and changes as the view shows
+// another of the page's; joining as it opens waits for a block (the one shown, else `rest`), and is tried again for
+// each block shown while no session is open.
 export function usePairing(
-  block: Block,
+  block: Pick<Block, 'id' | 'author'> | undefined,
   name: string,
   part: string,
-  options: { readOnly?: boolean; join?: boolean | string; own?: false; asks?: false } = {},
+  options: { readOnly?: boolean; join?: boolean | string; own?: false; asks?: false; on?: Outside } = {},
 ): Pairing {
   const canvas = useCanvas();
   const { board, owner } = canvas;
@@ -128,16 +156,27 @@ export function usePairing(
 
   const agents = useMemo<AgentChoice[]>(() => agentsOf(board, presence), [board, presence]);
   const threads = board.threads;
+  const blockId = block?.id;
   // A card that is not a task names nobody: it has no assignee and no claim.
-  const named = useMemo(() => pieceAgents(block, { task: owner?.card as CardAgent | undefined, threads }), [block, owner, threads]);
+  const named = useMemo(() => (block ? pieceAgents(block, { task: owner?.card as CardAgent | undefined, threads }) : []), [block, owner, threads]);
   // A session of its own: theirs on this page again, else a new one a terminal holding a coordinator here starts. Not
   // on a card's canvas, whose comments are its card's.
   // One serves the whole page the block is on (a Sketchbook page, Files, or the board context).
-  const place = owner || options.own === false ? undefined : pairedPlace(board, block.id);
+  const outside = options.on;
+  const apart = Boolean(outside);
+  const make = useRef(outside?.made);
+  make.current = outside?.made;
+  const rest = useRef(outside?.rest);
+  rest.current = outside?.rest;
+  const piece = useRef(outside?.piece);
+  piece.current = outside?.piece;
+  const askedSoFar = useRef<PairingRequest[]>([]); // what the session open asked, for the line it leaves (set below)
+  const place = owner || options.own === false ? undefined : outside ? { pageId: outside.pageId ?? undefined } : blockId ? pairedPlace(board, blockId) : undefined;
+  const unmade = outside?.pageId === null; // its page isn't made yet: no session has paired there
   const offers = Boolean(place);
   const starter = offers ? agents.find((a) => a.starts && a.state !== 'unseen' && a.state !== 'away') : undefined;
   // Theirs on this page of the kind a terminal starts now (another kind's is another session), else their latest.
-  const before = place ? pairingThreadOf(board, place.pageId, name, starter?.starts ? { kind: starter.starts } : {}) : undefined;
+  const before = place && !unmade ? pairingThreadOf(board, place.pageId, name, starter?.starts ? { kind: starter.starts } : {}) : undefined;
   const fresh = useMemo<FreshSession | null>(
     () => (before?.launch ? { launch: starter?.starts ?? before.launch, by: ownName(before.owner!), name: before.owner! } : starter?.starts ? { launch: starter.starts, by: ownName(starter.name) } : null),
     [before?.launch, before?.owner, starter?.starts, starter?.name],
@@ -160,11 +199,13 @@ export function usePairing(
     async (said: (summary?: string) => string | null) => {
       const ending = current.current;
       if (!ending) return;
+      const asked = askedSoFar.current; // before the view reads on without the session
       current.current = null;
       setSession(null);
       try {
         const { summary } = await api.endPairing(ending.id, name);
-        setNote(said(summary));
+        const across = piece.current && pairingSummary({ agent: ending.agent, piece: piece.current, startedAt: ending.startedAt, endedAt: Date.now(), requests: asked });
+        setNote(said(across || summary));
       } catch {
         setNote(said());
       }
@@ -172,18 +213,23 @@ export function usePairing(
     [name],
   );
 
-  // Starts a session with `target` (after `first`: the one open ending), which a request waits for meanwhile. One that
-  // lands after the view closed ends at once.
+  // Starts a session with `target` (after `first`: the one open ending), which a request waits for meanwhile, on `on`,
+  // else the block shown. One that lands after the view closed ends at once.
   const start = useCallback(
-    (target: string | FreshSession, first?: () => Promise<void>) => {
+    (target: string | FreshSession, first?: () => Promise<void>, on?: string) => {
       setBusy(true);
       setNote(null);
+      // A piece shown outside its canvas with no block: the one the session open pairs on, else the page's `rest`.
+      const known = on ?? blockId ?? current.current?.blockId ?? rest.current;
       const run = (async () => {
         await first?.();
         if (closed.current) return null; // the view closed while the session before ended: none starts
         let started: PairingSession;
         try {
-          started = await api.startPairing(name, { blockId: block.id, part, ...(typeof target === 'string' ? { agent: target } : { launch: target.launch }) });
+          // A piece shown outside its canvas has its block made now, if it has none yet.
+          const at = known ?? (await make.current?.());
+          if (!at) throw new Error('it has no block to pair on');
+          started = await api.startPairing(name, { blockId: at, part, ...(typeof target === 'string' ? { agent: target } : { launch: target.launch }) });
         } catch (e) {
           throw new Error(`Couldn't start pairing with ${typeof target === 'string' ? target : `a new ${target.by} session`}: ${(e as Error).message}`);
         }
@@ -212,23 +258,43 @@ export function usePairing(
       run.then(settle, settle);
       return run;
     },
-    [name, block.id, part],
+    [name, blockId, part],
   );
 
   const names = useMemo(() => agents.map((a) => a.name), [agents]);
   // Who a text can point a request at by an @: the board's agents and the owners of its threads (a session of its own's).
   const known = useMemo(() => [...names, ...(threads ?? []).flatMap((t) => (t.owner ? [t.owner] : []))], [names, threads]);
+  // A piece shown outside its canvas: the session open moves to the block a request is pinned on, so the server pairs
+  // there (what it tells the agent, and a request there reaching the session): a view of it on that block first, with
+  // the same agent or session of its own, then the one before ended, quietly. Its requests are still read from when it
+  // began.
+  const move = useCallback(
+    async (was: PairingSession, to: string): Promise<PairingSession | null> => {
+      const moved = await api.startPairing(name, { blockId: to, part, ...(was.launch ? { launch: was.launch } : { agent: was.agent }) });
+      if (closed.current || current.current?.id !== was.id) {
+        void api.endPairing(moved.id, name).catch(() => undefined); // the view closed, or the session changed, meanwhile
+        return current.current;
+      }
+      const kept = { ...moved, startedAt: was.startedAt };
+      current.current = kept;
+      setSession(kept);
+      void api.endPairing(was.id, name).catch(() => undefined);
+      return kept;
+    },
+    [name, part],
+  );
   const ask = useCallback(
-    async (text: string) => {
+    async (text: string, on?: string) => {
       // A first request that @-mentions another agent than the chip names goes to that one, as it is: it starts no session.
       const elsewhere = findMentions(text, known).some((m) => !agent || !samePerson(m.name, agent));
       if (!current.current && !starting.current && elsewhere) return text;
       const target = targetOf(choice);
-      const open = readOnly || options.asks === false ? null : (current.current ?? (await (starting.current ?? (target ? start(target) : null))));
+      let open = readOnly || options.asks === false ? null : (current.current ?? (await (starting.current ?? (target ? start(target, undefined, on) : null))));
+      if (open && on && apart && open.blockId !== on) open = await move(open, on);
       const to = open?.agent ?? agent;
       return to ? addressTo(text, to, names) : text;
     },
-    [readOnly, options.asks, targetOf, choice, start, agent, names, known],
+    [readOnly, options.asks, targetOf, choice, start, move, apart, agent, names, known],
   );
 
   const pick = useCallback(
@@ -255,18 +321,22 @@ export function usePairing(
   picking.current = pick;
 
   // Joining as the view opens: the session asked for, else the person's own on this page while it is at work; never
-  // on a piece whose parts take no requests.
-  const joined = useRef(false);
+  // on a piece whose parts take no requests. A piece shown outside its canvas joins once a block is there (its own,
+  // else the page's `rest`), unless its first request started a session meanwhile, and tries again for each block it
+  // shows while none is open (a pin's address opening another file, say).
+  const joinOn = blockId ?? rest.current;
+  const joinedOn = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (joined.current || readOnly || options.asks === false) return;
-    joined.current = true;
+    if (readOnly || options.asks === false || !joinOn || joinedOn.current === joinOn) return;
+    joinedOn.current = joinOn;
+    if (current.current || starting.current) return;
     const join = options.join ?? (own && before?.status === 'working');
     if (!join) return;
     const asked = typeof join === 'string' ? (before && samePerson(join, before.owner!) ? NEW_SESSION : join) : null;
     if (asked) setPicked(asked);
     const target = targetOf(asked ?? choice);
-    if (target) start(target).catch((e: Error) => setNote(e.message));
-  }, []); // as it opens, once
+    if (target) start(target, undefined, joinOn).catch((e: Error) => setNote(e.message));
+  }, [joinOn]); // as it opens, once a block is there (a full view's is there at once, and stays)
 
   // While a session is open: the page says it is there, and whether the person
   // did anything since; a session the server ended (idle, or from another tab)
@@ -308,8 +378,16 @@ export function usePairing(
     };
   }, [name]);
 
-  const pins = canvas.pins.get(block.id);
-  const requests = useMemo(() => (session ? pairingRequests(pins ?? [], ownedBy({ owner }), session) : []), [session, pins, owner]);
+  // What it asked: on its block, or, shown outside its canvas, on every block of the page, in the order it was asked.
+  const pins = blockId ? canvas.pins.get(blockId) : undefined;
+  const pagePins = apart ? canvas.pins : undefined;
+  const requests = useMemo(() => {
+    if (!session) return [];
+    if (!pagePins) return pairingRequests(pins ?? [], ownedBy({ owner }), session);
+    const all = [...pagePins].flatMap(([on, list]) => pairingRequests(list, ownedBy({ owner }), { ...session, blockId: on }));
+    return all.sort((a, b) => Date.parse(a.asked.createdAt) - Date.parse(b.asked.createdAt));
+  }, [session, pins, pagePins, owner]);
+  askedSoFar.current = requests;
   const address = useCallback((text: string) => (agent ? addressTo(text, agent, names) : text), [agent, names]);
   const replyTo = useCallback(
     (pin: Pin) => {
@@ -324,13 +402,15 @@ export function usePairing(
   // one of the board's by name; a session of its own in its thread, found by its agent as the server finds it
   // (server/pairing.ts). Before the person's first request starts one, the bar goes where it goes over the page.
   const paired = session?.agent ?? null;
-  const ownThread = own && paired && place ? pairingThreadOf(board, place.pageId, name, { owner: paired })?.id : undefined;
+  const ownThread = own && paired && place && !unmade ? pairingThreadOf(board, place.pageId, name, { owner: paired })?.id : undefined;
   const aimed = !paired ? null : own ? (ownThread ? paired : null) : paired;
+  const aim = useMemo<PairedAim | null>(() => (aimed ? { agent: aimed, ...(ownThread && { thread: ownThread }) } : null), [aimed, ownThread]);
+  const pairedOn = apart ? undefined : session?.blockId;
   useEffect(() => {
-    if (!aimed) return;
-    pairFullView(block.id, { agent: aimed, ...(ownThread && { thread: ownThread }) });
-    return () => pairFullView(block.id, null);
-  }, [block.id, aimed, ownThread]);
+    if (!aim || !pairedOn) return;
+    pairFullView(pairedOn, aim);
+    return () => pairFullView(pairedOn, null);
+  }, [pairedOn, aim]);
 
   return {
     part,
@@ -349,6 +429,7 @@ export function usePairing(
     ask,
     address,
     replyTo,
+    aim,
     dismissNote: () => setNote(null),
   };
 }

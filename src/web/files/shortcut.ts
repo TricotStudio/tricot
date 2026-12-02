@@ -24,6 +24,13 @@ export const FOLD_PANELS = isMac ? '⌘\\' : 'Ctrl \\';
 export const FOLD_PANELS_KEYS = isMac ? 'Meta+\\' : 'Control+\\';
 export const isFoldPanels = (e: KeyboardEvent): boolean => e.key === '\\' && !e.altKey && !e.shiftKey && (isMac ? e.metaKey : e.ctrlKey);
 
+// ⌘⇧↵ (Ctrl Shift Enter elsewhere) asks about the lines selected in a file's
+// text, or its drawing, as the button beside them does (ask.tsx): the text
+// takes Enter, ⌘S and Tab itself, and ⌘↵ is what sends from the box it opens.
+export const ASK_LINES = isMac ? '⌘⇧↵' : 'Ctrl Shift Enter';
+export const ASK_LINES_KEYS = isMac ? 'Meta+Shift+Enter' : 'Control+Shift+Enter';
+export const isAskLines = (e: KeyboardEvent): boolean => e.key === 'Enter' && e.shiftKey && !e.altKey && (isMac ? e.metaKey : e.ctrlKey) && !e.isComposing;
+
 // A search asked for before the Files view was drawn: it takes it as it mounts.
 let asked: FindKind | undefined;
 export function takeFindRequest(): FindKind | undefined {

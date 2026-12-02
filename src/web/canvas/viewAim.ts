@@ -12,6 +12,9 @@ import type { IconName } from '../shared/components';
 //
 // The canvas says which block its full view shows (CanvasView), the pairing
 // in it whom it pairs with; the chat bar (threads/threads.tsx) reads both.
+// The Files view says the same of its file, its code block on the Files
+// canvas, while a session is open there (pairing/linesAsk.tsx): over Files
+// the bar then goes to that session's agent, as over a full view.
 
 export interface PairedAim {
   agent: string; // the agent paired with
@@ -22,6 +25,7 @@ export interface FullViewAim {
   blockId: string;
   name: string; // the block as people read it, for the bar's chip
   icon?: IconName; // its kind's mark
+  noun?: 'file'; // what the bar calls it, when not "block": a file asked about in Files (pairing/linesAsk.tsx)
   paired?: PairedAim; // while a pairing session is open in it
 }
 
@@ -40,7 +44,7 @@ function changed(): void {
 
 // The block a full view shows, and none once that view closes.
 export function showFullView(next: Shown): void {
-  if (shown?.blockId === next.blockId && shown.name === next.name && shown.icon === next.icon) return;
+  if (shown?.blockId === next.blockId && shown.name === next.name && shown.icon === next.icon && shown.noun === next.noun) return;
   shown = next;
   changed();
 }

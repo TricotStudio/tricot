@@ -456,7 +456,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   const routedTo = onBoardNow(named, present.map((a) => a.name));
   const pageWords = overPage && pageBar(overPage, selection?.blockIds.length ?? 0, answerer, lead);
   const fileWords = overFile && fileBar(overFile.path, answerer, lead);
-  const pairedWords = pairedWith && view && pairedBar(pairedWith, view.name, pairedThread && shownTitle(pairedThread));
+  const pairedWords = pairedWith && view && pairedBar(pairedWith, view.name, pairedThread && shownTitle(pairedThread), view.noun);
   fieldKey.current = draftKey;
   const draft = drafts[draftKey] ?? '';
   const setDraft = (key: string, body: string) => set((current) => ({ drafts: { ...current.drafts, [key]: body } }));
@@ -630,7 +630,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
             ? 'Post as a question'
             : selection
               ? view
-                ? 'Start a thread about this block'
+                ? `Start a thread about this ${view.noun ?? 'block'}`
                 : 'Start a thread about these blocks'
               : fileWords
                 ? 'Start a thread about this file'
@@ -643,7 +643,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
       context={
         // A full view's block, while it goes with what's sent or a session is open there: closing the view lets go of it.
         view && (selection || pairedWords)
-          ? { label: 'This block', icon: view.icon, title: pairedWords ? pairedWords.chip : `What the thread you start is about:\n${view.name}` }
+          ? { label: view.noun === 'file' ? 'This file' : 'This block', icon: view.icon, title: pairedWords ? pairedWords.chip : `What the thread you start is about:\n${view.name}` }
           : selection
             ? {
                 label: `${selection.blockIds.length} block${selection.blockIds.length === 1 ? '' : 's'}`,

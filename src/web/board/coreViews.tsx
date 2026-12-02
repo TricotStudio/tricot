@@ -57,7 +57,8 @@ export function coreBoardViews(views: BoardViews): BoardViews {
     ),
     // In Files, with a file open, the chat bar asks about that file.
     chat: () => 'threads',
-    render: ({ board, name, route, onFile }) => <FilesView board={board} name={name} file={route.file} pair={route.pair} line={route.line} onShown={onFile} />,
+    // What changed since the viewer looked marks the pins on the files' lines, as on a canvas.
+    render: ({ board, name, route, onFile, away }) => <FilesView board={board} name={name} file={route.file} line={route.line} onShown={onFile} newItems={away.items} onSeeItem={away.markSeen} />,
   });
   return views;
 }

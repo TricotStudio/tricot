@@ -95,6 +95,21 @@
 .board-layout:has(> .chat-float > .chat-threads-only) .pair-shell {
   --bar-room: 64px;
 }
+/* So do a file's in Files, where they reach under the bar, which a wide
+   screen's does: the session's list, the text, or the pins under it when they
+   are listed there, which leave the text above the bar (files.css), and what
+   opens by its lines, its box and the button beside a selection, reckoned
+   from the text (canvas/pairing/linesAsk.tsx, files/ask.tsx). On a narrow
+   screen the board's layout keeps that room under the tab itself
+   (narrow-screens.css), so they keep none, and nothing reckons it twice. */
+@media (min-width: 901px) {
+  .board-layout:has(> .chat-float > .chat-bar) :is(.files-stage:not(:has(> .lines-apart)) > .files-code, .files-main > .pair-list, .files-stage > .lines-apart) {
+    --bar-room: 88px;
+  }
+  .board-layout:has(> .chat-float > .chat-threads-only) :is(.files-stage:not(:has(> .lines-apart)) > .files-code, .files-main > .pair-list, .files-stage > .lines-apart) {
+    --bar-room: 64px;
+  }
+}
 .board-layout > .thread-dock {
   grid-column: 2;
   grid-row: 1;

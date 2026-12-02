@@ -24,7 +24,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // there. `agent`: the agent the chip names, whom a request goes to. `does`:
 // what an agent does with a request here ("changes the code"), said under it
 // until the session has a request (`hint`). `starting`: the request waits for
-// the session to start.
+// the session to start. `held`: why nothing can be sent from it now (Files'
+// file shown as a draft), said in it, its buttons off meanwhile.
 // `quiet`: it doesn't take the focus as it opens, so what was highlighted to
 // point at the part stays selected (⌘C copies it); a character typed outside a
 // field on this page moves into it, as clicking into it does, and until it has
@@ -37,6 +38,7 @@ export function PairAskPrompt(props: {
   busy: boolean;
   starting?: boolean;
   error: string | null;
+  held?: string;
   agent?: string | null;
   does: string;
   example: string; // what a request might say: "rename it, say"
@@ -46,7 +48,7 @@ export function PairAskPrompt(props: {
   onSubmit: (ask: boolean) => void;
   onClose: () => void;
 }) {
-  const { quote, label = 'Ask about this part', text, busy, starting, error, agent, does, example, hint, quiet, onText, onSubmit, onClose } = props;
+  const { quote, label = 'Ask about this part', text, busy, starting, error, held, agent, does, example, hint, quiet, onText, onSubmit, onClose } = props;
   const root = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(!quiet);
   const empty = !text.trim();
@@ -89,7 +91,7 @@ export function PairAskPrompt(props: {
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
-          if (!empty && !busy) onSubmit(true);
+          if (!empty && !busy && !held) onSubmit(true);
         }
       }}
     >
@@ -117,16 +119,16 @@ export function PairAskPrompt(props: {
         autoFocus={!quiet}
         onValue={onText}
       />
-      {error && (
+      {(error || held) && (
         <p className="pin-prompt-error" role="alert">
-          {error}
+          {error ?? held}
         </p>
       )}
       <div className="pin-prompt-actions">
-        <button type="button" className="btn btn-small btn-primary" disabled={empty || busy} onClick={() => onSubmit(true)}>
+        <button type="button" className="btn btn-small btn-primary" disabled={empty || busy || Boolean(held)} onClick={() => onSubmit(true)}>
           {starting ? `Starting ${agent ?? 'the session'}…` : agent ? `Ask ${agent}` : 'Ask an agent'}
         </button>
-        <button type="button" className="btn btn-small" disabled={empty || busy} onClick={() => onSubmit(false)} title="A note stays on the part, for whoever reads it">
+        <button type="button" className="btn btn-small" disabled={empty || busy || Boolean(held)} onClick={() => onSubmit(false)} title="A note stays on the part, for whoever reads it">
           Add a note
         </button>
         <kbd className="pin-prompt-keys" title={`${MOD}+Enter asks ${agent ?? 'an agent'}`}>

@@ -5,7 +5,8 @@
 // picture as itself. Its text is a switch away (FilesView: Source), or a
 // double-click away at the line of what was double-clicked: each block of a
 // Markdown file, and each row of a table, says the line it starts on
-// (data-source-line).
+// (data-source-line), and a Markdown block the line it ends on
+// (data-source-end), so text selected in it asks about those lines (ask.tsx).
 
 import type { Element, Root } from 'hast';
 import { useMemo, useState } from 'react';
@@ -20,13 +21,16 @@ import { besideFile } from './tree';
 const MOST_ROWS = 2000; // rows the table draws; the file holds them all
 const SOURCE_BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'table', 'tr', 'hr', 'dt', 'dd']);
 
-// Each block of a drawn Markdown file says the line of the file it starts on,
-// as the parser read it: the line a double-click opens its source at.
+// Each block of a drawn Markdown file says the lines of the file it is on,
+// as the parser read them: the first is the line a double-click opens its source at.
 function rehypeSourceLines() {
   const walk = (parent: Root | Element) => {
     for (const child of parent.children) {
       if (child.type !== 'element') continue;
-      if (SOURCE_BLOCKS.has(child.tagName) && child.position) child.properties.dataSourceLine = child.position.start.line;
+      if (SOURCE_BLOCKS.has(child.tagName) && child.position) {
+        child.properties.dataSourceLine = child.position.start.line;
+        child.properties.dataSourceEnd = child.position.end.line;
+      }
       walk(child);
     }
   };

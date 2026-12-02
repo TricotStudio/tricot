@@ -286,8 +286,9 @@ function ModeSwitch(props: { edit: ShellEdit; browse: Browse }) {
 
 // "Ask Claude ▾": who a request asked here goes to, with its live dot, its
 // tooltip what asking it means now (pairingReach); it opens the picker. It is
-// no mode: pointing at a part asks whoever it names.
-function AskChip({ pairing, pairHint }: { pairing: Pairing; pairHint: string }) {
+// no mode: pointing at a part asks whoever it names. The Files view has it in
+// its file's head (linesAsk.tsx).
+export function AskChip({ pairing, pairHint }: { pairing: Pairing; pairHint: string }) {
   const [picking, setPicking] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setPicking(false), []);

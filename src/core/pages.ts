@@ -40,7 +40,6 @@ export interface BoardPieceRead {
   pageId?: string;
   threadId?: string;
   file?: string;
-  pair?: true;
 }
 
 // A piece of a board's address, from the registered views: the pattern of what
@@ -58,7 +57,7 @@ export type PageRoute =
   // pinId: a pin on the board context or a Sketchbook page, to open; pageId: the Sketchbook page shown;
   // threadId: on the board's Home, the thread open in its main pane;
   // landing: the board's own address, which opens the default view, and the page moves there;
-  // file: in the project files, the file shown, from the project folder; pair: opened to pair on;
+  // file: in the project files, the file shown, from the project folder;
   // line: the line of the file to show, from a search of what is inside the files
   | {
       page: 'board';
@@ -70,7 +69,6 @@ export type PageRoute =
       threadId?: string;
       landing?: true;
       file?: string;
-      pair?: true;
       line?: number;
     };
 
@@ -95,11 +93,11 @@ const CORE_PIECES: readonly BoardPieceEntry[] = [
   { pattern: /^\/home\/([^/?]+)/, read: (match) => ({ view: 'timeline', threadId: valueOf(match[1]) }) },
   { pattern: /^\/home(?![^/?])/, read: () => ({ view: 'timeline' }) },
   {
-    pattern: /^\/files(?![^/?])(?:\?path=([^&]*)(&pair)?(?:&line=(\d+))?)?/,
+    pattern: /^\/files(?![^/?])(?:\?path=([^&]*)(?:&line=(\d+))?)?/,
     read: (match) => {
       const file = valueOf(match[1]);
-      const line = Number(match[3]);
-      return { view: 'files', ...(file ? { file } : {}), ...(file && match[2] ? { pair: true as const } : {}), ...(file && line > 0 ? { line } : {}) };
+      const line = Number(match[2]);
+      return { view: 'files', ...(file ? { file } : {}), ...(file && line > 0 ? { line } : {}) };
     },
   },
 ];
@@ -128,9 +126,8 @@ export const pages = {
     },
     // A board on one of the core's views, or its own address, which lands on the default view.
     link: (boardId: string, view?: CoreView) => `#/b/${piece(boardId)}${view ? `/${VIEW_PATHS[view]}` : ''}`,
-    // Its project files, a file shown in them when given (its path from the project folder), opened to pair on when asked, or at a line.
-    files: (boardId: string, file?: string, pair?: boolean, line?: number) =>
-      `#/b/${piece(boardId)}/${VIEW_PATHS.files}${file ? `?path=${piece(file)}${pair ? '&pair' : ''}${line ? `&line=${line}` : ''}` : ''}`,
+    // Its project files, a file shown in them when given (its path from the project folder), at a line when given.
+    files: (boardId: string, file?: string, line?: number) => `#/b/${piece(boardId)}/${VIEW_PATHS.files}${file ? `?path=${piece(file)}${line ? `&line=${line}` : ''}` : ''}`,
     // A pin on its board context, opened: its thread, or its block's full view at
     // it (a website's element). The page drops the pin from the address once it has
     // opened it, so the same link opens it again.

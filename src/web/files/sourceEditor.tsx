@@ -5,14 +5,32 @@
 // edit: a click puts the caret in, typing changes the draft, ⌘S (Ctrl S)
 // saves, Esc leaves the field and keeps what was typed (FilesView says it
 // isn't saved yet). Tab puts in two spaces. Past MOST_DRAWN lines the file is
-// a plain field, uncoloured, as drawing that many lines on each key would lag.
+// a plain field, uncoloured, as drawing that many lines on each key would lag
+// (`isPlain`, which tells Files it has no lines to mark: it lists the pins
+// under the text then, and makes room by scrolling the field itself).
+//
+// Lines selected are what Files asks about (ask.tsx): the field says which
+// lines a selection takes (`onPick`) once the mouse lets go of it, and none
+// for a caret, a selection of spaces alone, or once it loses the keys. The
+// lines are marked as Files says (`marks`: those asked about, those pinned,
+// with their pins' chips at the end of the first, over the field so a click
+// reaches them).
 
-import { useDeferredValue, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { codeLanguage } from '../../core/blocks/code/code';
-import { Code, coloursOf, highlightLine, type Token } from '../canvas';
+import { Code, coloursOf, highlightLine, type LineMark, type LineSpan, type Token } from '../canvas';
 
 const MOST_DRAWN = 4000;
 const DEFER_PAST = 200_000; // characters past which the colours follow typing a moment later
+
+// Its lines, \n between them.
+const countLines = (text: string): number => {
+  let n = 1;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+};
+// Whether a text is shown as a plain field, past the lines it colours: no line of it is drawn to mark.
+export const isPlain = (text: string): boolean => countLines(text) > MOST_DRAWN;
 
 // A line to go to: the caret at its start, the line in view, the field focused. Each ask is counted (`n`), so the same line asked again goes there again.
 export interface Jump {
@@ -27,8 +45,27 @@ interface Props {
   label: string;
   hit?: number; // the line a search opened it at: marked, and brought into view once drawn
   jump?: Jump;
+  marks?: (line: number) => LineMark | undefined;
   onChange(next: string): void;
   onSave(): void;
+  onPick?(span: LineSpan | null): void;
+}
+
+const linesBefore = (text: string, at: number) => {
+  let n = 1;
+  for (let i = text.indexOf('\n'); i !== -1 && i < at; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+};
+
+// The lines a selection in the field takes: from its first line to its last,
+// leaving out a line it only reaches the start of. None for a caret, or for
+// spaces alone.
+function pickedLines(area: HTMLTextAreaElement): LineSpan | null {
+  const { selectionStart: from, selectionEnd: to, value } = area;
+  if (from === to || !value.slice(from, to).trim()) return null;
+  const line = linesBefore(value, from);
+  const last = linesBefore(value, value[to - 1] === '\n' ? to - 1 : to);
+  return last > line ? { line, last } : { line };
 }
 
 // Where a line starts in the text (1 is the first).
@@ -42,11 +79,33 @@ function startOf(text: string, line: number): number {
   return at;
 }
 
-export function SourceEditor({ path, value, readOnly, label, hit, jump, onChange, onSave }: Props) {
+export function SourceEditor({ path, value, readOnly, label, hit, jump, marks, onChange, onSave, onPick }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
+  // What the selection takes, said as it changes, though not while the mouse is still selecting.
+  const [pressing, setPressing] = useState(false);
+  const picking = useRef(onPick);
+  picking.current = onPick;
+  const lastPick = useRef('');
+  const pick = (span: LineSpan | null) => {
+    const key = span ? `${span.line}-${span.last ?? ''}` : '';
+    if (key === lastPick.current) return;
+    lastPick.current = key;
+    picking.current?.(span);
+  };
+  const readPick = () => {
+    const area = field.current;
+    pick(area && document.activeElement === area && !pressing ? pickedLines(area) : null);
+  };
+  useEffect(() => {
+    if (!pressing) return;
+    const up = () => setPressing(false);
+    document.addEventListener('mouseup', up);
+    return () => document.removeEventListener('mouseup', up);
+  }, [pressing]);
+  useEffect(readPick, [pressing, value]);
   const shown = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLPreElement>(null);
-  const count = useMemo(() => value.split('\n').length, [value]);
+  const count = useMemo(() => countLines(value), [value]);
   const plain = count > MOST_DRAWN;
   const later = useDeferredValue(value);
   const drawn = value.length > DEFER_PAST ? later : value;
@@ -116,6 +175,9 @@ export function SourceEditor({ path, value, readOnly, label, hit, jump, onChange
       aria-label={label}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={keys}
+      onSelect={readPick}
+      onBlur={() => pick(null)}
+      onMouseDown={(event) => event.button === 0 && setPressing(true)}
       onScroll={(event) => {
         if (plain && gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop;
       }}
@@ -139,12 +201,16 @@ export function SourceEditor({ path, value, readOnly, label, hit, jump, onChange
       </pre>
       <div className="files-source-cell">
         <pre className="files-source-shown" ref={shown} aria-hidden>
-          {rows.map(({ row, tokens }, i) => (
-            <span key={i} className={`files-line${i + 1 === hit ? ' is-hit' : ''}`} data-line={i + 1}>
-              <Code tokens={tokens.length ? tokens : ([{ text: row }] as Token[])} />
-              {'\n'}
-            </span>
-          ))}
+          {rows.map(({ row, tokens }, i) => {
+            const mark = marks?.(i + 1);
+            return (
+              <span key={i} className={`files-line${i + 1 === hit ? ' is-hit' : ''}${mark ? ` ${mark.className}` : ''}`} data-line={i + 1} data-pair-anchor={mark?.anchor}>
+                <Code tokens={tokens.length ? tokens : ([{ text: row }] as Token[])} reach />
+                {mark?.chips}
+                {'\n'}
+              </span>
+            );
+          })}
         </pre>
         {input}
       </div>

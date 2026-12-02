@@ -107,10 +107,10 @@ export function BoardView({ route, name }: Props) {
   useEffect(() => {
     if (!pinId || !board) return;
     openPin(pinId);
-    // A pin on a file is on the Files canvas: it opens in Files, paired on, at the pin.
+    // A pin on a file is on the Files canvas: it opens in Files, its thread by its lines (canvas/pairing/linesAsk.tsx).
     const at = threadPin(board, pinId);
     const block = at?.page && isFilesPage(at.page) ? at.canvas.blocks.find((b) => b.id === at.pin.blockId) : undefined;
-    if (block?.type === 'code') replaceAddress(linkTo.files(board.id, block.path, true));
+    if (block?.type === 'code') replaceAddress(linkTo.files(board.id, block.path));
     else leavePin(at?.page?.id);
   }, [pinId, loaded]);
   // The board switcher lists the boards opened here, the latest first: noted
