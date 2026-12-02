@@ -19,7 +19,7 @@ import type { ListenSession } from '../src/server/listeners';
 import { listenCommand } from '../src/server/mcp/session';
 import type { Presence } from '../src/server/presence';
 import { startServer, type RunningServer } from '../src/server/start';
-import { startFolder } from '../src/server/startFolder';
+import { startFolder } from '../src/platform/startFolder';
 import { startedEdition } from './cliCanvasKit';
 import { removeScratch } from './platform';
 

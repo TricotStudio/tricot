@@ -313,6 +313,56 @@ describe('tricot <agent>', { skip: WINDOWS && 'starts shell-script stand-ins for
     });
   });
 
+  // The picker's "＋ New board…" in the folder the command runs in: the board
+  // takes it as its project folder when it is a project's under home, as the
+  // first-run board does, and is made without one when it isn't or the board
+  // refuses it. The server asks the operating system for the home folder
+  // (platform/paths.ts), so these have it ask for this test's.
+  describe('picking a new board', () => {
+    let was: Record<string, string | undefined>;
+    beforeEach(() => {
+      was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+    });
+    afterEach(() => {
+      for (const [name, value] of Object.entries(was)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+    // The board made by picking "＋ New board…" and accepting its name, in a project folder `at` under home.
+    const madeIn = async (at: string, files: string[] = []): Promise<{ title: string; folder?: string }> => {
+      const { server } = await boardWith();
+      project = path.join(home, at);
+      mkdirSync(project, { recursive: true });
+      for (const file of files) writeFileSync(path.join(project, file), '{}');
+      const { exitCode } = await run(['claude', '--no-open'], { keys: ['return', 'return'] });
+      assert.equal(exitCode, 0, err.join('\n'));
+      const [{ id }] = (await (await fetch(`${server.url}/api/boards`)).json()) as { id: string }[];
+      return (await (await fetch(`${server.url}/api/boards/${id}`)).json()) as { title: string; folder?: string };
+    };
+
+    it('takes the folder when it is a project under home', async () => {
+      const board = await madeIn('work/app', ['package.json']);
+      assert.equal(board.title, 'app');
+      assert.equal(board.folder, '~/work/app', 'as the first-run board stores it');
+    });
+
+    it('is made without a folder when it is not a project', async () => {
+      const board = await madeIn('work/app');
+      assert.equal(board.title, 'app');
+      assert.equal(board.folder, undefined);
+    });
+
+    it('is made again without the folder when the board refuses it', async () => {
+      // A package file makes it a project, and a hidden folder of home holds keys and settings.
+      const board = await madeIn('.work/app', ['package.json']);
+      assert.equal(board.title, 'app');
+      assert.equal(board.folder, undefined);
+    });
+  });
+
   describe('with a token, beyond this machine', () => {
     it('hands the token to the session, never to the screen or a file', async () => {
       const { server } = await run(['--no-open', '--host', '0.0.0.0']);

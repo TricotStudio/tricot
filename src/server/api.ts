@@ -136,7 +136,7 @@ export function createApiRouter(
 
   // `app` and `pid` let the `tricot` command tell its own server from anything
   // else on a port. `version` and `source` (the repository's page) are for the
-  // foot of Home. `folder`: where it was started, from ~ (startFolder.ts),
+  // foot of Home. `folder`: where it was started, from ~ (platform/startFolder.ts),
   // for Home's first run; read-only, and behind the same access rules as every route.
   // `protocol` and `oldestCommand` are for the commands that reach the board:
   // what it serves, and the oldest command it serves (core/protocol.ts).

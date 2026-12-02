@@ -1,9 +1,10 @@
-// The folder Tricot was started in (`tricot`), for Home's first run
-// (core/firstRun.ts): shown from ~ as the live steps sheet shows paths, and
-// whether it is the home folder itself, a project's folder (a git repository
-// here or above it, or a package file here), or neither. Worked out once, as
-// the server starts; the page reads it from /api/info, which carries the
-// shown form only.
+// A folder a command runs in, for a board's project folder (core/firstRun.ts):
+// shown from ~ as the live steps sheet shows paths, and whether it is the home
+// folder itself, a project's folder (a git repository here or above it, or a
+// package file here), or neither. The server works out the folder Tricot was
+// started in (`tricot`) once, as it starts, and the page reads it from
+// /api/info, which carries the shown form only; the picker's new board
+// (cli/chooseBoard.ts) works out the folder its command runs in.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';

@@ -538,7 +538,9 @@ function NoFolder({ board, name, readOnly, opener, onType }: { board: Board; nam
               {error}
             </p>
           )}
-          <p className="files-empty-tip">Start Tricot inside a project's folder, and the boards you make there take it.</p>
+          <p className="files-empty-tip">
+            A board you make with <code>tricot claude</code> or <code>tricot codex</code> inside a project's folder takes that folder.
+          </p>
         </>
       )}
     </div>

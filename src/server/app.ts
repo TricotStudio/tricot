@@ -67,7 +67,7 @@ export function createApp(
     liveSteps?: LiveStepsRoutesOptions;
     // The Content-Security-Policy of the UI's pages (headers.ts).
     pagePolicy?: () => string;
-    // The folder Tricot was started in, from ~ (startFolder.ts), for Home's first run.
+    // The folder Tricot was started in, from ~ (platform/startFolder.ts), for Home's first run.
     folder?: StartFolder;
     // The system's own "choose a folder" dialog (platform/chooseFolder.ts), for a
     // board's project folder: startServer gives it. None: it isn't offered, so a

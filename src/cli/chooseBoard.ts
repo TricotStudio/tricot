@@ -8,10 +8,13 @@
 // the next time the picker opens there.
 import os from 'node:os';
 import path from 'node:path';
+import { firstRunFolder } from '../core/firstRun';
 import { routes, routeUrl } from '../core/routes';
 import { LIMITS } from '../core/schemas/limits';
 import type { BoardSummary } from '../core/types';
 import { boardUsedIn, rememberBoardIn } from '../platform/folderBoards';
+import { osHome } from '../platform/paths';
+import { startFolder } from '../platform/startFolder';
 import { authHeaders } from '../platform/token';
 import { pickBoard, type PickerBoard, type TerminalKeys } from './boardPicker';
 import { asThisTerminal } from './terminalKey';
@@ -70,10 +73,27 @@ async function picked(options: ChooseOptions): Promise<Choice> {
   if ('board' in pick) return { board: { id: pick.board.id, title: pick.board.title } };
   // Making a board is a person's, so it goes as this terminal's (terminalKey.ts).
   const actor = await personName(url, dataDir, boards);
-  const made = await asThisTerminal(url, authHeaders(dataDir), (headers) => call(url, dataDir, routeUrl(routes.createBoard), { title: pick.title, actor }, headers));
+  const made = await asThisTerminal(url, authHeaders(dataDir), (headers) => makeBoard(url, dataDir, { title: pick.title, actor }, projectFolderOf(folder), headers));
   if (!made.ok) return { problem: `Tricot didn't make the board "${pick.title}": ${made.error}` };
   const board = made.body as { id: string; title: string };
   return { board: { id: board.id, title: board.title } };
+}
+
+// The folder the command runs in, as the first-run board takes it (~/work/app),
+// when it is a project's under the home folder; none otherwise.
+function projectFolderOf(folder: string): string | undefined {
+  return firstRunFolder(startFolder(folder, osHome()));
+}
+
+// Makes the board with the folder as its project folder. A folder the server
+// refuses (it is reachable from other machines, or the folder is a key one)
+// must not stop the start, so the board is made again without it: a refused
+// create makes nothing, so there is no second board.
+async function makeBoard(url: string, dataDir: string, board: { title: string; actor: string }, folder: string | undefined, headers: Record<string, string>): Promise<Called> {
+  const route = routeUrl(routes.createBoard);
+  const made = await call(url, dataDir, route, folder ? { ...board, folder } : board, headers);
+  if (made.ok || !folder || made.status !== 400) return made;
+  return call(url, dataDir, route, board, headers);
 }
 
 // The boards updated most recently, newest first, but never archived ones,

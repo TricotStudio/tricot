@@ -67,7 +67,7 @@ export function shortTitle(sentence: string): string {
 // ---- where Tricot was started ------------------------------------------------------
 
 // The folder `tricot` was started in, as the server tells the page
-// (/api/info, server/startFolder.ts): from ~, and what it is. Other: no git
+// (/api/info, platform/startFolder.ts): from ~, and what it is. Other: no git
 // repository or package file there.
 export interface StartFolder {
   shown: string; // "~/work/app"; "~" for the home folder itself

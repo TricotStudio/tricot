@@ -20,10 +20,10 @@ import { Leads } from './leads';
 import type { ToolGroups } from './mcp/toolGroups';
 import { acquireLock, publishLock, releaseLock } from '../platform/lock';
 import { osHome } from '../platform/paths';
+import { startFolder } from '../platform/startFolder';
 import { AgentRulesStore } from './agentRules';
 import { Seats } from './seats';
 import { SiteServer } from './sites/siteServer';
-import { startFolder } from './startFolder';
 import { CommitFiles } from './commitFiles';
 import { Updates, type UpdatesOptions } from '../install/updates';
 
