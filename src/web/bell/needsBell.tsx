@@ -3,7 +3,7 @@ import { approvalAction, approvalsOn, waitingWords, type Approval } from '../../
 import { answersForYou, commentsForYou, type BellAnswer, type BellComment } from '../../core/bell';
 import { clip } from '../../core/format';
 import { pageName } from '../../core/scratchPad';
-import { inConversation, threadsWaitingOn } from '../../core/threadList';
+import { inConversation, threadsWaitingOn, waitingAt } from '../../core/threadList';
 import { boardKey, type Actor, type Thread } from '../../core/types';
 import { showApproval, useApprovals } from '../access';
 import type { BoardHost } from '../shared/boardViews';
@@ -62,15 +62,17 @@ export function NeedsBell({ board, name, away }: BoardHost) {
       // One in the board's conversation is read there, on Home; one in work, in its thread.
       if (place.kind === 'pin') go.pin(board.id, place.pinId);
       else if (inConversation(place.thread)) openConversation(board.id, item.said.id);
-      else openThread(place.thread.id, place.thread);
+      else openThread(place.thread.id, place.thread, { at: item.said.id });
     },
     [away, board.id],
   );
+  // A thread waiting on them opens at the message it waits on (core/threadList.ts waitingAt).
+  const openWaiting = useCallback((thread: Thread) => openThread(thread.id, thread, { at: waitingAt(thread, name, seen?.[thread.id])?.id }), [name, seen]);
   const alerts = useMemo(
     (): Alert[] => [
       ...waiting.map((thread) => {
         const last = thread.messages.at(-1)!;
-        return { key: `thread:${thread.id}:${last.id}`, at: last.at, title: `${last.author.name} replied in ${clip(thread.title, 60)}`, body: clip(last.body, 140), open: () => openThread(thread.id, thread) };
+        return { key: `thread:${thread.id}:${last.id}`, at: last.at, title: `${last.author.name} replied in ${clip(thread.title, 60)}`, body: clip(last.body, 140), open: () => openWaiting(thread) };
       }),
       ...(answer ? [{ key: `answer:${answer.said.id}`, at: answer.said.at, title: answerWords(answer), body: clip(answer.said.body, 140), open: () => openAnswer(answer) }] : []),
       ...comments.map((item) => ({
@@ -81,7 +83,7 @@ export function NeedsBell({ board, name, away }: BoardHost) {
         open: () => openComment(item),
       })),
     ],
-    [waiting, answer, comments, openComment, openAnswer],
+    [waiting, answer, comments, openComment, openAnswer, openWaiting],
   );
   useAlerts(alerts);
 
@@ -115,7 +117,7 @@ export function NeedsBell({ board, name, away }: BoardHost) {
             {waiting.length > 0 && (
               <Section title="Threads waiting on you">
                 {waiting.map((thread) => (
-                  <ThreadRow key={thread.id} thread={thread} onOpen={then(() => openThread(thread.id, thread))} />
+                  <ThreadRow key={thread.id} thread={thread} onOpen={then(() => openWaiting(thread))} />
                 ))}
               </Section>
             )}

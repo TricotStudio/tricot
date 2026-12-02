@@ -19,7 +19,8 @@ import type { BoardViewName } from './pages';
 import { fileLabel, fileTag, threadFile } from './fileThread';
 import { clip, samePerson } from './format';
 import { peopleIn } from './mentions';
-import { inConversation } from './roles';
+import { inConversation, threadRoleOf } from './roles';
+import { isFilesPage } from './scratchPad';
 import { blocksWords } from './threadSelection';
 import { threadWaiting, threadWork } from './threads';
 import type { Board, Thread, ThreadMessage, ThreadRef } from './types';
@@ -161,6 +162,31 @@ export function askedOn(thread: Pick<Thread, 'general' | 'pageId' | 'blockIds'>,
 export function threadView(thread: Pick<Thread, 'door' | 'general'>): BoardViewName {
   if (thread.general) return 'canvas';
   return thread.door && isTabDoor(thread.door) ? thread.door : opensOn();
+}
+
+// The page a thread is about, where it opens from elsewhere when its role says so (a pairing session's: its
+// Sketchbook page by its id, Files, or the board context).
+export type ThreadPage = { kind: 'sketchbook'; id: string } | { kind: 'files' } | { kind: 'context' };
+
+// Where a thread opens from elsewhere (what needs the viewer, a notification, the Feed), where no conversation is
+// docked: the tab threadView says (`view`), and, for a thread whose role opens it on the page it is about (a pairing
+// session's, core/roles.ts `opensOn`), that page (`page`), which a page that knows it opens instead. `view` is what
+// threadView says whatever the page, as a page open from before `page` reads it (GET /api/needs). A page deleted since
+// leaves no `page`.
+export function threadOpensOn(board: Pick<Board, 'pages'>, thread: Thread): { view: BoardViewName; page?: ThreadPage } {
+  const view = threadView(thread);
+  if (threadRoleOf(thread)?.opensOn !== 'page') return { view };
+  if (!thread.pageId) return { view, page: { kind: 'context' } };
+  const page = board.pages?.find((p) => p.id === thread.pageId);
+  if (!page) return { view };
+  return { view, page: isFilesPage(page) ? { kind: 'files' } : { kind: 'sketchbook', id: page.id } };
+}
+
+// The message a thread waiting on this viewer is about, where a click on its row lands: the first they have yet to
+// see that @-mentions them, else its latest, which made it their turn.
+export function waitingAt(thread: Thread, me: string, seen: string | undefined): ThreadMessage | undefined {
+  const asked = unseenMessages(thread, seen).find((m) => !mine(m, me) && m.mentions?.some((name) => samePerson(name, me)));
+  return asked ?? thread.messages.at(-1);
 }
 
 // Whether a thread is done with for now: nothing in it waits on anyone, it

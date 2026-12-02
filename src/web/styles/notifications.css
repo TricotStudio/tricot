@@ -193,16 +193,15 @@
 .comment.is-unread {
   border-color: color-mix(in srgb, var(--focus) 50%, var(--border));
 }
-/* Shown from the chip of the part it's about. */
-.comment.is-flash {
-  animation: comment-flash 1.6s cubic-bezier(0.16, 1, 0.3, 1);
+/* Where a click lands (shared/landed.css): from the chip of the part it's
+   about, what needs the viewer or a notification. It tints over its own
+   surface, inside the shared ring. */
+.comment.is-landed {
+  --landed-bg: color-mix(in srgb, var(--pin) 12%, var(--surface));
+  animation-name: landed, landed-tint;
 }
-@keyframes comment-flash {
-  0%,
-  30% {
-    border-color: var(--pin);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pin) 22%, transparent);
-  }
+.comment-agent.is-landed {
+  --landed-bg: color-mix(in srgb, var(--pin) 12%, var(--surface-2));
 }
 /* The part of the canvas a comment is about; it shows the part there. */
 .comment-quote {

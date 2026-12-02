@@ -50,6 +50,7 @@ import { partQuote, pinLost, pinPart, placePin } from '../../../core/pins';
 import type { Block, BlockVersion, Pin } from '../../../core/types';
 import { api } from '../../shared/api';
 import { typing } from '../../shared/hooks';
+import { markLanded } from '../../shared/landed';
 import type { Box } from '../../shared/onTop';
 import { useCanvas, type PinDraft } from '../context';
 import { PinPrompt, PinThread, type PlacedPin } from '../pins';
@@ -65,6 +66,27 @@ import { quietFocus } from './zoom';
 import './piece.css';
 
 const CHANGED_MS = 3200; // how long "Claude changed the code" stays
+// A part shown from elsewhere is looked for this often, this many times, while the piece draws it (a diagram, a picture).
+const LANDING_LOOK_MS = 120;
+const LANDING_LOOKS = 25;
+
+// Looks for what `find` finds, from the next frame, again every LANDING_LOOK_MS up to `looks` times while a view
+// draws it (a diagram, a picture, a file's text), and hands it to `found`. What it returns calls the looking off: a
+// view calls it as it goes, and before it looks for another, so a late find never scrolls away from the newer one.
+export function lookFor<T>(find: () => T | null | undefined, found: (it: T) => void, looks = LANDING_LOOKS): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let left = looks;
+  const look = () => {
+    const it = find();
+    if (it) found(it);
+    else if (--left > 0) timer = setTimeout(look, LANDING_LOOK_MS);
+  };
+  const frame = requestAnimationFrame(look);
+  return () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+}
 
 export const DRAFT_ANCHOR = 'draft';
 
@@ -283,18 +305,42 @@ export function PieceView<B extends Block>(props: {
 
   // A pin opened from elsewhere, or from the session's list: its part in view,
   // or its chip under the piece. Asked again for the same pin, it opens again.
-  const reveal = useCallback((id: string) => {
-    requestAnimationFrame(() => {
-      const element = stage.current?.querySelector(`[data-pair-anchor~="${CSS.escape(id)}"]`) ?? stage.current?.querySelector(`[data-chip-pin="${CSS.escape(id)}"]`);
-      if (element) element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
-    });
+  // From elsewhere (`landed`: a Needs you item, a notification), the part and
+  // its chip, on it or under the piece, are marked where it landed
+  // (shared/landed.ts), once the piece has drawn them. A pin opened while the
+  // last is still looked for calls that one off, as the view closing does.
+  const revealing = useRef<(() => void) | null>(null);
+  useEffect(() => () => revealing.current?.(), []);
+  const reveal = useCallback((id: string, landed = false) => {
+    revealing.current?.();
+    const at = CSS.escape(id);
+    const find = () => {
+      const part = stage.current?.querySelector<HTMLElement>(`[data-pair-anchor~="${at}"]`);
+      const chip = stage.current?.querySelector<HTMLElement>(`[data-chip-pin="${at}"]`) ?? (landed ? (stripAnchor(foot.current, id) as HTMLElement | null) : null);
+      const element = part ?? chip;
+      return element && { element, chip };
+    };
+    revealing.current = lookFor(
+      find,
+      ({ element, chip }) => {
+        if (!landed) return element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+        markLanded(element);
+        if (chip && chip !== element) markLanded(chip, { scroll: false });
+      },
+      landed ? LANDING_LOOKS : 1,
+    );
   }, []);
+  // Marked once its thread is drawn open, which changes the part's and the chip's classes.
+  const [landing, setLanding] = useState<{ id: string } | null>(null);
   useEffect(() => {
     if (!pinId) return;
     setThread(pinId);
     setThreadBy('part');
-    reveal(pinId);
-  }, [pinId, pinAsked, reveal]);
+    setLanding({ id: pinId });
+  }, [pinId, pinAsked]);
+  useEffect(() => {
+    if (landing) reveal(landing.id, true);
+  }, [landing, reveal]);
   const openRequest = (pin: Pin) => {
     setThread(pin.id);
     setThreadBy('part');

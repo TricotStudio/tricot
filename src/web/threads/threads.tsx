@@ -28,7 +28,8 @@ import { PanelHandle } from '../shared/PanelHandle';
 import { usePanelWidth } from '../shared/panelWidth';
 import { CLOSED, dockOnArrival, type DockState, type Left } from './dockStays';
 import { escapeCloses, followPress, useBeside, useDismiss, useReadOnly, useTick } from '../shared/hooks';
-import { askDockToOpen, OPEN_THREAD } from '../shared/openThread';
+import { askDockToOpen, OPEN_THREAD, type OpenThreadDetail } from '../shared/openThread';
+import { LANDED_MS, markLanded } from '../shared/landed';
 import { dropFlag, flagged, flags, go, type BoardViewName } from '../shared/pages';
 import { lensChoices, messageLensOf } from './lensChoices';
 import { LensChip, LensLine, LensPicker } from './lenses';
@@ -74,20 +75,21 @@ import { draftMessage, isLocal, replyInThread, startThread as sendNewThread } fr
 // (`from`), and its dock opens on the thread there. A view that holds its own
 // conversation (the board's Home, timeline.tsx) hears it in the dock's place.
 const docks: string[] = []; // the boards whose docks are on screen
-let asked: { id: string; thread?: Thread } | null = null;
+let asked: OpenThreadDetail | null = null;
 
 // Where a board's threads open while it is on screen: the dock, or the view
 // that holds its own conversation. It opens one asked for before it was here too.
-export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: Thread) => void): void {
+// Each one asked for lands on the message it is about (`at`, Landing).
+export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: Thread, at?: string) => void): void {
   useEffect(() => {
     docks.push(boardId);
     if (asked) {
-      open(asked.id, asked.thread);
+      open(asked.id, asked.thread, asked.at);
       asked = null;
     }
     const onOpen = (e: Event) => {
-      const { id, thread } = (e as CustomEvent<{ id: string; thread?: Thread }>).detail;
-      open(id, thread);
+      const { id, thread, at } = (e as CustomEvent<OpenThreadDetail>).detail;
+      open(id, thread, at);
     };
     window.addEventListener(OPEN_THREAD, onOpen);
     return () => {
@@ -97,21 +99,50 @@ export function useThreadsOpenHere(boardId: string, open: (id: string, thread?: 
   }, [open, boardId]);
 }
 
-export function openThread(threadId: string, thread?: Thread, from?: { boardId: string; href: string }): void {
-  if (!from || docks.includes(from.boardId)) {
-    askDockToOpen(threadId, thread);
+// How a thread is opened from elsewhere: the tab of its board to go to where no dock of it is on screen (`boardId`
+// and `href`), and the message it is about (`at`), which it lands on; with none, on the newest for the viewer.
+export interface OpenThreadOptions {
+  boardId?: string;
+  href?: string;
+  at?: string;
+}
+
+export function openThread(threadId: string, thread?: Thread, options: OpenThreadOptions = {}): void {
+  const { boardId, href, at } = options;
+  if (!boardId || !href || docks.includes(boardId)) {
+    askDockToOpen(threadId, thread, at);
     return;
   }
-  asked = { id: threadId, thread };
-  location.hash = from.href;
+  asked = { id: threadId, thread, at };
+  location.hash = href;
 }
 
 // The board's conversation on its Home, at one of its messages (`at`) when
-// given, scrolled to and flashed: where a quick question and its answer are
-// read, from the threads list, the bell, the peek over the bar and search.
+// given, brought into view and marked as landed: where a quick question and
+// its answer are read, from the threads list, the bell, the peek over the bar
+// and search. Only Home's conversation is looked in, not a view on its way out.
 export function openConversation(boardId: string, at?: string): void {
   go.timeline(boardId);
-  if (at) showComments([at]);
+  if (at) showComments([at], { within: '.timeline-conversation' });
+}
+
+// A thread asked for from elsewhere, to land on (openThread): which, the message it is about (none: the newest for
+// the viewer), and which ask it is, counted across the page, so asking again while it is open lands again.
+export interface Landing {
+  thread: string;
+  at?: string;
+  n: number;
+}
+
+// A new landing on a thread.
+let landings = 0;
+export const landingOn = (thread: string, at: string | undefined): Landing => ({ thread, at, n: ++landings });
+
+// Where a landing goes in a thread: the message asked for, while the thread has it, else the newest message someone
+// else wrote; none in a thread of the viewer's words alone.
+function landingMessage(thread: Thread, at: string | undefined, name: string): string | undefined {
+  if (at && thread.messages.some((m) => m.id === at)) return at;
+  return thread.messages.findLast((m) => m.author.kind !== 'human' || !samePerson(m.author.name, name))?.id;
 }
 
 // The tab a thread opens on from a card's view: where it was started, else
@@ -262,8 +293,19 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     [set, dock],
   );
   // The notifications list, the changes feed or a card asks for a thread: this dock opens
-  // on it, and one asked for from a card's view before this dock was here.
-  useThreadsOpenHere(board.id, showThread);
+  // on it, and one asked for from a card's view before this dock was here, landing on
+  // the message it is about, again each time it is asked. A landing is done with once
+  // it is made, so the thread opened again later (from the list) opens at its foot.
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const landThread = useCallback(
+    (id: string, thread?: Thread, at?: string) => {
+      showThread(id, thread);
+      setLanding(landingOn(id, at));
+    },
+    [showThread],
+  );
+  const doneLanding = useCallback(() => setLanding(null), []);
+  useThreadsOpenHere(board.id, landThread);
   const thread = page === 'thread' ? (threads.find((t) => t.id === selected) ?? (started?.id === selected ? started : undefined)) : undefined;
   // Docked: a thread, New thread or the list. One deleted (or not found)
   // while open lets the bar go back to the bottom.
@@ -836,7 +878,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
             </button>
           )}
           <ThreadTitle board={board} thread={thread} readOnly={readOnly || isLocal(thread)} onPick={(lens) => setLens(thread, lens)} />
-          <Conversation board={board} thread={thread} name={name} onOpen={noop} onEdit={editUnsent} onThread={(id) => showThread(id)} />
+          <Conversation board={board} thread={thread} name={name} onOpen={noop} onEdit={editUnsent} onThread={(id) => showThread(id)} land={landing?.thread === thread.id ? landing : undefined} onLanded={doneLanding} />
         </>
       )}
       {page === 'new' && (
@@ -912,8 +954,10 @@ export const Conversation = memo(function Conversation(props: {
   onThread?: (id: string) => void;
   children?: ReactNode; // drawn in the scroller after the messages (Home's yarn beside them)
   scroller?: RefObject<HTMLDivElement | null>; // the scroller, for what is drawn over it as it scrolls (Home's ball of yarn)
+  land?: Landing; // asked for from elsewhere, to land on (openThread)
+  onLanded?: () => void; // once it has landed: the one who asked lets go of it, so it lands once
 }) {
-  const { board, thread, name, onOpen, onEdit, onThread, children } = props;
+  const { board, thread, name, onOpen, onEdit, onThread, children, land, onLanded } = props;
   useTick(30_000);
   const readOnly = useReadOnly();
   const own = useRef<HTMLDivElement>(null);
@@ -934,10 +978,34 @@ export const Conversation = memo(function Conversation(props: {
   // What's drawn, with what each message led to: work made ahead of a reply
   // moves under it, so the reply adds one where it takes one away.
   const count = drawn.reduce((n, d) => n + 1 + (d.item.refs?.length ?? 0), 0) + (thread?.pending?.length ?? 0);
+  // Landed on from elsewhere (openThread: what needs the viewer, a notification, the bell), the message it is about,
+  // else the newest someone else wrote, is brought into view and marked (shared/landed.ts), each time it is asked,
+  // open already or not: opening, it is there at once, as the foot is; open, the view glides to it. Each landing is
+  // made once (`onLanded`): the thread shown again later opens at its foot. While it is marked, a message coming in
+  // leaves it in view rather than going to the foot; another thread shown goes to its foot as ever.
+  const landedOn = useRef<{ thread: string; at: number } | null>(null); // the thread it last landed in, and when
+  const landedFor = useRef(0); // the landing done last (Landing.n)
+  const shown = useRef<string | undefined>(undefined); // the thread drawn before this, which a landing glides in
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    const held = landedOn.current?.thread === thread?.id && Date.now() - landedOn.current!.at <= LANDED_MS;
+    if (el && !held) el.scrollTop = el.scrollHeight;
   }, [thread?.id, count]);
+  useLayoutEffect(() => {
+    if (!land || !thread || land.thread !== thread.id || landedFor.current === land.n) return;
+    landedFor.current = land.n;
+    onLanded?.();
+    const id = landingMessage(thread, land.at, name);
+    const row = id && scroller.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(id)}"]`);
+    if (!row) return;
+    landedOn.current = { thread: thread.id, at: Date.now() };
+    const glide = shown.current === thread.id;
+    if (!glide) row.scrollIntoView({ block: 'center' });
+    markLanded(row, { scroll: glide });
+  }, [land, thread, name, onLanded]);
+  useEffect(() => {
+    shown.current = thread?.id;
+  }, [thread?.id]);
   // Ahead of a reply, by agent.
   const ahead = new Map<string, { by: Actor; refs: ThreadRef[] }>();
   for (const { by, ...ref } of thread?.pending ?? []) {
@@ -1076,7 +1144,6 @@ export function MessageRow(props: {
     className: `thread-message${who}${aside}${cont ? ' is-cont' : ''}${arriving ? ' is-arriving' : ''}${state}`,
     'data-at': message.at,
     'data-message': message.id,
-    onAnimationEnd: (e: React.AnimationEvent<HTMLLIElement>) => e.currentTarget.classList.remove('is-flash'),
   };
   if (mine) {
     // Yours: a bubble on the right, its time under it at the end of your turn, with what it asked for beside.

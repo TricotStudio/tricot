@@ -39,12 +39,13 @@ import { lineQuote } from '../../../core/blocks/diff/diff';
 import { partQuote, pinLost, placePin } from '../../../core/pins';
 import type { Block, Pin } from '../../../core/types';
 import { api } from '../../shared/api';
+import { markLanded } from '../../shared/landed';
 import { type Box } from '../../shared/onTop';
 import { useCanvas } from '../context';
 import { useFocusBlock } from '../focus';
 import { hideFullView, pairFullView, showFullView } from '../viewAim';
 import { PairAskPrompt, PairPinChip } from './ask';
-import { chipAt, focusBack, wholePart } from './piece';
+import { chipAt, focusBack, lookFor, wholePart } from './piece';
 import { PinLine } from './pinLine';
 import { type PartAt } from './pointing';
 import { PinPopover } from './popover';
@@ -307,7 +308,10 @@ export function useLinesAsk(host: LinesHost): LinesAsk {
     if (onLines) reveal(pin);
   };
   // A pin's address (a notification, a pairing on Home): its thread, by its lines; the view's session joins the one it
-  // names (session.ts, through askedPair). Only once the file's block is there, which the pin is on.
+  // names (session.ts, through askedPair). Only once the file's block is there, which the pin is on. Its chip, and
+  // the first of its lines where the view draws them, are marked where it landed (shared/landed.ts), as a full view
+  // marks a part, once its thread is drawn open, which changes their classes.
+  const [landing, setLanding] = useState<{ id: string } | null>(null);
   const showPin = useCallback(
     (pin: Pin) => {
       if (!block || pin.blockId !== block.id) return false;
@@ -315,6 +319,7 @@ export function useLinesAsk(host: LinesHost): LinesAsk {
       setThreadBy(drawsLines || pin.anchor.kind === 'block' ? 'part' : 'strip');
       setChosen(null);
       seeItem(pin.id);
+      setLanding({ id: pin.id });
       const span = spanOf(shown ? placePin(shown, pin) : null);
       if (span) now.current.reveal(span.line);
       return true;
@@ -322,6 +327,17 @@ export function useLinesAsk(host: LinesHost): LinesAsk {
     [block, shown, drawsLines, seeItem],
   );
   useFocusBlock(pageCanvas, NOT_HERE, showPin);
+  useEffect(() => {
+    if (!landing) return;
+    const at = CSS.escape(landing.id);
+    const find = () => (stage.current?.querySelector<HTMLElement>(`[data-chip-pin="${at}"]`) ?? stripAnchor(foot.current, landing.id)) as HTMLElement | null;
+    return lookFor(find, (chip) => {
+      const line = stage.current?.querySelector<HTMLElement>(`[data-pair-anchor~="${at}"]`);
+      // Its lines are brought into view by the view itself (`reveal`); a chip under the text, here.
+      if (line) markLanded(line, { scroll: false });
+      markLanded(chip, { scroll: !line });
+    });
+  }, [landing, stage]);
 
   // While a session is open: a block already made brought up to the file every
   // few seconds (a file only looked at gets none), and the chat bar over the

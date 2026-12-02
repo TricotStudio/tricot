@@ -13,6 +13,7 @@ import { planProgress } from '../../core/agentWork';
 import { api } from '../shared/api';
 import type { Away } from '../shared/boardHost';
 import { Icon } from '../shared/components';
+import { LANDED_CLASS } from '../shared/landed';
 import { overBoard, useReadOnly, useStoredFlag } from '../shared/hooks';
 import { go, linkTo, replaceAddress, type BoardRoute } from '../shared/pages';
 import { ChatBar, threadsButtonOnScreen } from './chatBar';
@@ -23,7 +24,7 @@ import { RelayCard, RelayStack, toneOf } from './relayCard';
 import { useRelays, type Relay } from './relays';
 import { ReviewBar, waitingReview } from './review';
 import { draftMessage, isLocal, replyInThread, startThread, unsentStarts } from './send';
-import { Conversation, footsOf, MessageRow, ThreadTitle, useThreadsOpenHere } from './threads';
+import { Conversation, footsOf, landingOn, MessageRow, ThreadTitle, useThreadsOpenHere, type Landing } from './threads';
 import { ThreadsList } from './threadsList';
 import { useThreadsSeen } from './threadsSeen';
 import { WorkPanel } from './timelineWork';
@@ -144,7 +145,18 @@ export function TimelineView({ board, name, route, away }: Props) {
   );
   const dismissWork = useCallback(() => moveWork('close', () => setWorkAway(true)), []);
   const open = useCallback((id: string) => go.timeline(board.id, id), [board.id]);
-  useThreadsOpenHere(board.id, open);
+  // What asks the dock for a thread opens it here, landing on the message it is about, again each time it is asked,
+  // and once: the thread opened again later (from the conversation, the ball) opens at its foot.
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const landHere = useCallback(
+    (id: string, _thread?: Thread, at?: string) => {
+      setLanding(landingOn(id, at));
+      open(id);
+    },
+    [open],
+  );
+  const doneLanding = useCallback(() => setLanding(null), []);
+  useThreadsOpenHere(board.id, landHere);
   // The board's own address lands here: it moves to Home's own, in place, so Back skips it.
   const landed = Boolean(route.landing);
   useEffect(() => {
@@ -198,7 +210,7 @@ export function TimelineView({ board, name, route, away }: Props) {
     <section className="board-timeline" aria-label="Home" style={yarnPlace}>
       <div className="timeline-main">
         {thread ? (
-          <ThreadPane key={thread.id} board={board} name={name} thread={thread} strand={openStrand} beside={beside} lit={lit} onLight={setLit} onSeeItem={away.markSeen} onDelete={removeThread} removeError={removeError} />
+          <ThreadPane key={thread.id} board={board} name={name} thread={thread} strand={openStrand} beside={beside} lit={lit} onLight={setLit} onSeeItem={away.markSeen} onDelete={removeThread} removeError={removeError} land={landing?.thread === thread.id ? landing : undefined} onLanded={doneLanding} />
         ) : (
           <MainConversation key={board.id} board={board} name={name} today={new Date(now).toDateString()} since={away.visit.sinceAt} seeItem={away.markSeen} strands={strands} lit={lit} onLight={setLit} onOpen={open} onDelete={removeThread} removeError={removeError} />
         )}
@@ -297,7 +309,8 @@ const MainConversation = memo(function MainConversation(props: {
   const gutter = gutterOf(Math.max(0, ...visible.map((s) => (lanes.get(s.id) ?? 0) + 1)));
 
   // Kept at the latest as messages come, unless the viewer scrolled up to
-  // read, and where it was left when a thread opened over it.
+  // read, and where it was left when a thread opened over it; and where a
+  // click from elsewhere landed (openConversation), while it is marked.
   const scroller = useRef<HTMLDivElement>(null);
   const scrollbar = useScrollbar(scroller);
   const [spans, setSpans] = useState<Span[]>([]); // where the strands' lanes run, for the ball they unwind from
@@ -340,6 +353,7 @@ const MainConversation = memo(function MainConversation(props: {
     if (!el) return;
     const kept = restored.current ? undefined : scrolls.get(board.id);
     restored.current = true;
+    if (el.querySelector(`.${LANDED_CLASS}`)) return;
     if (kept && !kept.foot) el.scrollTop = kept.top;
     else if (atFoot.current) el.scrollTop = el.scrollHeight;
   }, [rowsKey, board.id]);
@@ -697,7 +711,7 @@ function SentCard({ to, taken, lit, onOpen, onLight }: { to: Thread; taken?: boo
 
 // ---- a thread, open in the main pane --------------------------------------------
 
-function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeItem, onDelete, removeError }: {
+function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeItem, onDelete, removeError, land, onLanded }: {
   board: Board;
   name: string;
   thread: Thread;
@@ -708,6 +722,8 @@ function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeIt
   onSeeItem: (id: string) => void;
   onDelete: (thread: Thread) => void; // from the ball's list, with its Undo in TimelineView
   removeError: string | null;
+  land?: Landing; // asked for from elsewhere, to land on (threads.tsx openThread)
+  onLanded: () => void; // once it has landed
 }) {
   const readOnly = useReadOnly();
   const agents = useAgents();
@@ -790,7 +806,7 @@ function ThreadPane({ board, name, thread, strand, beside, lit, onLight, onSeeIt
         </button>
         <ThreadTitle board={board} thread={thread} readOnly={readOnly} onPick={setLens} />
       </header>
-      <Conversation board={board} thread={thread} name={name} onOpen={noop} onEdit={edit} onThread={openThread} scroller={scroller}>
+      <Conversation board={board} thread={thread} name={name} onOpen={noop} onEdit={edit} onThread={openThread} scroller={scroller} land={land} onLanded={onLanded}>
         {yarn}
       </Conversation>
       {headFoot > 0 && <Unwound spans={spans} scroller={scroller} width={gutter} height={headFoot} over={0} lit={lit} onPick={openThread} onLight={onLight} />}

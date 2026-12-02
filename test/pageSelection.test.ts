@@ -73,6 +73,8 @@ describe('Asking agents about blocks selected on a Sketchbook page', () => {
     assert.match(asked.summary, /^asked agents about 2 blocks on Sketchbook page "One view on project status": "Which of these should lead\?"$/);
     assert.ok(concernsAgent(asked, board, 'Claude'), 'it wakes a listening agent');
     assert.deepEqual(eventPlace(board, asked), { kind: 'page', id: page.id }, 'it leads to its page');
+    const added = eventsOf(store, boardId).find((e) => e.type === 'canvas_changed' && e.itemId === idea.id)!;
+    assert.deepEqual(eventPlace(board, added), { kind: 'page', id: page.id, block: idea.id }, 'a change to a block leads to its page, at the block');
 
     const digest = requestsDigest(board, 'Claude')!;
     assert.match(digest, new RegExp(`Sam asked agents about 2 blocks on Sketchbook page "One view on project status" \\[page id: ${page.id}; request id: ${request.id}\\]: "Idea" \\[id: ${idea.id}\\] and "Open questions" \\[id: ${questions.id}\\]\\.`));

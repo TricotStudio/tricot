@@ -63,6 +63,7 @@ export function PageCanvas(props: { board: Board; page?: ScratchPage; name: stri
       draft: null,
       startPin: ignore,
       focusPin: null,
+      landedBlock: null,
       thread: null,
       openThread: ignore,
     }),

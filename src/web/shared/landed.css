@@ -1,0 +1,25 @@
+/* Where a click from elsewhere lands (landed.ts): a ring and a soft halo in
+   the pin's colour, held while the view settles and then fading, so the eye
+   finds the message, block or part. The ring follows the element's own
+   corners. A surface that wants a tint as well sets --landed-bg (over its own
+   background, never see-through) and adds landed-tint to its animation, as
+   `animation-name: landed, landed-tint`. */
+.is-landed {
+  --landed-ring: color-mix(in srgb, var(--pin) 70%, transparent);
+  --landed-halo: color-mix(in srgb, var(--pin) 20%, transparent);
+  animation: landed 3.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes landed {
+  0%,
+  40% {
+    box-shadow:
+      0 0 0 2px var(--landed-ring),
+      0 0 0 8px var(--landed-halo);
+  }
+}
+@keyframes landed-tint {
+  0%,
+  40% {
+    background-color: var(--landed-bg);
+  }
+}

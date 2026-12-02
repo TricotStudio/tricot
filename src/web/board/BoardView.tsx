@@ -12,7 +12,7 @@ import { Icon, Popover } from '../shared/components';
 import { forgetBoard } from './deleteBoard';
 import { ArchivedBar, BoardTopBar } from './heading';
 import { ReadOnlyContext, useTick } from '../shared/hooks';
-import { leavePin, linkTo, onBoard, replaceAddress } from '../shared/pages';
+import { leavePin, linkTo, onBoard, pageAt } from '../shared/pages';
 import { noteOpened } from './recentBoards';
 import { RefsProvider } from '../shared/refs';
 import { useTitlePart } from '../shared/tabTitle';
@@ -64,14 +64,29 @@ interface Props {
   name: string;
 }
 
+// Where a pin is shown, as an address: the Sketchbook page it is on, else the
+// board context; a pin on a file is on the Files canvas, which opens the file,
+// its thread by its lines (canvas/pairing/linesAsk.tsx).
+function pinAddress(board: LiveBoard, pinId: string): string {
+  const at = threadPin(board, pinId);
+  const block = at?.page && isFilesPage(at.page) ? at.canvas.blocks.find((b) => b.id === at.pin.blockId) : undefined;
+  if (block?.type === 'code') return linkTo.files(board.id, block.path);
+  return at?.page ? linkTo.page(board.id, at.page.id) : linkTo.context(board.id);
+}
+
 // A board's page, composed from the views the page registered (shared/boardViews.ts):
 // the tabs and what each shows, a card's own page, the header's controls, the
 // strip of what needs the viewer, the changes feed. The Sketchbook and the Files are the
 // core's; what else it shows, a page with parts registers.
-export function BoardView({ route, name }: Props) {
-  const { boardId, pinId } = route;
+export function BoardView({ route: asked, name }: Props) {
+  const { boardId, pinId } = asked;
   const views = useBoardViews();
   const { board, error, live, deleted, steps } = useBoard(boardId);
+  // A pin the address leads to is shown where it is (pinAddress): the page is
+  // read at that address from the first, so the view on screen stays as it was,
+  // and a canvas already showing the pin keeps what it has open.
+  const shownAt = pinId && board ? pageAt(pinAddress(board, pinId), views.pieces()) : undefined;
+  const route = shownAt?.page === 'board' ? shownAt : asked;
   // ⌘P and ⌘⇧F: the project's files, finding a file or text inside them, from any view of a board with a folder (files/shortcut.ts).
   useFindFileShortcut(boardId, Boolean(board && projectFolderOf(board)));
   // The tab carries the board's name, and follows it when it is renamed.
@@ -101,17 +116,13 @@ export function BoardView({ route, name }: Props) {
   }, [board, boardId]);
   // A pin the address leads to (an item of what needs the viewer, the notifications list, a notification,
   // the changes feed) opens on the board context, or the Sketchbook page it is on, once
-  // it is drawn there (canvas/focus.ts); the address drops it meanwhile, so the
-  // same link opens it again.
+  // it is drawn there (canvas/focus.ts), or at once on the canvas already showing it;
+  // the address moves to where it is meanwhile, so the same link opens it again.
   const loaded = Boolean(board);
   useEffect(() => {
     if (!pinId || !board) return;
     openPin(pinId);
-    // A pin on a file is on the Files canvas: it opens in Files, its thread by its lines (canvas/pairing/linesAsk.tsx).
-    const at = threadPin(board, pinId);
-    const block = at?.page && isFilesPage(at.page) ? at.canvas.blocks.find((b) => b.id === at.pin.blockId) : undefined;
-    if (block?.type === 'code') replaceAddress(linkTo.files(board.id, block.path));
-    else leavePin(at?.page?.id);
+    leavePin(pinAddress(board, pinId));
   }, [pinId, loaded]);
   // The board switcher lists the boards opened here, the latest first: noted
   // once per board, not on every change.

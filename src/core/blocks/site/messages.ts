@@ -53,7 +53,7 @@ export type ToFrame =
   | { tricot: 'site'; type: 'pins'; pins: PinnedElement[] }
   | { tricot: 'site'; type: 'choose'; selector: string | null } // keep this element marked as the one being asked about, or none
   | { tricot: 'site'; type: 'scrollTo'; y: number }
-  | { tricot: 'site'; type: 'reveal'; id: string } // bring a pinned element into view
+  | { tricot: 'site'; type: 'reveal'; id: string; mark?: true } // bring a pinned element into view, and outline it a moment when it was shown from elsewhere
   | { tricot: 'site'; type: 'watch' }; // say when the site's files change
 
 const isRect = (value: unknown): value is Rect => {

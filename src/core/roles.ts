@@ -120,6 +120,10 @@ export interface RoleKind {
   brief?(launch: Launch, resumed: boolean): string;
   // Whether a thread is one a session of it owns, by the thread's shape, for a role nothing stored marks (pairingThread).
   isThread?(thread: ThreadShape): boolean;
+  // Where its thread opens from elsewhere (what needs the person, a notification, the Feed): on the page it is about
+  // (`page`: its Sketchbook page, Files, or the board context with none, threadList.ts threadOpensOn), as a pairing
+  // session serves a person's whole page. With none, on the tab its door names (threadView).
+  opensOn?: 'page';
 }
 
 export const ROLE_KINDS = {
@@ -151,6 +155,7 @@ export const ROLE_KINDS = {
     // A pairing launch always says who pairs, and where (launches.ts launchedAs).
     brief: (launch: Launch, resumed: boolean) => (resumed ? resumedMessage(launch) : pairingMessage({ ...launch, pairing: launch.pairing! })),
     isThread: (thread: ThreadShape) => pairingThread(thread),
+    opensOn: 'page',
   },
   // An agent connected on its own, the coordinator of each board it listens on (server/leads.ts): it routes the chat
   // bar's work as a coordinator does, and owns each thread it sends work on to, as it has no terminal to start owners in.

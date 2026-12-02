@@ -6,7 +6,7 @@ import { useBoardViews } from './boardViewsContext';
 // opens, going to another, and the flags an address carries. Every link the
 // page shows is built with linkTo. The pages of a part's are its own.
 
-export { flags, linkTo, onBoard } from '../../core/pages';
+export { flags, linkTo, onBoard, pageAt } from '../../core/pages';
 export type { BoardRoute, BoardViewName, CoreView, PageRoute } from '../../core/pages';
 
 // Told when the address is changed in place (leavePin), which the browser
@@ -45,12 +45,12 @@ export const go = {
 
 // Takes the pin off the address once the page has opened it (core/pages.ts),
 // in place, without a new entry in the history: the same link then opens it
-// again. The page reads the address again, now on the board context, or on the
-// Sketchbook page the pin is on (`pageId`).
-export function leavePin(pageId?: string): void {
+// again. The address moves to where the pin is (`hash`: the board context, the
+// Sketchbook page it is on, Files), which the page already shows (board/BoardView.tsx).
+export function leavePin(hash: string): void {
   const route = pageAt(location.hash);
   if (route.page !== 'board' || !route.pinId) return;
-  replaceAddress(pageId ? linkTo.page(route.boardId, pageId) : linkTo.context(route.boardId));
+  replaceAddress(hash);
 }
 
 // Moves the address to another in place, without a new entry in the

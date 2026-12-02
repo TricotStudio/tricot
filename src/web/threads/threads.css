@@ -498,17 +498,16 @@
   gap: 10px;
   align-items: start;
 }
-/* Shown from where a card is mentioned. */
-.thread-message.is-flash {
+/* Where a click from elsewhere lands (shared/landed.css): what needs the
+   viewer, a notification, the bell, where a card is mentioned. The row tints
+   over the surface the dock and Home draw it on, inside the shared ring, a
+   little wider than the row so the ring clears the avatar (the text stays put). */
+.thread-message.is-landed {
+  --landed-bg: color-mix(in srgb, var(--pin) 12%, var(--surface));
   border-radius: var(--radius-sm);
-  animation: thread-message-flash 1.6s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes thread-message-flash {
-  0%,
-  30% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--pin) 22%, transparent);
-    background: color-mix(in srgb, var(--pin) 10%, transparent);
-  }
+  margin-inline: -6px;
+  padding-inline: 6px;
+  animation-name: landed, landed-tint;
 }
 .thread-message .actor-mark {
   width: 22px;

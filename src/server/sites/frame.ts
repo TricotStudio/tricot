@@ -149,6 +149,12 @@ function tricotFrame(config: { origins: string[] }): void {
   };
   let hoverBox: HTMLDivElement | null = null;
   let chosenBox: HTMLDivElement | null = null;
+  // A pinned element shown from elsewhere (a Needs you item, a notification),
+  // outlined in the pins' blue for a moment, as Tricot's page marks where a
+  // click lands (web/shared/landed.ts: LANDED_MS), then faded.
+  let landedBox: HTMLDivElement | null = null;
+  let landed: Element | null = null;
+  let landedTimer: ReturnType<typeof setTimeout> | undefined;
   const place = (box: HTMLDivElement | null, el: Element | null) => {
     if (!box) return;
     if (!el || !el.isConnected) {
@@ -173,6 +179,7 @@ function tricotFrame(config: { origins: string[] }): void {
       queued = false;
       place(hoverBox, alt ? hovered : null);
       place(chosenBox, chosen);
+      place(landedBox, landed);
       if (!pinned.length && !chosen && !quoted) return;
       const pins: Record<string, unknown> = {};
       for (const p of pinned) {
@@ -389,7 +396,7 @@ function tricotFrame(config: { origins: string[] }): void {
 
   window.addEventListener('message', (e) => {
     if (!acceptsMessage(e, window.parent, origins)) return;
-    const m = e.data as { type: string; point?: boolean; held?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string };
+    const m = e.data as { type: string; point?: boolean; held?: boolean; pins?: PinnedElement[]; selector?: string | null; y?: number; id?: string; mark?: boolean };
     if (m.type === 'mode') {
       pointing = Boolean(m.point);
       hoverBox ??= outline('rgba(31,35,40,.75)', 'rgba(31,35,40,.04)', true);
@@ -420,7 +427,22 @@ function tricotFrame(config: { origins: string[] }): void {
       window.scrollTo(0, m.y);
       report();
     } else if (m.type === 'reveal' && m.id) {
-      found.get(m.id)?.scrollIntoView({ block: 'center' });
+      const el = found.get(m.id);
+      el?.scrollIntoView({ block: 'center' });
+      if (el && m.mark) {
+        // Held, then faded, over the length of the page's own mark.
+        const box = (landedBox ??= outline('#3b6fd6', 'rgba(59,111,214,.12)', false));
+        landed = el;
+        Object.assign(box.style, { opacity: '1', transition: 'none' });
+        clearTimeout(landedTimer);
+        landedTimer = setTimeout(() => {
+          Object.assign(box.style, { opacity: '0', transition: 'opacity 1.9s ease-out' });
+          landedTimer = setTimeout(() => {
+            landed = null;
+            report();
+          }, 1900);
+        }, 1300);
+      }
       report();
     } else if (m.type === 'watch' && !changes) {
       // One stream a page: asked again, it is already listening.

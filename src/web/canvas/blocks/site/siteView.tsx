@@ -140,28 +140,33 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
   // A pinned element brought into view. A frame just loaded may lay its page
   // out before it knows its own size, which leaves it where it was, so it is
   // asked again as the frame says where the element is, until it is on screen.
+  // Shown from elsewhere (`landed`), it is outlined a moment where it landed, as the page marks a part (shared/landed.ts).
   const revealing = useRef<{ id: string; until: number } | null>(null);
-  const reveal = (id: string) => {
+  const reveal = (id: string, landed = false) => {
     revealing.current = { id, until: Date.now() + REVEAL_MS };
-    tell(frame.current, siteOrigin, { type: 'reveal', id });
+    tell(frame.current, siteOrigin, { type: 'reveal', id, ...(landed && { mark: true as const }) });
   };
 
   // A pin opened from elsewhere (its chip on the card, a comment about it, a
   // Needs you item) opens its thread on its element, on its page, brought into
-  // view: once the frame finds it, or now, when the frame shows its page and
+  // view and outlined: once the frame finds it, or now, when the frame shows its page and
   // has found its pins. Asked again, even for the pin already open, the same.
   const opened = useRef<string | null>(null);
+  const landing = useRef<string | null>(null); // the pin opened so, until it is revealed
   useEffect(() => {
     if (!pinId) return;
     setThread(pinId);
     const pin = sitePins.find((p) => p.id === pinId);
     const on = pin?.anchor.kind === 'site' ? pin.anchor.page : page;
+    landing.current = pinId;
     if (on !== page) {
       opened.current = pinId;
       ready.current = false;
       setLoad((now) => ({ page: on, n: now.n + 1, scrollY: 0 }));
-    } else if (ready.current) reveal(pinId);
-    else opened.current = pinId;
+    } else if (ready.current) {
+      landing.current = null;
+      reveal(pinId, true);
+    } else opened.current = pinId;
   }, [pinId, pinAsked]); // only when asked to open at a pin
 
   // The page shown, and its title, kept on the block for everyone and for
@@ -219,8 +224,9 @@ export function SiteView({ block, name, pinId, pinAsked, onClose }: OverlayProps
         // Lost is this view's word only: the board keeps the pin as it was.
         setLost(message.lost);
         if (opened.current && message.found.includes(opened.current)) {
-          reveal(opened.current);
+          reveal(opened.current, landing.current === opened.current);
           opened.current = null;
+          landing.current = null;
         }
         break;
       case 'select': {

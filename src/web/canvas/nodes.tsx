@@ -25,6 +25,7 @@ import { threadCards, threadOfGroup } from '../../core/threadSelection';
 import type { Block, BlockVersion, Group, Link, Pin } from '../../core/types';
 import { RequestCards, RequestChip, ThreadChip } from './askAgents';
 import { ActorBadge } from '../shared/components';
+import { LANDED_CLASS } from '../shared/landed';
 import { webKindOf } from './blocks/registry';
 import { CanvasContext, EditableText, useCanvas } from './context';
 import { VersionBand, VersionChip } from './versions';
@@ -88,6 +89,7 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeType>) {
     pinningWhole && 'is-pin-draft',
     resizing && 'is-resizing',
     viewing && 'is-viewing-version',
+    canvas.landedBlock === block.id && LANDED_CLASS, // shown from elsewhere, just now
   ];
   const badges = (
     <>

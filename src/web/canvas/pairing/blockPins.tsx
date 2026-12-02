@@ -5,7 +5,7 @@
 // under its "N done". A comment's chip opens its thread by the chip, in the
 // view's popover (popover.tsx); a card's opens the card. The view opens at a
 // pin (`pinId`, again each time `pinAsked` counts one more ask), its thread
-// open. An earlier version shows none.
+// open and its chip marked where it landed. An earlier version shows none.
 //
 // It is also the view's Escape (shell.tsx, useEscapeSteps): the thread open
 // first, then the view. A view that draws its parts' pins itself (piece.tsx)
@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, BlockVersion, Pin } from '../../../core/types';
+import { markLanded } from '../../shared/landed';
 import { useCanvas } from '../context';
 import { PinThread } from '../pins';
 import { bodyOf, chipAt, focusBack, wholePart } from './piece';
@@ -45,9 +46,22 @@ export function BlockPins(props: {
     },
     [seeItem],
   );
+  // Asked from elsewhere, each time: its thread opens, and its chip is marked
+  // where it landed (shared/landed.ts) once it is drawn open, which changes its classes.
+  const [landing, setLanding] = useState<{ id: string } | null>(null);
   useEffect(() => {
-    if (pinId) setThread(pinId);
+    if (!pinId) return;
+    setThread(pinId);
+    setLanding({ id: pinId });
   }, [pinId, pinAsked]);
+  useEffect(() => {
+    if (!landing) return;
+    const frame = requestAnimationFrame(() => {
+      const chip = stripAnchor(foot.current, landing.id);
+      if (chip instanceof HTMLElement) markLanded(chip);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [landing]);
 
   useEscapeSteps(
     Boolean(open),

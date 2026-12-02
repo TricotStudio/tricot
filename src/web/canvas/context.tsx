@@ -63,6 +63,7 @@ export interface CanvasContextValue {
   draft: PinDraft | null;
   startPin: (draft: PinDraft) => void;
   focusPin: string | null; // a pin just shown from a comment about it, highlighted for a moment
+  landedBlock: string | null; // a block just shown from elsewhere (a search result, what needs the viewer), marked for a moment (shared/landed.ts)
   thread: string | null; // the pin whose comment thread is open, on the board context
   openThread: (pinId: string) => void;
   // On the board context, where the page registered what a page with parts draws there

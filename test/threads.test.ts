@@ -9,7 +9,8 @@ import { findAgent } from '../src/core/agents/registry';
 import { answersForYou, commentsForYou } from '../src/core/bell';
 import { batchWords, canvasBatches, canvasHoldings } from '../src/core/canvasBatches';
 import { GAP_MS } from '../src/core/agentActivity';
-import { askedOn, conversationWaitingOn, inConversation, threadGroups, threadsWaitingOn, waitsOnYou } from '../src/core/threadList';
+import { askedOn, conversationWaitingOn, inConversation, threadGroups, threadOpensOn, threadsWaitingOn, threadView, waitingAt, waitsOnYou } from '../src/core/threadList';
+import { eventPlace } from '../src/core/eventPlace';
 import { concernsAgent } from '../src/core/concerns';
 import { deliveryOf, newRepliesTo } from '../src/core/delivery';
 import { saidMark } from '../src/core/agentTalk';
@@ -42,7 +43,7 @@ import { choosable, homeStream } from '../src/cli/switcher/homeStream';
 import { homeLines, REVIEW_HINT, type Colours } from '../src/cli/switcher/homeView';
 import { AgentScreen } from '../src/cli/switcher/screen';
 import { ThreadsTab } from '../src/cli/switcher/threadsTab';
-import { boardKey, type Actor, type BoardEvent, type Thread } from '../src/core/types';
+import { boardKey, type Actor, type Board, type BoardEvent, type Thread, type ThreadMessage } from '../src/core/types';
 import { askableCards } from './madeUpAsked';
 import { removeScratch, WINDOWS } from './platform';
 import { threadsServer, type ThreadsServer, type ToolResult } from './threadsServer';
@@ -1607,6 +1608,30 @@ describe('Threads over MCP and REST', () => {
     assert.ok(Array.from(name).length <= 50, name);
     assert.equal(pairingName('Claude', 'a@b.c: x/y & z?', []), 'Claude · Pair a b.c x y z');
     assert.equal(pairingName('Claude', 'Files', ['Claude · Pair Files']), 'Claude · Pair Files 2');
+  });
+
+  // Where a click on what waits lands (core/eventPlace.ts NeedTarget, which the page and Studio's needs share): the
+  // message that asks the viewer, else the latest, and a pairing session's thread on the page it is about, which it
+  // names beside the tab threadView says, as a page open from before reads that tab alone.
+  it("lands a thread's need on the message waiting, and a pairing session's thread on its own page", () => {
+    const sam: Actor = { kind: 'human', name: 'Sam' };
+    const claude: Actor = { kind: 'agent', name: 'Claude' };
+    const said = (id: string, author: Actor, mentions?: string[]) => ({ id, author, body: id, at: '', ...(mentions && { mentions }) }) as ThreadMessage;
+    const work = { id: 't1', title: 'Import', startedBy: sam, startedAt: '', updatedAt: '', owner: 'Claude', status: 'working', messages: [said('m1', sam), said('m2', claude, ['Sam']), said('m3', claude)] } as Thread;
+    assert.deepEqual([waitingAt(work, 'Sam', 'm1')?.id, waitingAt(work, 'Sam', 'm2')?.id], ['m2', 'm3'], 'the unseen ask, else the latest');
+    const pairing = (pageId?: string) => ({ ...work, id: `on-${pageId}`, owner: 'Claude · Pair Mood board', launch: 'claude', pageId }) as Thread;
+    const board = { pages: [{ id: 'p1', title: 'Mood board' }, { id: 'p2', title: 'Files', files: true }], threads: [work] } as Board;
+    assert.deepEqual(
+      [threadOpensOn(board, pairing('p1')), threadOpensOn(board, pairing('p2')), threadOpensOn(board, pairing()), threadOpensOn(board, { ...work, pageId: 'p1' })],
+      [
+        { view: threadView(work), page: { kind: 'sketchbook', id: 'p1' } },
+        { view: threadView(work), page: { kind: 'files' } },
+        { view: threadView(work), page: { kind: 'context' } },
+        { view: threadView(work) },
+      ],
+    );
+    const event = { type: 'thread_message', itemId: 't1', commentId: 'm2', actor: claude } as unknown as BoardEvent;
+    assert.deepEqual(eventPlace(board, event), { kind: 'thread', id: 't1', view: threadView(work), at: 'm2' });
   });
 
   // An agent connected on its own (core/roles.ts) has no terminal to start owners in: it takes the coordinator's role on

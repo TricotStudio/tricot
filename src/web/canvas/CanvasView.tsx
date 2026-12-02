@@ -30,7 +30,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { kindOf } from '../../core/blocks/registry';
 import { blockName, GROUP_SIZE } from '../../core/canvas';
-import { canvasesOf } from '../../core/pins';
+import { canvasesOf, pinAsk, pinComments } from '../../core/pins';
 import type { Block, Board, BlockVersion, Canvas, Pin, ScratchPage } from '../../core/types';
 import { api, type BlockContent, type BlockPatch, type CanvasRef, type Move, type RequestError } from '../shared/api';
 import { AddMenu, type AddForm } from './addMenu';
@@ -41,9 +41,10 @@ import { useFocusBlock } from './focus';
 import type { KeptBlocks } from '../shared/boardViews';
 import { useBoardViews } from '../shared/boardViewsContext';
 import { useReadOnly } from '../shared/hooks';
+import { LANDED_MS } from '../shared/landed';
 import type { BlocksClip } from './clip';
 import { useTheme } from '../themes';
-import { CanvasContext, type CanvasContextValue, type CanvasOwner, type EvidenceOption, type PinDraft } from './context';
+import { CanvasContext, ownedBy, type CanvasContextValue, type CanvasOwner, type EvidenceOption, type PinDraft } from './context';
 import type { AddContext } from './blocks/kind';
 import { blockIcon, webKindOf } from './blocks/registry';
 import { useBoxLeavesGroups } from './boxSelect';
@@ -192,6 +193,19 @@ function placeBy(root: HTMLElement, around: Element[], height: number, wide = PR
 // foot the chat bar floating there takes.
 const DONE_LINE = { width: 420, height: 40 };
 const CHAT_FOOT = 96;
+// A block shown from elsewhere (a search result, what needs the viewer) comes
+// into view at its own size or less, about in the middle; on the board's own
+// tabs, clear of the chat bar and with room under it for a pin's chip.
+const LAND = 0.3;
+const LAND_UNDER_BAR = { x: 0.3, top: 0.3, bottom: `${CHAT_FOOT + 48}px` as const };
+
+// Puts a mark on again from the start (a pin's pulse, a block's landing): off,
+// then on two frames later, so the browser sees it go and its animation starts
+// anew even when it was still on.
+function replay(set: (value: string | null) => void, value: string): void {
+  set(null);
+  requestAnimationFrame(() => requestAnimationFrame(() => set(value)));
+}
 
 // The prompt goes by the part being pinned. Null until the part is drawn.
 function promptPlace(root: HTMLElement, blockId: string): Place | null {
@@ -201,10 +215,10 @@ function promptPlace(root: HTMLElement, blockId: string): Place | null {
   return placeBy(root, marked.length ? marked : [node], PROMPT_HEIGHT);
 }
 
-// A pin's thread goes by its chip. Its height is measured once it's drawn.
-function threadPlace(root: HTMLElement, pinId: string, height: number): Place | null {
+// A pin's thread goes by its chip, clear of `foot`. Its height is measured once it's drawn.
+function threadPlace(root: HTMLElement, pinId: string, height: number, foot: number): Place | null {
   const chip = root.querySelector(`[data-chip-pin="${CSS.escape(pinId)}"]`);
-  return chip ? placeBy(root, [chip], height) : null;
+  return chip ? placeBy(root, [chip], height, PROMPT_WIDTH, foot) : null;
 }
 
 export function CanvasView(props: Props) {
@@ -245,6 +259,7 @@ function CanvasSurface(props: Props) {
   const [threadHeight, setThreadHeight] = useState(THREAD_HEIGHT);
   const [awaited, setAwaited] = useState<string | null>(null); // a thread just started, open once its pin arrives
   const [focus, setFocus] = useState<string | null>(null); // a pin shown from a comment, highlighted a moment
+  const [landed, setLanded] = useState<string | null>(null); // a block shown from elsewhere, marked a moment (shared/landed.ts)
   const transform = useStore((s) => s.transform);
   const [error, setError] = useState<string | null>(null);
   const theme = useTheme();
@@ -696,10 +711,10 @@ function CanvasSurface(props: Props) {
 
   const closePin = useCallback(() => setPinDraft(null), []);
 
-  // A pin's thread follows its chip, like the prompt; it closes when the pin goes.
+  // A pin's thread follows its chip, like the prompt, above the chat bar where one floats; it closes when the pin goes.
   useLayoutEffect(() => {
-    setThreadAt(thread && wrapper.current ? threadPlace(wrapper.current, thread, threadHeight) : null);
-  }, [thread, transform, canvas, threadHeight]);
+    setThreadAt(thread && wrapper.current ? threadPlace(wrapper.current, thread, threadHeight, underBar ? CHAT_FOOT : 0) : null);
+  }, [thread, transform, canvas, threadHeight, underBar]);
   useEffect(() => {
     if (thread && !canvas.pins.some((p) => p.id === thread)) setThread(null);
     if (awaited && canvas.pins.some((p) => p.id === awaited)) {
@@ -728,6 +743,11 @@ function CanvasSurface(props: Props) {
     [onSeeItem],
   );
 
+  // A block brought into view from elsewhere.
+  const bring = useCallback(
+    (id: string) => void flow.fitView({ nodes: [{ id }], duration: 400, maxZoom: 1, padding: underBar ? LAND_UNDER_BAR : LAND }),
+    [flow, underBar],
+  );
   // A comment's quote shows its part: the block comes into view and the part
   // is highlighted for a moment. Parts of a document its connector edits (words in a Google Doc) open the editor there.
   useEffect(() => {
@@ -736,62 +756,72 @@ function CanvasSurface(props: Props) {
       if (!pin) return;
       const block = canvas.blocks.find((b) => b.id === pin.blockId);
       if (block && webKindOf(block.type).opensOnPin?.(block, pin)) openOverlay(block.id, { pinId: pin.id });
-      void flow.fitView({ nodes: [{ id: pin.blockId }], duration: 400, maxZoom: 1, padding: 0.3 });
-      setFocus(null);
-      requestAnimationFrame(() => setFocus(pin.id)); // again from the start, if it was already showing
+      bring(pin.blockId);
+      replay(setFocus, pin.id); // again from the start, if it was already showing
     };
     window.addEventListener(FOCUS_PIN, onFocus);
     return () => window.removeEventListener(FOCUS_PIN, onFocus);
-  }, [canvas, flow, openOverlay]);
+  }, [canvas, bring, openOverlay]);
   useEffect(() => {
     if (!focus) return;
     const timer = setTimeout(() => setFocus(null), FOCUS_MS);
     return () => clearTimeout(timer);
   }, [focus]);
-  // A block opened from search comes into view, selected, once it is drawn.
+  useEffect(() => {
+    if (!landed) return;
+    const timer = setTimeout(() => setLanded(null), LANDED_MS);
+    return () => clearTimeout(timer);
+  }, [landed]);
+  // A block shown from elsewhere (a search result, what needs the viewer)
+  // comes into view, marked where it landed, once it is drawn, and selected
+  // unless asked not to be (a change the Feed leads to: focus.ts). Asked again,
+  // it is marked again.
   const showBlock = useCallback(
-    (id: string) => {
+    (id: string, select: boolean) => {
       if (!flow.getInternalNode(id)?.measured.width) return false;
-      void flow.fitView({ nodes: [{ id }], duration: 400, maxZoom: 1, padding: 0.3 });
-      selectBlocks([id]);
+      bring(id);
+      if (select) selectBlocks([id]);
+      replay(setLanded, id);
       return true;
     },
-    [flow, selectBlocks],
+    [flow, bring, selectBlocks],
   );
   // A pin opened from its address (an item of what needs the viewer, a
   // notification) opens its thread: in its block's full view, at its part (a
-  // website's element, on its page), when the kind opens there or that view
+  // website's element, on its page), when the kind opens there, the part was
+  // asked of an agent there (a request on a code block's line), or that view
   // is open already; else by its chip, out from under another block's full
-  // view, shown as a comment's quote shows it once its block is drawn. A
-  // pairing opened from Home (`pair`, its agent) opens in the block's full
-  // view, joined to that agent's session again, where the kind has one.
-  // Opened, its replies are seen.
+  // view, its block marked where it landed and its chip pulsing, as a
+  // comment's quote shows it, once its block is drawn. A pairing opened from
+  // Home (`pair`, its agent) opens in the block's full view, joined to that
+  // agent's session again, where the kind has one. Opened, its replies are seen.
   const showPin = useCallback(
     (pin: Pin, pair?: string) => {
       const block = canvas.blocks.find((b) => b.id === pin.blockId);
       if (!block) return true;
       const drawn = Boolean(flow.getInternalNode(block.id)?.measured.width);
-      const bring = () => void flow.fitView({ nodes: [{ id: block.id }], duration: 400, maxZoom: 1, padding: 0.3 });
       const kind = webKindOf(block.type);
-      if ((pair && kind.overlay) || kind.opensOnPin?.(block, pin) || (overlay?.blockId === block.id && !overlay.version)) {
-        if (drawn) bring(); // for when the full view closes
+      const opens = Boolean(kind.overlay && !(readOnly && kind.overlay.changes));
+      const askedThere = opens && Boolean(pinAsk(pinComments(pin, ownedBy({ owner }))));
+      if ((pair && opens) || kind.opensOnPin?.(block, pin) || askedThere || (overlay?.blockId === block.id && !overlay.version)) {
+        if (drawn) bring(block.id); // for when the full view closes
         onSeeItem(pin.id);
         openOverlay(block.id, { pinId: pin.id, ...(pair && { paired: pair }) });
         return true;
       }
       if (!drawn) return false;
-      bring();
+      bring(block.id);
       onSeeItem(pin.id);
       setOverlay(null);
-      setFocus(null);
-      requestAnimationFrame(() => setFocus(pin.id));
+      replay(setFocus, pin.id);
+      replay(setLanded, block.id);
       if (pin.discussion) {
         setPinDraft(null);
         setThread(pin.id);
       }
       return true;
     },
-    [canvas, flow, onSeeItem, openOverlay, overlay],
+    [canvas, flow, bring, owner, readOnly, onSeeItem, openOverlay, overlay],
   );
   useFocusBlock(canvas, showBlock, showPin);
 
@@ -856,12 +886,13 @@ function CanvasSurface(props: Props) {
         setPinDraft(draft);
       },
       focusPin: focus,
+      landedBlock: landed,
       thread,
       openThread,
       boardContext: contextSlot && onContext ? { slot: contextSlot, tools: contextTools } : undefined,
       keep: choosing && keep ? { words: keep, run: actOnBlocks } : undefined,
     }),
-    [board, owner, evidence, page, readOnly, highlightOption, autoEditId, name, report, resize, newItems, onSeeItem, pins, pinDraft, focus, thread, openThread,
+    [board, owner, evidence, page, readOnly, highlightOption, autoEditId, name, report, resize, newItems, onSeeItem, pins, pinDraft, focus, landed, thread, openThread,
       contextSlot, onContext, contextTools, choosing, keep, actOnBlocks, removeItems, removed, setSize, openOverlay, changeBlock],
   );
 

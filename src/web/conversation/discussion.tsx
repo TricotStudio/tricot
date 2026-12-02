@@ -8,6 +8,7 @@ import { agentLineAt, LoopLine, SaidTo } from './agentTalk';
 import { ActorBadge, Icon, timeAgo } from '../shared/components';
 import { MessageFoot } from './delivery';
 import { useReadOnly } from '../shared/hooks';
+import { markLanded } from '../shared/landed';
 import { AsksYou, CommentLens, CommentText, MentionTextarea, useRoster, ViaSkill, COMMENT_LENSES } from '../shared/mentions';
 import { newestMine, onItsWay, outbox, settledKeys, useOutgoing, withOutgoing, type Outgoing } from './outbox';
 import { Reactions } from './reactions';
@@ -52,23 +53,34 @@ export function focusPin(pinId: string): void {
 // Where a comment is on the page, or a thread's message, for showComments to find.
 export const anchor = (commentId: string) => `comment-${commentId}`;
 
-// Scrolls the discussion to comments, from the chip of the part they're
-// about, and flashes them; a thread's messages too, from where a card is
-// mentioned. A comment just sent shows once the board catches up, and a
-// thread once it has opened, so it is looked for a little while.
-export function showComments(ids: string[], tries = 12): void {
-  const found = ids.flatMap((id) => document.getElementById(anchor(id)) ?? []);
-  if (found.length === 0) {
-    if (tries > 0) setTimeout(() => showComments(ids, tries - 1), 120);
-    return;
-  }
-  found[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-  for (const element of found) {
-    element.classList.remove('is-flash');
-    void element.offsetWidth; // restarts the animation
-    element.classList.add('is-flash');
-  }
+// Brings comments into view and marks them as landed (shared/landed.ts), from
+// the chip of the part they're about, from what needs the viewer or a
+// notification; a thread's messages too, in Home's conversation and from
+// where a card is mentioned. A comment just sent shows once the board catches
+// up, and a view once it has opened, so it is looked for a while (`tries`,
+// every 120 ms): what is on screen already glides into view, and what a view
+// just opened shows is there at once. `within` looks only inside what matches
+// it, so a view on its way out, which may draw the same message, is passed by.
+export function showComments(ids: string[], options: { within?: string; tries?: number } = {}): void {
+  const { within, tries = LOOK_TRIES } = options;
+  const look = (left: number) => {
+    const found = ids.flatMap((id) => {
+      const element = document.getElementById(anchor(id));
+      return element && (!within || element.closest(within)) ? [element] : [];
+    });
+    if (found.length === 0) {
+      if (left > 0) setTimeout(() => look(left - 1), 120);
+      return;
+    }
+    const opened = left < tries;
+    if (opened) found[0].scrollIntoView({ block: 'center' });
+    found.forEach((element, i) => markLanded(element, { scroll: i === 0 && !opened }));
+  };
+  look(tries);
 }
+
+// How many times showComments looks, 120 ms apart: long enough for a slow view to open.
+const LOOK_TRIES = 40;
 
 // A thread on a decision or a task. Agents read these. What a person sends
 // shows at once, and the line under their latest says what became of it
@@ -130,7 +142,6 @@ export function Discussion({ board, where, comments, pins, place, name, unreadSi
               key={d.key}
               id={draft ? undefined : anchor(comment.id)}
               className={`comment comment-${comment.author.kind}${unread(comment) ? ' is-unread' : ''}${arriving ? ' is-arriving' : ''}${state}`}
-              onAnimationEnd={(e) => e.currentTarget.classList.remove('is-flash')}
             >
               <div className="comment-head">
                 <ActorBadge actor={comment.author} />
