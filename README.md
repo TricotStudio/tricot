@@ -2,7 +2,7 @@
 
 Tricot is a shared workspace where you and your agents work together on a board of pages, threads and files. Agents connect over MCP and show their work on the board's canvases instead of burying it in chat: notes, tables, diagrams, images, diffs, code and charts that you can read, edit and point at. You talk it through with them in threads, each through a lens such as Design or Legal, and they answer there, at your own pace, while they keep working.
 
-![A Tricot board's Sketchbook page that an agent made, with a diagram of the checkout steps (one step pinned, with a comment thread), a table of where people leave and a note with a checklist, and a thread about the table and the note open in the panel beside it, with the agent's answer](docs/images/canvas.png)
+![A Tricot board's Sketchbook page that an agent made, with a diagram of the checkout steps (one step pinned, with a comment thread), a table of where people leave and a note with a checklist, and the agent's answer to a question about the table and the note peeking over the chat bar](docs/images/canvas.png)
 
 ## Install
 
