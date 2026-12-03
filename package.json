@@ -1,8 +1,8 @@
 {
   "name": "tricot",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "description": "A shared board of canvases, threads and files where humans and agents work together, over MCP",
-  "releaseNotes": "Paste or drop a screenshot into the chat bar to send it with your message. A block's full view and Files now ask as you read, with the chat bar floating over them. A click on what needs you marks exactly where it lands, and the agents card shows only what's happening now.",
+  "releaseNotes": "In Tricot's terminal, a drag selects text and copies it as you let go, and the chat is easier to read: your messages sit on the right and Markdown is drawn. A board made from the terminal takes the folder you ran it in as its project. New thread no longer blanks the page.",
   "license": "Apache-2.0",
   "author": "Tricot Studio",
   "homepage": "https://tricotstudio.com",
