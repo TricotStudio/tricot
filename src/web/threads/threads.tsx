@@ -1016,7 +1016,8 @@ export const Conversation = memo(function Conversation(props: {
   const shown = useRef<string | undefined>(undefined); // the thread drawn before this, which a landing glides in
   useLayoutEffect(() => {
     const el = scroller.current;
-    const held = landedOn.current?.thread === thread?.id && Date.now() - landedOn.current!.at <= LANDED_MS;
+    const landed = landedOn.current;
+    const held = landed !== null && landed.thread === thread?.id && Date.now() - landed.at <= LANDED_MS;
     if (el && !held) el.scrollTop = el.scrollHeight;
   }, [thread?.id, count]);
   useLayoutEffect(() => {
