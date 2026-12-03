@@ -26,6 +26,7 @@ import { phaseOf } from '../../core/stepPhase';
 import type { BoardEvent } from '../../core/types';
 import type { AgentPresence } from '../../server/presence';
 import type { AgentStep } from '../../server/steps';
+import { and, ink, INKS, type Colours, type Look } from './palette';
 
 // What the board's stream says now (live.ts).
 export interface BoardLive {
@@ -175,18 +176,26 @@ export interface StripLayout {
   ranges: { from: number; to: number; index: number }[];
 }
 
-// Colours from the 256 the terminal's palette has: a bar a shade off its
-// background, light or dark.
-interface Palette {
-  bar: string;
-  text: string;
+// The strip's looks, as SGR parameters. The bar is a shade off the terminal's
+// background (from the 256, light or dark), the words on it are the terminal's
+// own, the palette's alert and muted (palette.ts) say what waits and what is
+// quiet, and the tab that shows is white on Tricot's violet. Where the
+// terminal draws no colour (NO_COLOR) there is no bar and no colour at all:
+// the tab that shows is bold and inverse, what waits bold, what is quiet dim.
+interface Looks {
+  bar?: string;
   shown: string;
   alert: string;
   quiet: string;
   hint: string;
 }
-const DARK: Palette = { bar: '48;5;236', text: '38;5;252', shown: '1;38;5;231;48;5;24', alert: '38;5;214', quiet: '38;5;244', hint: '38;5;245' };
-const LIGHT: Palette = { bar: '48;5;254', text: '38;5;236', shown: '1;38;5;231;48;5;25', alert: '38;5;130', quiet: '38;5;245', hint: '38;5;243' };
+function looksOf(look: Look): Looks {
+  if (look.colours === 'none') return { shown: '1;7', alert: '1', quiet: '2', hint: '2' };
+  const [rgb, n] = INKS.brand.light; // the violet, whatever the background
+  const violet = look.colours === 'true' ? `48;2;${rgb.join(';')}` : `48;5;${n}`;
+  const white = look.colours === 'true' ? '38;2;255;255;255' : '38;5;231';
+  return { bar: look.light ? '48;5;254' : '48;5;236', shown: and('1', white, violet)!, alert: ink('alert', look)!, quiet: ink('muted', look)!, hint: ink('muted', look)! };
+}
 
 // Columns one character takes, by its code point: none for a control
 // character, a combining accent, a joiner or a variation selector; two for a
@@ -223,8 +232,10 @@ export function fit(text: string, room: number): string {
   return `${text.slice(0, cut)}…`;
 }
 
-export function renderStrip(entries: StripEntry[], visible: number, width: number, hint: string, light = false): StripLayout {
-  const look = light ? LIGHT : DARK;
+// `colours`: how much colour the terminal draws, as the Tricot tab's are (the 256 when not said).
+export function renderStrip(entries: StripEntry[], visible: number, width: number, hint: string, light = false, colours: Colours = '256'): StripLayout {
+  const look = looksOf({ colours, light });
+  const on = (...sgrs: (string | undefined)[]) => `\x1b[0${and(...sgrs) ? `;${and(...sgrs)}` : ''}m`; // an escape that starts afresh with these
   const mark = (entry: StripEntry, at: number) => (entry.ended ? '✕' : at === visible ? '●' : '○');
   // As much as fits: every agent's words and what it runs on (while the keys
   // fit beside them too: it gives way before they do), then its words alone,
@@ -244,7 +255,7 @@ export function renderStrip(entries: StripEntry[], visible: number, width: numbe
     const share = Math.max(4, Math.floor((width - entries.length + 1) / entries.length));
     labels = labels.map((l) => fit(l, share));
   }
-  let line = `\x1b[0;${look.bar}m`;
+  let line = on(look.bar);
   let plain = '';
   const ranges: StripLayout['ranges'] = [];
   for (const [at, text] of labels.entries()) {
@@ -252,9 +263,9 @@ export function renderStrip(entries: StripEntry[], visible: number, width: numbe
     if (room <= 0) break;
     const shown = fit(text, room);
     const entry = entries[at];
-    const style = at === visible ? look.shown : entry.tone === 'alert' ? look.alert : entry.tone === 'quiet' || entry.ended ? look.quiet : look.text;
+    const style = at === visible ? look.shown : entry.tone === 'alert' ? look.alert : entry.tone === 'quiet' || entry.ended ? look.quiet : undefined;
     ranges.push({ from: columns(plain) + 1, to: columns(plain) + 1 + columns(shown), index: at });
-    line += `\x1b[0;${look.bar};${style}m${shown}\x1b[0;${look.bar}m`;
+    line += `${on(look.bar, style)}${shown}${on(look.bar)}`;
     plain += shown;
     if (columns(plain) < width && at < labels.length - 1) {
       line += ' ';
@@ -265,7 +276,7 @@ export function renderStrip(entries: StripEntry[], visible: number, width: numbe
   const left = width - columns(plain);
   const fits = left >= columns(hint) + 2;
   const pad = ' '.repeat(fits ? left - columns(hint) - 1 : Math.max(0, left));
-  line += fits ? `${pad}\x1b[0;${look.bar};${look.hint}m${hint} ` : pad;
+  line += fits ? `${pad}${on(look.bar, look.hint)}${hint} ` : pad;
   plain += fits ? `${pad}${hint} ` : pad;
   return { line: `${line}\x1b[0m`, plain, ranges };
 }

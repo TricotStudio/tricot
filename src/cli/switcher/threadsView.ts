@@ -23,12 +23,15 @@
 // until asked for the rest. A row is the title, with the lens before it
 // unless it is General, and when it was last active; ● marks a thread
 // waiting on the person, • one (or the conversation) with replies they
-// haven't seen. The ❯ before the highlighted row is bold
-// while the panel has the keys, and dim while the line under the stream has
-// them (a thread picked from it, which the stream then shows alone).
+// haven't seen. The ❯ before the highlighted row is bold, in Tricot's violet,
+// while the panel has the keys, and muted while the line under the stream has
+// them (a thread picked from it, which the stream then shows alone). The head
+// is bold, with what waits on the person in the alert colour; titles are in the
+// terminal's own colour (bold for the one highlighted and the ones that wait),
+// times and lenses muted, ● in the alert colour and • in the fresh one.
 //
 // The lens picker, and the question before a thread is deleted, take the
-// panel's place. The picker has a row for each lens with its brief dimmed
+// panel's place. The picker has a row for each lens with its brief muted
 // after the name, ❯ and bold on the highlighted one, ✓ before the current
 // one. Asking for a lens of one's own, it says what to type and the line at
 // the foot takes it (the same line, drawn as a reply's is). A refusal is the
@@ -36,9 +39,10 @@
 // keys, the last row says them: the key for the lens last, so a narrow window
 // or what waits on the person elsewhere cuts it first.
 //
-// The panel and the stream share the rest. A message's text is drawn as
-// written (messageRows: Markdown included, a control character as its
-// picture, tabView.ts asSent, never sent to the terminal), and under a
+// The panel and the stream share the rest. A message's text has its
+// Markdown drawn (messageRows, through chatMarkdown.ts bodyRows: no marker on
+// screen, a control character as its picture, tabView.ts asSent, never sent
+// to the terminal), and under a
 // message that has reactions, one line says them as the page's chips do, 👍
 // 👎 👀 in that order with who left each (the person as You, in bold; two
 // names and then a count: "Claude, Codex +2"), an agent's too.
@@ -47,27 +51,64 @@
 // the cursor, which the frame says the place of), with the row under it
 // saying who will get the message or why it didn't go (threadsWho.ts), and,
 // while an @ or / can be completed, the row above it listing what Tab
-// completes to, the one written next in bold. The line runs under the stream
-// and the panel, and it and its rows sit on one band across the window. A
-// window too short for the rows around it keeps the line, and the row above
-// it from six rows; one under eight rows says what is wrong in place of the
-// keys, never anything else.
+// completes to, the one written next in bold:
 //
-// The last row is the keys, and what waits on the person elsewhere. Words are
-// in the terminal's own colours, with bold, dim and the alert colour. The
-// line's band is the one background: a shade off the terminal's, from the
-// 256 colours as the strip's bar is (bandOf), so what is being typed reads
-// apart from the conversation above it; not the bar's shade, so the two
-// don't read as one. The keys under it are on the terminal's own background.
-import type { NumberedPlace } from '../../core/chatStream';
+//     ✻ Claude · Cache headers: Running npm test · 12s  ·  Codex · CSV export: Editing …
+//
+//   ▌
+//   ▌   › Answer Claude in this thread…
+//   ▌     to Cache headers, the latest · Claude · Cache headers hears it
+//   ▌
+//
+//     Enter send · @ new thread · Tab an earlier one · Esc threads
+//
+// (▌ marks the rows on the band.) The line runs under the stream and the
+// panel, and it and its rows sit on one band across the window. The band is
+// the one background: the shade (palette.ts), a step off the terminal's, so
+// what is being typed reads apart from the conversation above it, and, once
+// sent, the person's own messages sit on the same shade. Words on it are the
+// terminal's own colour (what is typed, the names the row under the line
+// says, a choice in a list), a muted colour (what is about them: a
+// description, the rest of that row) and, for the prompt and the choice
+// marked ❯, Tricot's violet. A row that refuses is in the alert colour. Where
+// the terminal draws no colour (NO_COLOR) there is no shade, no violet and no
+// alert colour: the prompt and the marked choice are bold, the muted words
+// dim, the empty line's words dim italics, and a refusal bold. The line starts
+// two columns in, and what is said under it, and the choices over it, start
+// under what is typed.
+//
+// The foot is spaced so it can be read (spacingFor, the one place that says
+// which spacing a window has): a blank row between the stream and what is
+// under it, one between the row of who is working and the band, a row of the
+// band's shade over its first row and under its last, and a blank row between
+// the band and the keys. The row of who is working is on the terminal's own
+// background: a spinner in the working tone, each agent's name in bold, the
+// thread it works in after a faint ` · ` and the step muted, the agents set
+// apart by another. The line, the rows over it, and the row of who is working
+// come first (composeFoot): what the window has left over goes to the stream
+// down to five rows, and then to the spacing, which a short window loses in
+// the opposite order: the blank over the keys first, then the band's padding,
+// then the blanks around the row of who is working. A window too short for the
+// rows around the line keeps the line, and the row above it from six rows; one
+// under eight rows says what is wrong in place of the keys, never anything
+// else.
+//
+// The last row is the keys, and what waits on the person elsewhere (the count
+// in bold, in the alert colour). Each key is bold, what it does muted, and a
+// faint ` · ` between them, so the row reads quieter than the stream. It is
+// on the terminal's own background.
+import { isAbsolute } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { samePerson } from '../../core/format';
 import { reactionGroups } from '../../core/reactions';
 import type { ConversationEntry, ThreadEntry, ThreadGroups } from '../../core/threadList';
 import { shownTitle } from '../../core/threads';
-import { findRefs } from '../../core/refKinds';
 import type { Reaction } from '../../core/types';
+import { isWindows } from '../../platform/os';
 import { columns, columnsOf, fit, type Tone, type Working } from './strip';
-import { BOLD, DIM, webAddresses, ago, type FrameLink, alertOf, asSent, cutParts, oneLine, onBand, paint, yesNo, type Part, type TabFrame } from './tabView';
+import { bodyRows, linksIn, wrapLine, type CardLink } from './chatMarkdown';
+import { and, ink, inkOr, shade, toneSgr, type Look } from './palette';
+import { BOLD, DIM, ago, alertIn, asSent, brandIn, cutParts, mutedIn, oneLine, onBand, paint, yesNo, type Part, type TabFrame } from './tabView';
 
 // ---- what is in the list -----------------------------------------------------------
 
@@ -95,6 +136,12 @@ export function listItems(groups: ThreadGroups, allEarlier: boolean): ListItem[]
 // From this many columns the panel is beside the stream; under, it is over it.
 export const WIDE_FROM = 100;
 const INDENT = 4; // a message's text, under who wrote it
+export const MEASURE = 76; // the most columns a message's text takes, however wide the window: prose reads best in about this
+export const EDGE = 2; // the columns kept empty at the stream's right edge, so nothing touches the panel or the window's edge
+const PLAIN_LOOK: Look = { colours: '256', light: false };
+
+// Where a message's text is cut and what it links to (chatMarkdown.ts), for the views that import them from here.
+export { linksIn, wrapLine, type CardLink };
 
 // The panel's columns in a window `cols` wide, and whether it is beside the
 // stream: about a third of a wide window, from thirty to forty-four
@@ -110,11 +157,18 @@ export function panelGeometry(cols: number): { wide: boolean; width: number } {
 // rows), and above it what Tab completes to while there is something to list
 // (from six): one row of names, or for a / a list with a row per choice and
 // its description, as Claude Code's (choiceRows), fewer rows in a short window.
+// The row of who is working (T38) is above them all, from eight rows. These
+// come first; what the window has left over goes to the stream and then to the
+// spacing around them (spacingFor), which is the first thing a short window loses.
 export interface Foot {
   working: boolean; // the row above them all, saying who is working (T38)
   candidates: number; // the rows above the line for the choices
   input: number; // the rows the line itself takes
   status: boolean;
+  space: Spacing;
+  // Every row from the working row (or the band) to the one over the keys, the
+  // blank and shaded rows among them; not the blank row over the foot
+  // (space.above), which is the stream's last row.
   rows: number;
 }
 
@@ -131,6 +185,35 @@ export const choiceRows = (choices: readonly object[] | undefined): number =>
 // The most rows the line takes; a longer text scrolls in them, the cursor's row in view.
 export const INPUT_MOST = 8;
 
+// The blank and shaded rows around the foot, which give what is typed room to read.
+export interface Spacing {
+  above: boolean; // a blank row between the stream and what is under it: the working row, else the band
+  worked: boolean; // and one between the working row and the band
+  pad: boolean; // a row of shade over the band's first row and under its last
+  keys: boolean; // a blank row between the band and the keys
+}
+
+// The rows the stream keeps, whatever spacing there is.
+export const STREAM_LEAST = 5;
+
+// Which spacing a window has: the one place that says it. `spare` is how many
+// rows the window has over STREAM_LEAST once the foot's own rows are in (the
+// line, the choices and what goes with it, the working row, the keys). Each
+// kind is given in this order while there is room for it, so a short window
+// loses them in the opposite one: the blank over the keys first, then the
+// band's padding, then the blanks around the working row.
+export function spacingFor(spare: number, working: boolean): Spacing {
+  const space: Spacing = { above: false, worked: false, pad: false, keys: false };
+  let left = spare;
+  const wanted: [keyof Spacing, number][] = [['above', 1], ['worked', Number(working)], ['pad', 2], ['keys', 1]];
+  for (const [kind, rows] of wanted) {
+    if (left < rows) break;
+    space[kind] = rows > 0;
+    left -= rows;
+  }
+  return space;
+}
+
 // `input`: the rows the line's text takes wrapped (inputRows); `working`:
 // an agent is working, which a row above them all says (from eight rows).
 export function composeFoot(rows: number, candidates: number, input = 1, working = false): Foot {
@@ -138,33 +221,46 @@ export function composeFoot(rows: number, candidates: number, input = 1, working
   const busy = working && rows >= 8;
   const listed = rows < 6 || !candidates ? 0 : Math.min(candidates, Math.max(1, rows - 9 - Number(busy)));
   const lines = Math.max(1, Math.min(input, INPUT_MOST, rows - 10 - listed - Number(busy)));
-  return { working: busy, candidates: listed, input: lines, status, rows: Number(busy) + lines + Number(status) + listed };
+  const own = Number(busy) + lines + Number(status) + listed;
+  const space = spacingFor(rows - 1 - own - STREAM_LEAST, busy);
+  return { working: busy, candidates: listed, input: lines, status, space, rows: own + Number(space.worked) + 2 * Number(space.pad) + Number(space.keys) };
 }
 
 // The spinner's turns, one a second as the tab is drawn again.
 const SPINNER = ['✻', '✳', '✢', '✶'];
 
-// Who is working, on one row: "✻ Claude: Running the tests · 12s · Codex: Editing tabView.ts",
-// each agent's words cut first so every name shows while it can.
-export function workingRow(working: Working[], cols: number, now: number): Part[] {
-  const spin: Part = [` ${SPINNER[Math.floor(now / 1000) % SPINNER.length]} `, BOLD];
+// Who is working, on one row: "✻ Claude · Cache headers: Running the tests · 12s  ·  Codex · CSV export: Editing tabView.ts".
+// The spinner is in the working tone, each agent's name is bold (a thread it
+// works in follows its faint ` · `, and with the step is muted), and the agents
+// are set apart by a faint ` · `. Each agent's words are cut first so every
+// name shows while it can.
+export function workingRow(working: Working[], cols: number, now: number, look: Look): Part[] {
+  const spin: Part = [` ${SPINNER[Math.floor(now / 1000) % SPINNER.length]} `, toneSgr('working', look) ?? BOLD];
   const room = Math.max(1, cols - 1 - columns(spin[0]));
   const sep = '  ·  ';
   const names = working.reduce((sum, w, i) => sum + columns(w.name) + 2 + (i ? sep.length : 0), 0);
   const each = Math.max(6, Math.floor((room - names) / Math.max(1, working.length)));
+  const muted = mutedIn(look);
   const parts: Part[] = [spin];
   working.forEach((w, i) => {
     if (i) parts.push([sep, DIM]);
     const words = w.lasted ? `${w.words} · ${w.lasted}` : w.words;
-    parts.push([safe(w.name), BOLD], [`: ${fit(safe(words), each)}`, DIM]);
+    const name = safe(w.name);
+    const at = name.indexOf(' · '); // an agent that works in a thread is named for it: "Claude · Cache headers"
+    if (at > 0) parts.push([name.slice(0, at), BOLD], [' · ', DIM], [name.slice(at + 3), muted]);
+    else parts.push([name, BOLD]);
+    parts.push([`: ${fit(safe(words), each)}`, muted]);
   });
   return cutParts(parts, cols - 1);
 }
 
 // ---- the line's text, wrapped ----------------------------------------------------------
 
-// The columns the line's text has beside its prompt, in a window `cols` wide.
-export const inputWidth = (cols: number): number => Math.max(1, cols - 4);
+// The columns before what is typed: two of padding on the band, the prompt, a space.
+export const LEAD = 4;
+
+// The columns the line's text has beside its prompt, in a window `cols` wide: with as much padding on its right as on its left.
+export const inputWidth = (cols: number): number => Math.max(1, cols - LEAD - 2);
 
 // Each row of the text wrapped to `width`: where it starts and ends in the
 // text (without the newline that ends it). A row is cut after the last space
@@ -243,48 +339,6 @@ export interface Laid {
   starts: number[]; // the line each message begins on
 }
 
-// One line of text cut into lines of at most `width` columns, at a space where
-// there is one, and else inside a word. A line's own indentation (a code
-// block's) goes on to the lines it is cut into, and a list item's ("- ", "* ",
-// "1. ") goes on to under its text, not under its marker. Each character is
-// measured once, its columns added to the row's so far, so a long message
-// costs its length and not its length squared.
-export function wrapLine(line: string, width: number): string[] {
-  const out: string[] = [];
-  const hang = /^ *(?:[-*+]|\d+[.)]) +/.exec(line)?.[0] ?? /^ */.exec(line)![0];
-  const pad = ' '.repeat(Math.min(hang.length, Math.floor(width / 2)));
-  const text = line.trimEnd();
-  // A row is `lead` (nothing on the first, the pad on the rest), then the text from `from`.
-  let lead = '';
-  let from = 0;
-  for (;;) {
-    let used = lead.length; // the pad's spaces, a column each
-    let at = from; // the first character that doesn't fit
-    let space = -1; // the last space that does
-    while (at < text.length) {
-      const code = text.codePointAt(at)!;
-      const size = columnsOf(code);
-      if (used + size > width) break;
-      if (code === 32) space = at;
-      used += size;
-      at += code > 0xffff ? 2 : 1;
-    }
-    if (at === text.length) {
-      out.push(lead + text.slice(from));
-      return out;
-    }
-    // At the end of what fits when a space comes next; else at the last space in it past the line's indentation, or
-    // inside the word, taking one character at least: after the pad, even where it doesn't fit beside it (a wide one at
-    // a width of two), so the row is never the pad alone.
-    const cut = text[at] === ' ' ? at : space > pad.length ? space : at > from ? at : from + (text.codePointAt(from)! > 0xffff ? 2 : 1);
-    out.push((lead + text.slice(from, cut)).trimEnd());
-    const remainder = text.slice(cut).trimStart();
-    if (!remainder) return out;
-    from = text.length - remainder.length;
-    lead = pad;
-  }
-}
-
 // Names on a reaction before the rest are counted, as the page's chips do: "Claude, Codex +2".
 const NAMED = 2;
 
@@ -296,74 +350,60 @@ function reactors(reactions: Reaction[], me: string): string {
   return all.length > NAMED ? `${all.slice(0, NAMED).join(', ')} +${all.length - NAMED}` : all.join(', ');
 }
 
-// The reactions under a message, on one line: "👍 You · 👀 Claude, Codex". The person's own are bold.
-function reactionsLine(reactions: Reaction[] | undefined, me: string, width: number): Part[] | undefined {
+// Secondary words (a time, who it went to, a name on a reaction): the palette's muted, dim where there is no colour.
+export const mutedSgr = (look: Look): string => inkOr('muted', look, DIM);
+
+// The reactions under a message, on one line: "👍 You · 👀 Claude, Codex", after `indent` columns. The names are muted
+// and the person's own bold.
+export function reactionsLine(reactions: Reaction[] | undefined, me: string, width: number, look: Look = PLAIN_LOOK, indent = INDENT): Part[] | undefined {
   const groups = reactionGroups(reactions);
   if (!groups.length) return undefined;
-  const parts: Part[] = [[' '.repeat(INDENT)]];
+  const parts: Part[] = indent ? [[' '.repeat(indent)]] : [];
   groups.forEach(({ emoji, reactions: these }, i) => {
     if (i) parts.push([' · ', DIM]);
-    parts.push([`${emoji} `], [reactors(these, me), these.some((r) => isMe(r.by, me)) ? BOLD : DIM]);
+    parts.push([`${emoji} `], [reactors(these, me), these.some((r) => isMe(r.by, me)) ? BOLD : mutedSgr(look)]);
   });
   return cutParts(parts, width);
 }
 
-// The kinds of card the chat has a place for (core/chatStream.ts).
-type CardKind = NumberedPlace['kind'];
-
-// Where a card a message names opens (T36): its page on the board, as an
-// address after # (core/pages.ts), or none for a number the board hasn't.
-export type CardLink = (kind: CardKind, number: number) => string | undefined;
-
-// The links in a line of text: its web addresses, and the cards it names (#12, T5).
-export function linksIn(text: string, card?: CardLink): FrameLink[] {
-  const addresses = webAddresses(text);
-  if (!card) return addresses;
-  // The kinds of reference the process reads are the board's cards, which the chat has a place for.
-  const refs = findRefs(text, (kind, number) => card(kind as CardKind, number) !== undefined)
-    .filter((ref) => !addresses.some((a) => ref.start < a.to && ref.end > a.from))
-    .map((ref): FrameLink => ({ from: ref.start, to: ref.end, url: card(ref.kind as CardKind, ref.number)! }));
-  return [...addresses, ...refs].sort((a, b) => a.from - b.from);
+// A message's text under who wrote it, wrapped and indented, its Markdown
+// drawn (chatMarkdown.ts bodyRows), a control character as its picture
+// (asSent), a row for each picture a person sent with it, where its file is
+// (`images`: "Image: /…/assets/k2x….png", the path a link that opens it), and
+// the line of its reactions under it, if it has any: the chat's stream draws
+// its items so (homeView.ts). The text takes MEASURE columns at most and
+// stops EDGE short of `width`, however wide the window.
+export interface MessageLook {
+  look?: Look;
+  indent?: number; // the columns before its text: INDENT unless said
+  room?: number; // the columns its text may take, where its place (a bubble) says them rather than `width`
+  onShade?: boolean; // drawn on the shade, as the person's own message may be (chatMarkdown.ts BodyOptions)
+  mark?: Part; // two columns, standing for the first two of the first row's indent: ❯ on a message with no head of its own
 }
 
-// A line of a message wrapped and indented, its links (linksIn) as links: an
-// address cut onto two rows is one on each, going to the whole of it.
-function linkedRows(text: string, room: number, card?: CardLink): Part[][] {
-  const wrapped = wrapLine(text, room);
-  const addresses = linksIn(text, card);
-  if (!addresses.length) return wrapped.map((row) => (row ? [[' '.repeat(INDENT) + row]] : []));
-  let at = 0; // where in the text the row before ended
-  return wrapped.map((row): Part[] => {
-    if (!row) return [];
-    const shown = row.trimStart();
-    const from = text.indexOf(shown, at);
-    at = from + shown.length;
-    const parts: Part[] = [[' '.repeat(INDENT) + row.slice(0, row.length - shown.length)]];
-    let i = from;
-    for (const { from: start, to, url } of addresses) {
-      const a = Math.max(start, from);
-      const b = Math.min(to, at);
-      if (a >= b) continue;
-      if (a > i) parts.push([text.slice(i, a)]);
-      parts.push([text.slice(a, b), undefined, url]);
-      i = b;
+// Where a picture a person sent is, as an address that opens it where Tricot may: its file, on a system that opens one.
+const pictureLink = (file: string): string | undefined => (isAbsolute(file) && !isWindows() ? pathToFileURL(file).href : undefined);
+
+export function messageRows(body: string, reactions: Reaction[] | undefined, width: number, me: string, card?: CardLink, images?: readonly string[], { look = PLAIN_LOOK, indent = INDENT, room: given, onShade = false, mark }: MessageLook = {}): Part[][] {
+  const room = Math.max(1, given ?? Math.min(MEASURE, width - indent - EDGE));
+  const pad = ' '.repeat(indent);
+  let marked = false;
+  // A row after the indent, the first of them after the mark where there is one.
+  const led = (row: Part[]): Part[] => {
+    if (!mark || marked || indent < 2) return pad ? [[pad], ...row] : row;
+    marked = true;
+    return [mark, [pad.slice(2)], ...row];
+  };
+  const rows: Part[][] = bodyRows(body, room, look, card, { onShade }).map((row) => (row.length ? led(row) : []));
+  for (const file of images ?? []) {
+    const link = pictureLink(file);
+    for (const row of wrapLine(`Image: ${safe(file)}`, room)) {
+      const label = row.startsWith('Image: ') ? 'Image: ' : '';
+      const rest = row.slice(label.length);
+      rows.push(led([...(label ? ([[label, mutedSgr(look)]] as Part[]) : []), link ? [rest, undefined, link] : [rest, mutedSgr(look)]]));
     }
-    if (i < at) parts.push([text.slice(i, at)]);
-    return parts;
-  });
-}
-
-// A message's text under who wrote it, wrapped to `width` and indented, a
-// control character as its picture (asSent), a row for each picture a person
-// sent with it, where its file is (`images`: "Image: /…/assets/k2x….png", to
-// open), and the line of its reactions under it, if it has any: the chat's
-// stream draws its items so (chatView.ts).
-export function messageRows(body: string, reactions: Reaction[] | undefined, width: number, me: string, card?: CardLink, images?: readonly string[]): Part[][] {
-  const rows: Part[][] = [];
-  const room = Math.max(1, width - INDENT - 1);
-  for (const text of body.split(/\r\n|\r|\n/)) rows.push(...linkedRows(asSent(text), room, card));
-  for (const file of images ?? []) rows.push(...wrapLine(`Image: ${safe(file)}`, room).map((row): Part[] => [[' '.repeat(INDENT) + row, DIM]]));
-  const reacted = reactionsLine(reactions, me, Math.max(1, width - 1));
+  }
+  const reacted = reactionsLine(reactions, me, Math.max(1, width - EDGE), look, indent);
   if (reacted) rows.push(reacted);
   return rows;
 }
@@ -410,8 +450,8 @@ export interface Compose {
   cursor: number; // an offset into the text
   navigation?: boolean; // the local command palette, without a message to send
   placeholder: string; // said in the line's place while nothing is typed
-  // Who will get it, or why it did not go: the row under the line.
-  status?: { text: string; tone: Tone };
+  // Who will get it, or why it did not go: the row under the line. `strong`: what its words name (the thread, the agent), in the terminal's ink among the muted words.
+  status?: { text: string; tone: Tone; strong?: string[] };
   // What Tab completes to, one of them the next (or the one just written).
   choices?: { label: string; note?: string; description?: string }[];
   at?: number;
@@ -426,13 +466,14 @@ export function column(parts: Part[], width: number): Part[] {
   return [...cut, [' '.repeat(Math.max(0, width - used))]];
 }
 
-function listLines(view: PanelView, width: number, light: boolean): { lines: Part[][]; on: number } {
-  const alert = alertOf(light);
+function listLines(view: PanelView, width: number, look: Look): { lines: Part[][]; on: number } {
+  const alert = alertIn(look);
+  const muted = mutedIn(look);
   const lines: Part[][] = [];
   let on = 0;
   const { groups } = view;
-  const marker = view.keys ? BOLD : DIM;
-  const heading = (text: string, count: number, sgr = BOLD) => lines.push([[` ${text}`, sgr], ...(count ? ([[` · ${count}`, DIM]] as Part[]) : [])]);
+  const marker = view.keys ? brandIn(look) : muted; // the ❯: bold while the panel has the keys, quiet while the line does
+  const heading = (text: string, count: number, sgr = BOLD, counted = muted) => lines.push([[` ${text}`, sgr], ...(count ? ([[` · ${count}`, counted]] as Part[]) : [])]);
   const thread = ({ entry }: Extract<ListItem, { kind: 'thread' }>) => {
     const { thread: t, waiting, unread } = entry;
     const here = t.id === view.at;
@@ -444,7 +485,8 @@ function listLines(view: PanelView, width: number, light: boolean): { lines: Par
     const keepTime = room - columns(when) - 3 >= 8;
     const title = fit(oneLine(shownTitle(t)), Math.max(1, keepTime ? room - columns(when) - 3 : room));
     const gap = keepTime ? width - 5 - columns(lens) - columns(title) - columns(when) - 1 : 0;
-    lines.push([[` ${here ? '❯' : ' '} `, marker], [waiting ? '● ' : unread ? '• ' : '  ', alert], ...(lens ? ([[lens, DIM]] as Part[]) : []), [title, waiting || here ? BOLD : undefined], ...(keepTime ? ([[' '.repeat(gap)], [when, DIM], [' ']] as Part[]) : [])]);
+    // ● waits on the person, • has replies they haven't seen.
+    lines.push([[` ${here ? '❯' : ' '} `, marker], [waiting ? '● ' : unread ? '• ' : '  ', waiting ? alert : ink('fresh', look)], ...(lens ? ([[lens, muted]] as Part[]) : []), [title, waiting || here ? BOLD : undefined], ...(keepTime ? ([[' '.repeat(gap)], [when, muted], [' ']] as Part[]) : [])]);
   };
   // The conversation's row: every quick question and its answer, in the stream, with when it was last said in.
   const conversation = ({ entry }: Extract<ListItem, { kind: 'conversation' }>) => {
@@ -453,7 +495,7 @@ function listLines(view: PanelView, width: number, light: boolean): { lines: Par
     const when = ago(entry.last.at, view.now);
     const title = 'Conversation';
     const gap = Math.max(1, width - 5 - columns(title) - columns(when) - 1);
-    lines.push([[` ${here ? '❯' : ' '} `, marker], [entry.unread ? '• ' : '  ', alert], [title, BOLD], [' '.repeat(gap)], [when, DIM], [' ']]);
+    lines.push([[` ${here ? '❯' : ' '} `, marker], [entry.unread ? '• ' : '  ', ink('fresh', look)], [title, BOLD], [' '.repeat(gap)], [when, muted], [' ']]);
   };
   const work = groups.waiting.length + groups.recent.length + groups.earlier.length;
   const some = work > 0 || Boolean(groups.conversation);
@@ -467,16 +509,16 @@ function listLines(view: PanelView, width: number, light: boolean): { lines: Par
       else {
         const here = view.at === MORE;
         if (here) on = lines.length;
-        lines.push([[` ${here ? '❯' : ' '} `, marker], [`  Show ${item.count} more`, here ? BOLD : DIM]]);
+        lines.push([[` ${here ? '❯' : ' '} `, marker], [`  Show ${item.count} more`, here ? BOLD : muted]]);
       }
     }
   };
   if (groups.conversation) {
     drawn(rows(1));
-    if (!work) lines.push([['    No work sent on yet.', DIM]]);
+    if (!work) lines.push([['    No work sent on yet.', muted]]);
   }
   if (groups.waiting.length) {
-    heading('Waiting on you', groups.waiting.length, `${BOLD};${alert}`);
+    heading('Waiting on you', groups.waiting.length, and(BOLD, ink('alert', look)), alert);
     drawn(rows(groups.waiting.length));
   }
   if (groups.recent.length) {
@@ -495,9 +537,10 @@ function listLines(view: PanelView, width: number, light: boolean): { lines: Par
 export const safe = (text: string): string => asSent(oneLine(text));
 
 // The lenses to pick from: the thread it is for, a row each with its brief, scrolled so the highlighted one shows.
-function lensRows(lens: LensView, width: number, body: number, light: boolean): Part[][] {
-  const head: Part[] = [[' Lens', BOLD], [` · ${fit(oneLine(lens.title), Math.max(1, width - 9))}`, DIM]];
-  if (lens.form) return [head, ...lens.form.lines.flatMap((text) => wrapLine(text, Math.max(1, width - 3))).map((text): Part[] => [[`  ${text}`, DIM]]).slice(0, body)];
+function lensRows(lens: LensView, width: number, body: number, look: Look): Part[][] {
+  const muted = mutedIn(look);
+  const head: Part[] = [[' Lens', BOLD], [` · ${fit(oneLine(lens.title), Math.max(1, width - 9))}`, muted]];
+  if (lens.form) return [head, ...lens.form.lines.flatMap((text) => wrapLine(text, Math.max(1, width - 3))).map((text): Part[] => [[`  ${text}`, muted]]).slice(0, body)];
   const room = Math.max(0, body - (lens.said ? 1 : 0));
   // The briefs line up after the longest name, unless a name is long: then that one pushes its own.
   const named = Math.min(14, Math.max(...lens.rows.map((row) => columns(oneLine(row.name)))));
@@ -505,81 +548,101 @@ function lensRows(lens: LensView, width: number, body: number, light: boolean): 
     const here = i === lens.at;
     const name = oneLine(row.name);
     const gap = ' '.repeat(Math.max(0, named - columns(name)) + 2);
-    const brief = row.brief ? ([[gap], [fit(oneLine(row.brief), Math.max(0, width - 6 - Math.max(named, columns(name)) - 2)), DIM]] as Part[]) : [];
-    return [[` ${here ? '❯' : ' '} `, BOLD], [row.current ? '✓ ' : '  '], [name, here ? BOLD : undefined], ...brief];
+    const brief = row.brief ? ([[gap], [fit(oneLine(row.brief), Math.max(0, width - 6 - Math.max(named, columns(name)) - 2)), muted]] as Part[]) : [];
+    return [[` ${here ? '❯' : ' '} `, brandIn(look)], [row.current ? '✓ ' : '  '], [name, here ? BOLD : undefined], ...brief];
   });
   const first = lines.length <= room ? 0 : Math.min(Math.max(0, lens.at - Math.floor(room / 2)), lines.length - room);
-  const said: Part[][] = lens.said ? [[[` ${safe(lens.said.text)}`, lens.said.tone === 'alert' ? alertOf(light) : DIM]]] : [];
+  const said: Part[][] = lens.said ? [[[` ${safe(lens.said.text)}`, lens.said.tone === 'alert' ? alertIn(look) : muted]]] : [];
   return [head, ...lines.slice(first, first + room), ...said];
 }
 
 // The panel's rows, `height` of them at most, `width` wide: the question
 // about deleting, the lens picker, or the list under its heading, scrolled so
 // the highlighted row shows.
-export function panelRows(view: PanelView, width: number, height: number, light = false): Part[][] {
-  const alert = alertOf(light);
+export function panelRows(view: PanelView, width: number, height: number, look: Look): Part[][] {
+  const alert = alertIn(look);
+  const muted = mutedIn(look);
   const body = Math.max(0, height - 1); // under the heading
   const wrapped = (text: string, sgr: string | undefined): Part[][] => wrapLine(safe(text), Math.max(1, width - 3)).map((line): Part[] => [[`  ${line}`, sgr]]);
   if (view.deletion) {
     const { title, said } = view.deletion;
-    const lines: Part[][] = [[[' Delete thread?', BOLD]], ...wrapLine(safe(title), Math.max(1, width - 3)).slice(0, 2).map((line): Part[] => [[`  ${line}`, DIM]])];
-    lines.push(...(said ? wrapped(said.text, said.tone === 'alert' ? alert : DIM) : wrapped('What it led to stays. You can undo this.', DIM)));
+    const lines: Part[][] = [[[' Delete thread?', BOLD]], ...wrapLine(safe(title), Math.max(1, width - 3)).slice(0, 2).map((line): Part[] => [[`  ${line}`]])];
+    lines.push(...(said ? wrapped(said.text, said.tone === 'alert' ? alert : muted) : wrapped('What it led to stays. You can undo this.', muted)));
     return lines.slice(0, body + 1);
   }
-  if (view.lens) return lensRows(view.lens, width, body, light);
+  if (view.lens) return lensRows(view.lens, width, body, look);
   const waiting = view.groups.waiting.length;
   const head: Part[] = [[' Threads', BOLD], ...(waiting ? ([[` · ${waiting} waiting on you`, alert]] as Part[]) : [])];
-  const said: Part[][] = view.said?.text ? wrapped(view.said.text, view.said.tone === 'alert' ? alert : DIM) : [];
+  const said: Part[][] = view.said?.text ? wrapped(view.said.text, view.said.tone === 'alert' ? alert : muted) : [];
   if (view.status) {
     said.push([[`  ${view.status.text}`, view.status.tone === 'alert' ? alert : undefined]]);
-    if (view.status.hint) said.push([[`  ${view.status.hint}`, DIM]]);
+    if (view.status.hint) said.push([[`  ${view.status.hint}`, muted]]);
     return [head, ...said.slice(0, body)];
   }
-  const { lines, on } = listLines(view, width, light);
+  const { lines, on } = listLines(view, width, look);
   const room = Math.max(0, body - said.length);
   const first = lines.length <= room ? 0 : Math.min(Math.max(0, on - Math.floor(room / 2)), lines.length - room);
   return [head, ...said.slice(0, body), ...lines.slice(first, first + room)];
 }
 
+// The keys row's words: each key in bold and what it does muted, with a faint
+// ` · ` between them (or two spaces, `compact`, where the words are left
+// out). It starts under the band's padding, so it reads as part of the foot
+// and quieter than the stream above it.
+export function keysOf(actions: [key: string, words: string][], look: Look, compact = false): Part[] {
+  const muted = mutedIn(look);
+  return [['  '], ...actions.flatMap(([k, words], i): Part[] => [...(i ? ([[compact ? '  ' : ' · ', DIM]] as Part[]) : []), [k, BOLD], ...(words ? ([[` ${words}`, muted]] as Part[]) : [])])];
+}
+
 // The keys while the panel has them, for lastRow: the list's, the picker's or
 // the question's. `more`: the key for the lens, said last; `compact`: the
 // keys without their words, for a narrow window.
-export function panelKeys(view: PanelView): (more: boolean, compact: boolean) => Part[] {
-  const key = (k: string, words: string): Part[] => [[k, BOLD], ...(words ? [[` ${words}`] as Part] : [])];
-  const sep: Part = [' · '];
+export function panelKeys(view: PanelView, look: Look): (more: boolean, compact: boolean) => Part[] {
+  const sep: Part = [' · ', DIM];
   const thread = view.at !== undefined && view.at !== MORE && view.at !== CONVERSATION;
   return (more, compact) => {
-    if (view.deletion) return [[' '], ...(view.deletion.busy ? [['Deleting the thread…'] as Part] : [...yesNo(view.deletion.yes), sep, ...key('←→', compact ? '' : 'choose'), sep, ...key('Enter', compact ? '' : 'confirm'), sep, ...key('Esc', compact ? '' : 'cancel')])];
-    if (view.lens?.form) return [[' '], ...key('Enter', view.lens.form.enter), sep, ...key('Esc', 'back to the lenses')];
-    if (view.lens) return [[' '], ...key('↑↓', 'pick'), sep, ...key('Enter', view.lens.enter), sep, ...key('Esc', 'cancel')];
+    if (view.deletion) {
+      if (view.deletion.busy) return [['  '], ['Deleting the thread…', mutedIn(look)]];
+      return [['  '], ...yesNo(view.deletion.yes), sep, ...keysOf([['←→', compact ? '' : 'choose'], ['Enter', compact ? '' : 'confirm'], ['Esc', compact ? '' : 'cancel']], look).slice(1)];
+    }
+    if (view.lens?.form) return keysOf([['Enter', view.lens.form.enter], ['Esc', 'back to the lenses']], look);
+    if (view.lens) return keysOf([['↑↓', 'pick'], ['Enter', view.lens.enter], ['Esc', 'cancel']], look);
     const actions: [string, string][] = [['↑↓', compact ? '' : 'pick'], ['Enter', compact ? '' : 'read'], ['n', compact ? '' : 'new']];
     if (thread) actions.push(['x', 'delete']);
     if (view.undo) actions.push(['u', 'undo']);
     actions.push(['Esc', compact ? '' : 'close']);
     if (more && thread) actions.push(['l', 'lens']);
-    return [[' '], ...actions.flatMap(([k, words], i) => [...(i ? [[compact ? '  ' : ' · '] as Part] : []), ...key(k, words)])];
+    return keysOf(actions, look, compact);
   };
 }
 
 // ---- the foot, which the panel and the stream share --------------------------------
 
+// A row of the band starts with this: two columns of padding, the mark (the
+// prompt, the ❯ of the row chosen, an arrow where the list goes on, or a
+// space), and a space. What follows starts four columns in, under what is typed.
+const lead = (mark: string, sgr?: string): Part[] => [['  '], [mark, sgr], [' ']];
+
 // The row of what Tab completes to: each by its label, the one Tab writes next in bold,
 // shifted left so that one is in view.
-function choicesRow(compose: Compose, cols: number): Part[] {
+function choicesRow(compose: Compose, cols: number, look: Look): Part[] {
+  const muted = mutedIn(look);
   const choices = compose.choices ?? [];
-  const cells = choices.map(({ label, note }, i): Part[] => [[safe(label), i === (compose.at ?? 0) ? BOLD : undefined], ...(note ? ([[` ${safe(note)}`, DIM]] as Part[]) : []), ['  ']]);
+  const cells = choices.map(({ label, note }, i): Part[] => [[safe(label), i === (compose.at ?? 0) ? BOLD : undefined], ...(note ? ([[` ${safe(note)}`, muted]] as Part[]) : []), ['  ']]);
   const width = (cell: Part[]) => cell.reduce((sum, [text]) => sum + columns(text), 0);
-  const lead: Part = [' Tab ', DIM];
-  const room = cols - columns(lead[0]) - 2;
+  const head: Part[] = [['  '], ['Tab ', muted]];
+  const room = cols - LEAD - 2;
   let first = 0;
   const at = Math.min(compose.at ?? 0, cells.length - 1);
   while (first < at && cells.slice(first, at + 1).reduce((sum, cell) => sum + width(cell), 0) > room) first++;
-  return [lead, ...(first > 0 ? ([['… ', DIM]] as Part[]) : []), ...cells.slice(first).flat()];
+  return [...head, ...(first > 0 ? ([['… ', muted]] as Part[]) : []), ...cells.slice(first).flat()];
 }
 
 // The / list: a row per choice, its name, then what it does and whose it is,
-// the one Tab writes next marked, scrolled so it is in view.
-function choiceListRows(compose: Compose, room: number, cols: number): Part[][] {
+// the one Tab writes next marked with a bold violet ❯ and a bold name, the
+// others in the terminal's ink, what they do muted, scrolled so it is in view.
+function choiceListRows(compose: Compose, room: number, cols: number, look: Look): Part[][] {
+  const muted = mutedIn(look);
   const choices = compose.choices ?? [];
   const at = Math.min(compose.at ?? 0, choices.length - 1);
   const first = Math.min(Math.max(0, at - room + 1), Math.max(0, choices.length - room));
@@ -590,53 +653,87 @@ function choiceListRows(compose: Compose, room: number, cols: number): Part[][] 
     const here = first + i === at;
     const name = safe(label);
     const more = (i === 0 && first > 0) || (i === shown.length - 1 && first + room < choices.length);
-    const lead: Part = [` ${here ? '❯' : more ? (i === 0 ? '↑' : '↓') : ' '} `, here ? BOLD : DIM];
     const words = [description?.trim() ? safe(description) : '', note ? safe(note) : ''].filter(Boolean).join(' · ');
     const gap = ' '.repeat(Math.max(0, named - columns(name)) + 2);
-    return cutParts([lead, [name, here ? BOLD : undefined], ...(words ? ([[gap], [words, DIM]] as Part[]) : [])], Math.max(1, cols - 1));
+    return cutParts([...lead(here ? '❯' : more ? (i === 0 ? '↑' : '↓') : ' ', here ? brandIn(look) : muted), [name, here ? BOLD : undefined], ...(words ? ([[gap], [words, muted]] as Part[]) : [])], Math.max(1, cols - 1));
   });
 }
 
-// The line itself: a prompt, then what is typed wrapped onto `count` rows at
-// most, those around the cursor (or what to type, on one), and where the
-// cursor stands among them: its column and row.
-function lineRows(compose: Compose, cols: number, count: number): { rows: Part[][]; x: number; y: number } {
-  const prompt: Part = [' › ', BOLD];
-  const lead = columns(prompt[0]);
+const ITALIC = '3';
+
+// The line itself: a prompt (a bold violet ›), then what is typed, in the
+// terminal's ink, wrapped onto `count` rows at most, those around the cursor,
+// or, while nothing is typed, what to type on one, in muted italics; and where
+// the cursor stands among them: its column and row. A row the text goes on
+// from or to has a muted arrow where the prompt is.
+function lineRows(compose: Compose, cols: number, count: number, look: Look): { rows: Part[][]; x: number; y: number } {
   const room = inputWidth(cols);
-  if (!compose.text) return { rows: [[prompt, [fit(safe(compose.placeholder), room), DIM]]], x: lead, y: 0 };
+  const prompt = lead('›', brandIn(look));
+  if (!compose.text) return { rows: [[...prompt, [fit(safe(compose.placeholder), room), and(ITALIC, mutedIn(look))]]], x: LEAD, y: 0 };
   const layout = inputLayout(compose.text, room);
   const here = cursorRow(layout, compose.cursor);
   const first = Math.min(Math.max(0, here - count + 1), Math.max(0, layout.length - count));
   const rows = layout.slice(first, first + count).map(({ start, end }, i): Part[] => {
     const words = asSent(compose.text.slice(start, end));
     const more = (i === 0 && first > 0) || (i === count - 1 && first + count < layout.length);
-    return [i === 0 && first === 0 ? prompt : [more ? (i === 0 ? ' ↑ ' : ' ↓ ') : '   ', DIM], [fit(words, room)]];
+    return [...(i === 0 && first === 0 ? prompt : lead(more ? (i === 0 ? '↑' : '↓') : ' ', mutedIn(look))), [fit(words, room)]];
   });
-  return { rows, x: lead + columns(asSent(compose.text.slice(layout[here].start, compose.cursor))), y: here - first };
+  return { rows, x: LEAD + columns(asSent(compose.text.slice(layout[here].start, compose.cursor))), y: here - first };
 }
 
-// The band the line to type on sits on, from the 256 colours: a shade off the
-// terminal's background, light or dark, and not the strip's, so the two don't
-// read as one.
-export const bandOf = (light: boolean) => (light ? '48;5;253' : '48;5;237');
+// The row under the line: its words muted, with what they name (`strong`: the
+// thread, the agent) in the terminal's ink, or, for what refuses, all of it in
+// the alert colour. It starts under what is typed.
+function statusRow(status: NonNullable<Compose['status']>, look: Look): Part[] {
+  const text = safe(status.text);
+  if (status.tone === 'alert') return [['    '], [text, alertIn(look)]];
+  const muted = mutedIn(look);
+  const parts: Part[] = [['    ']];
+  let from = 0;
+  for (const name of (status.strong ?? []).map(safe)) {
+    const at = name ? text.indexOf(name, from) : -1;
+    if (at < 0) continue;
+    if (at > from) parts.push([text.slice(from, at), muted]);
+    parts.push([name]);
+    from = at + name.length;
+  }
+  if (from < text.length) parts.push([text.slice(from), muted]);
+  return parts;
+}
 
 // The rows the line to type on takes at the foot (`foot`, composeFoot's),
-// drawn on its band across the window: what Tab completes to above it, the
-// line, and who will get it under it. `cursor` is where it stands: its
+// drawn on its band across the window: the shade the terminal's background
+// is a step off (palette.ts), with a row of it over the first row and under
+// the last where the window has room (foot.space). On the band: what Tab
+// completes to, the line, and who will get it. The row of who is working, on
+// the terminal's own background, is above the band with a blank row after it,
+// and a blank row ends the foot. `cursor` is where the cursor stands: its
 // column, and the line's row among these.
-export function composeRows(compose: Compose, foot: Foot, cols: number, light = false, now = 0): { rows: Part[][]; cursor: { x: number; y: number } } {
-  const alert = alertOf(light);
+export function composeRows(compose: Compose, foot: Foot, cols: number, look: Look, now = 0): { rows: Part[][]; cursor: { x: number; y: number } } {
   const rows: Part[][] = [];
-  if (foot.candidates && listsRows(compose.choices ?? [])) rows.push(...choiceListRows(compose, foot.candidates, cols));
-  else if (foot.candidates) rows.push(choicesRow(compose, cols));
-  const typing = lineRows(compose, cols, foot.input);
-  const cursor = { x: Math.min(cols - 1, typing.x), y: rows.length + typing.y + Number(foot.working) };
-  rows.push(...typing.rows);
-  if (foot.status && compose.status) rows.push([[` ${safe(compose.status.text)}`, compose.status.tone === 'alert' ? alert : DIM]]);
-  else if (foot.status) rows.push([]);
-  const busy: Part[][] = foot.working ? [workingRow(compose.working ?? [], cols, now)] : [];
-  return { rows: [...busy, ...rows.map((row) => onBand(row, bandOf(light), cols))], cursor };
+  const band = (row: Part[]) => onBand(row, shade(look), cols);
+  if (foot.working) {
+    rows.push(workingRow(compose.working ?? [], cols, now, look));
+    if (foot.space.worked) rows.push([]);
+  }
+  if (foot.space.pad) rows.push(band([]));
+  if (foot.candidates && listsRows(compose.choices ?? [])) rows.push(...choiceListRows(compose, foot.candidates, cols, look).map(band));
+  else if (foot.candidates) rows.push(band(choicesRow(compose, cols, look)));
+  const typing = lineRows(compose, cols, foot.input, look);
+  const cursor = { x: Math.min(cols - 1, typing.x), y: rows.length + typing.y };
+  rows.push(...typing.rows.map(band));
+  if (foot.status) rows.push(band(compose.status ? statusRow(compose.status, look) : []));
+  if (foot.space.pad) rows.push(band([]));
+  if (foot.space.keys) rows.push([]);
+  return { rows, cursor };
+}
+
+// What waits on the person elsewhere, as one row's end: the count in bold,
+// the words in the alert colour (plain, where the terminal draws no colour).
+export function noticeParts(notice: string, look: Look): Part[] {
+  const alert = ink('alert', look);
+  const count = /^\d+/.exec(notice)?.[0] ?? '';
+  return [...(count ? ([[count, and(BOLD, alert)]] as Part[]) : []), [notice.slice(count.length), alert]];
 }
 
 // The last row: the keys, and what waits on the person elsewhere at its right.
@@ -644,16 +741,15 @@ export function composeRows(compose: Compose, foot: Foot, cols: number, light = 
 // words or compact: the lens goes first, then the words, as the width needs.
 // In a window too short for the row under the line, what is wrong takes the
 // keys' place.
-export function lastRow(keysRow: (lens: boolean, compact: boolean) => Part[], compose: Compose | undefined, foot: Foot | undefined, notice: string | undefined, cols: number, light = false): Part[] {
-  const alert = alertOf(light);
-  if (compose?.status?.tone === 'alert' && foot && !foot.status) return [[` ${safe(compose.status.text)}`, alert]];
-  const noticeParts: Part[] = notice ? [[notice, alert], [' ']] : [];
+export function lastRow(keysRow: (lens: boolean, compact: boolean) => Part[], compose: Compose | undefined, foot: Foot | undefined, notice: string | undefined, cols: number, look: Look): Part[] {
+  if (compose?.status?.tone === 'alert' && foot && !foot.status) return [['  '], [safe(compose.status.text), alertIn(look)]];
+  const noticed: Part[] = notice ? [...noticeParts(notice, look), [' ']] : [];
   const used = (parts: Part[]) => parts.reduce((sum, [text]) => sum + columns(text), 0);
   const full = keysRow(true, false);
-  const noticeWidth = noticeParts.length ? 3 + used(noticeParts) : 0;
+  const noticeWidth = noticed.length ? 3 + used(noticed) : 0;
   let keys = used(full) + noticeWidth > cols ? keysRow(false, false) : full; // the lens hint is the first to go
   if (used(keys) + noticeWidth > cols) keys = keysRow(false, true);
-  return noticeParts.length && used(keys) + 3 + used(noticeParts) <= cols ? [...keys, [' '.repeat(cols - used(keys) - used(noticeParts))], ...noticeParts] : keys;
+  return noticed.length && used(keys) + 3 + used(noticed) <= cols ? [...keys, [' '.repeat(cols - used(keys) - used(noticed))], ...noticed] : keys;
 }
 
 // Rows drawn as a frame `rows` tall: a window too short for them all loses

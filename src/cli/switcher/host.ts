@@ -335,7 +335,7 @@ export function startHost(options: HostOptions): Host {
     const at = now();
     const entries: StripEntry[] = agents.map((agent) => ({ name: agent.name, ended: agent.state === 'ended', number: String(agent.index + 1), ...(agent.runsOn && agent.state !== 'ended' && { runsOn: agent.runsOn }), ...agentWords({ ...agent, wake: wakes.view(agent.name) }, live, at) }));
     if (setup) entries.unshift({ name: 'Tricot', ended: false, number: '', words: '', tone: 'normal' });
-    return renderStrip(entries, setup ? visible + 1 : visible, size.cols, hint(), light);
+    return renderStrip(entries, setup ? visible + 1 : visible, size.cols, hint(), light, colourDrawn);
   }
 
   function frame(): void {

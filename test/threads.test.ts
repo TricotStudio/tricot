@@ -41,9 +41,13 @@ import { Store } from '../src/core/store';
 import { liveAgents, liveState, liveWords, reachedByAny } from '../src/core/liveAgents';
 import { answeredWords, askedWhileWaiting, homeRelays, homeRows, homeSaid, ownedThreads, relayStack, relayWords, repliable, threadTone, verdictWords, type Relay } from '../src/core/homeConversation';
 import { choosable, homeStream } from '../src/cli/switcher/homeStream';
-import { homeLines, REVIEW_HINT, type Colours } from '../src/cli/switcher/homeView';
+import { bodyRows } from '../src/cli/switcher/chatMarkdown';
+import { carriesOn, homeLines, REVIEW_HINT, rhythm, type Colours, type Look } from '../src/cli/switcher/homeView';
+import { ink } from '../src/cli/switcher/palette';
+import type { Part } from '../src/cli/switcher/tabView';
 import { AgentScreen } from '../src/cli/switcher/screen';
 import { ThreadsTab } from '../src/cli/switcher/threadsTab';
+import { spacingFor } from '../src/cli/switcher/threadsView';
 import { boardKey, type Actor, type Board, type BoardEvent, type Thread, type ThreadMessage } from '../src/core/types';
 import { askableCards } from './madeUpAsked';
 import { removeScratch, WINDOWS } from './platform';
@@ -2102,11 +2106,34 @@ describe("Home's conversation", () => {
       assert.ok(!wide.some((row) => row.includes('Sent to "')), "the coordinator's word is the card, not a message");
       assert.ok(wide.some((row) => row.includes('to Sign-in on mobile, the latest')), 'what is typed answers the question, in its thread');
       assert.match(drawn(50).find((row) => row.includes('↳')) ?? '', /^ ├╴ /, 'a narrow window keeps a column of marks');
+      // The keys scroll through the rows as drawn: in a short window the feed's spare rows are dropped from what shows,
+      // and from what ↓ counts, alike. Every ↓ moves the view until the latest shows again.
+      const shortView = () => tab.render(100, 16, false).plain.join('\n');
+      shortView();
+      for (let n = 0; n < 3; n++) tab.key({ kind: 'pageup' });
+      let view = shortView();
+      assert.match(view, /newer below/, 'scrolled up');
+      const stuck: number[] = [];
+      for (let n = 1; n <= 60 && /newer below/.test(view); n++) {
+        tab.key({ kind: 'down' });
+        const next = shortView();
+        if (next === view) stuck.push(n);
+        view = next;
+      }
+      assert.deepEqual([stuck, /newer below/.test(view)], [[], false], 'each ↓ moves the view, to the latest');
+      // The foot is spaced: the prompt two columns in, a blank row over the keys; a short window keeps the line before any spacing.
+      assert.ok(wide.some((row) => row.startsWith('  › ')), 'the line starts two columns in');
+      assert.equal(wide[wide.findIndex((row) => row.startsWith('  Enter ')) - 1], '', 'a blank row between the band and the keys');
+      const short = tab.render(100, 9, false).plain.map((row) => row.trimEnd());
+      assert.ok(short.some((row) => row.startsWith('  › ')) && short.some((row) => row.startsWith('  Enter ')), 'a short window keeps the line and the keys');
+      assert.equal(short[short.findIndex((row) => row.startsWith('  Enter ')) - 1].trim() === '', false, 'and loses the blank row before the keys');
+      assert.deepEqual([0, 1, 2, 4, 5].map((spare) => Object.values(spacingFor(spare, true)).filter(Boolean).length), [0, 1, 2, 3, 4], 'the spacing goes in order: over the stream, over the band, its padding, over the keys');
+      assert.deepEqual(spacingFor(3, false), { above: true, worked: false, pad: true, keys: false }, 'with no working row there is no blank for it');
       assert.match(drawn(100, 'none').find((row) => row.includes('-> Sign-in on mobile')) ?? '', /^ \+-\. /, 'and no colour, plain characters');
       // Tab chooses the latest (the question), then each one before (the coordinator's answer, the card under the ask);
       // Enter opens the card's thread, as the panel picks one.
       for (let n = 0; n < 3; n++) tab.key({ kind: 'tab' });
-      assert.match(drawn(100).find((row) => row.includes('↳')) ?? '', /❯ {3}↳ Sign-in on mobile/);
+      assert.match(drawn(100).find((row) => row.includes('↳')) ?? '', /❯ +↳ Sign-in on mobile/);
       tab.key({ kind: 'enter' });
       assert.equal(drawn(100)[0], '  Only Sign-in on mobile · Esc for everything');
       assert.ok(drawn(100).some((row) => row === `    Image: /data/assets/${shot}`), 'and under the ask the coordinator sent on, in its thread');
@@ -2128,9 +2155,19 @@ describe("Home's conversation", () => {
         const item = stream(Date.now()).items.find((i) => i.home?.kind === 'relay' && i.home.relay.kind === 'review')!;
         return homeLines(item, { width: 100, me: 'Sam', sending: false, selected: false, look: { colours: 'none', light: false } }).map((parts) => parts.map(([text]) => text).join('').trimEnd());
       };
+      // The feed's rhythm (homeView.ts rhythm): a blank row parts the items, but not a card from the ask it was sent on with,
+      // and the messages of one author within five minutes, in one conversation, are one turn, the later with no head.
+      const items = stream(Date.now()).items;
+      const under = items.findIndex((i) => i.home?.kind === 'sent');
+      assert.deepEqual([rhythm(items[under - 1], items[under], items[under + 1], true).gap, rhythm(items[under], items[under + 1], items[under + 2], true).gap, rhythm(items[under], items[under + 1], items[under + 2], false).gap], [false, true, false], 'a blank row before each item, but the card under its ask, and none where the window has no room');
+      const [first] = items;
+      const again = (minutes: number) => ({ ...first, key: 'again', before: undefined, home: { kind: 'said' as const, inWork: false }, at: new Date(Date.parse(first.at) + minutes * 60_000).toISOString() });
+      assert.deepEqual([carriesOn(first, again(1)), carriesOn(first, again(6)), carriesOn(items[1], again(1))], [true, false, false], 'one turn within five minutes of the same author, not after, nor of another');
+      assert.deepEqual([carriesOn(first, again(1), new Set(['again'])), rhythm(first, again(1), undefined, true, false, new Set(['again'])).follows], [false, false], 'a message still on its way carries on no turn: its head is where "sending…" shows');
+      assert.deepEqual([rhythm(first, again(1), undefined, true).gap, rhythm(first, again(1), undefined, true, true).gap, rhythm(first, again(1), undefined, false, true).gap], [false, true, false], 'a later message of a turn has no blank row before it, but a bubble does, so two of different widths do not touch, and none where the window has no room');
       const lines = reviewLines();
       assert.match(lines[0], /Sign-in on mobile · Waits for your review · /, 'the terminal says the work waits for review');
-      assert.ok(lines.includes(`    ${REVIEW_HINT}`), 'and where to give the verdict, as a reply there is a plain one');
+      assert.ok(lines.includes(`  | ${REVIEW_HINT}`), 'and where to give the verdict, as a reply there is a plain one, under a bar as the rest of the card is');
       await tick();
       store.postToThread(work.id, 'Does it hold on Android?', sam);
       assert.deepEqual([store.getThread(work.id).thread.status, reviews()[0].needsYou], ['in-review', true], 'a plain reply leaves it waiting for review');
@@ -2142,7 +2179,7 @@ describe("Home's conversation", () => {
       const [sentBack] = reviews();
       assert.deepEqual([sentBack.key, sentBack.needsYou, sentBack.tone, relayWords(sentBack), verdictWords(sentBack, 'Sam')], [summary.id, false, 'working', 'Sent back', 'You sent it back: “The keyboard still covers it on Android.”']);
       assert.deepEqual(launchesOn(store.getBoard(board.id), () => false).map((l) => l.thread), [work.id], 'back at work, its owner is started again if it is gone');
-      assert.match(reviewLines().at(-1)!, /^ {4}You sent it back: “The keyboard still covers it on Android\.”$/);
+      assert.match(reviewLines().at(-1)!, /^ {2}\| You sent it back: “The keyboard still covers it on Android\.”$/);
       await tick();
       store.setThreadStatus(work.id, 'in-review', owner, 'Fixed on Android too.');
       await tick();
@@ -2156,6 +2193,59 @@ describe("Home's conversation", () => {
       );
       assert.deepEqual(relayStack(settled).answered.map((r) => r.kind), ['review', 'review', 'question'], 'answered, a review is among what was answered');
       assert.throws(() => store.reviewThread(work.id, 'approve', sam), /isn't waiting for a review: its work is done/);
+
+      // An agent's message is drawn as the Markdown it is (cli/switcher/chatMarkdown.ts), never with its markers: a list
+      // hangs under its text, code sits behind a bar, a span that wraps keeps its look, and a link cut onto two rows is a
+      // link on each, to the whole of it. Where the terminal draws no colour, it sends none.
+      const address = 'https://example.org/a/very/long/path/that/wraps/onto/rows';
+      const markdown = [
+        '## Plan',
+        '',
+        'Use **bold**, *italic* and `code`; snake_case and 2 * 3 stay as written.',
+        '- first item, long enough that it has to wrap onto a second row',
+        '  - nested',
+        '1. numbered',
+        '```ts',
+        'const answer = compute(a, b, c, d);',
+        '```',
+        '> quoted',
+        'A **bold phrase long enough that it needs a second row to finish itself**.',
+        `See [the docs](https://example.com/docs/guide) and ${address}.`,
+      ].join('\n');
+      await tick();
+      store.postToThread(quick.id, markdown, router);
+      const message = stream(Date.now()).items.find((i) => i.body === markdown)!;
+      const drawnAs = (look: Look) => homeLines(message, { width: 44, me: 'Sam', sending: false, selected: false, look }).slice(1);
+      const colour: Look = { colours: '256', light: false };
+      const text = (placed: Part[][]) => placed.map((parts) => parts.map(([t]) => t).join(''));
+      const placed = drawnAs(colour);
+      const plain = text(placed);
+      assert.ok(!plain.some((row) => /\*\*|`|^\s*##|\]\(/.test(row)), 'no marker is on screen');
+      assert.ok(plain.some((row) => row.includes('snake_case')) && plain.some((row) => row.includes('2 * 3 stay')), 'a word with an underscore and a lone * are as written');
+      const at = (start: string) => plain.findIndex((row) => row.trimStart().startsWith(start));
+      const indentOf = (row: string) => row.length - row.trimStart().length;
+      const item = at('• first item');
+      assert.deepEqual([indentOf(plain[item + 1]), plain[item + 1].trimStart().startsWith('•')], [indentOf(plain[item]) + 2, false], 'the rest of an item hangs under its text');
+      assert.equal(indentOf(plain[at('• nested')]), indentOf(plain[item]) + 2, 'a nested item keeps its indent');
+      assert.ok(at('1. numbered') > item, 'a number stays');
+      const code = placed[at('│ const answer')];
+      assert.deepEqual([code[1][0], code[1][1]], ['│ ', ink('rule', colour)], 'a code row is a bar in the rule colour');
+      assert.equal(code[2][1], undefined, 'and the code in ink');
+      assert.ok(plain.every((row) => !row.includes('```')), 'the fence is gone');
+      const italic = placed.flat().find(([t]) => t === 'italic')!;
+      assert.equal(italic[1], '3', 'italic is italic');
+      const bold = placed.filter((parts) => parts.some(([t, sgr]) => sgr === '1' && /needs|second|finish|itself|bold phrase/.test(t)));
+      assert.ok(bold.length >= 2, 'a bold span that wraps is bold on each row');
+      const linked = placed.map((parts) => parts.filter(([, , url]) => url === address).map(([t]) => t).join(''));
+      assert.ok(linked.filter(Boolean).length >= 2 && linked.join('') === address, 'an address cut onto two rows is a link on each, to the whole of it');
+      assert.ok(placed.flat().some(([t, , url]) => t === 'the docs' && url === 'https://example.com/docs/guide'), '[text](url) shows its text as a link');
+      assert.ok(!placed.flat().some(([t]) => t.includes('[') || t.includes('](')), 'and not its brackets');
+      const none = drawnAs({ colours: 'none', light: false });
+      assert.ok(!none.flat().some(([, sgr]) => /(^|;)[34]8;/.test(sgr ?? '')), 'with no colour, none is sent');
+      assert.ok(text(none).some((row) => row.includes('`code`')) && text(none).some((row) => row.trimStart().startsWith('| const answer')), 'and code keeps its backticks, a bar its plain character');
+      const shaded = bodyRows('A `code` span and **bold**.', 40, colour, undefined, { onShade: true }).flat();
+      assert.ok(!shaded.some(([, sgr]) => /(^|;)48;/.test(sgr ?? '')) && shaded.some(([t, sgr]) => t === 'code' && sgr === '1'), 'on the shade, code is bold and takes no background');
+      for (const room of [1, 3, 7]) assert.doesNotThrow(() => bodyRows('> > > quoted\n  > an indented quote\n    indented text\n    ```\n    code\n    ```', room, colour), `a stream ${room} columns wide, whose quote's bars are wider than it, draws and does not throw`);
     } finally {
       removeScratch(dir);
     }
@@ -2222,7 +2312,7 @@ describe("Home's conversation", () => {
         [newer.id, false, 'At work', 'You answered: “Ship it behind a flag.”', false],
         'a person writing in the thread after it answers it: it folds, its thread at work still',
       );
-      assert.deepEqual(lines(100).slice(1), ['    You answered: “Ship it behind a flag.”'], 'and the terminal folds it as an answered question');
+      assert.deepEqual(lines(100).slice(1), ['  | You answered: “Ship it behind a flag.”'], 'and the terminal folds it as an answered question');
 
       // One the loop guard holds leaves the work waiting on Sam, and is relayed as its question until he writes.
       for (const [body, by, said] of [['Which flag?', owner, 'ask'], ['search_tags.', router, 'steer'], ['It is in.', owner, 'tell'], ['Try it on staff.', router, 'steer']] as const) await mark(body, by, said);
@@ -2357,7 +2447,7 @@ describe("Home's conversation", () => {
       assert.ok(choosable(item, 'Sam'), 'Tab chooses it, to answer on its pin');
       const drawn = homeLines(item, { width: 100, me: 'Sam', sending: false, selected: false, look: { colours: 'none', light: false } }).map((parts) => parts.map(([text]) => text).join('').trimEnd());
       assert.match(drawn[0], /^ {2}app\.css in Files · Claude replied · .+$/);
-      assert.deepEqual(drawn.slice(1), ['    Darker in both themes, or only in light?']);
+      assert.deepEqual(drawn.slice(1), ['  | Darker in both themes, or only in light?']);
     } finally {
       pairs.stop();
       removeScratch(dir);

@@ -27,7 +27,7 @@ import { conversationOf } from './chatView';
 import { answersLatest, choosable, type StreamItem } from './homeStream';
 import { columns, fit } from './strip';
 import type { CommentOn } from './threadsSend';
-import { safe } from './threadsView';
+import { LEAD, safe } from './threadsView';
 
 export type CardPlace = NumberedPlace | BoardPlace;
 
@@ -144,17 +144,23 @@ function placeLabel(place: ChatPlace): { head: string; title: string; part?: str
 
 // "to T19 Stopped agents leave the strip, the latest · Claude hears it", cut
 // to `cols`: the part pinned first, then the title. `how`: ", the latest",
-// ", the one chosen", or nothing.
-export function aimRow(place: ChatPlace, how: string, who: string, cols: number): string {
+// ", the one chosen", or nothing. The row is drawn under what is typed, with a
+// margin each side (threadsView.ts LEAD).
+export const aimRow = (place: ChatPlace, how: string, who: string, cols: number): string => aimParts(place, how, who, cols).text;
+
+// The same with the title as the row says it, cut or not, which the row sets in
+// ink among its muted words (threadsView.ts statusRow).
+export function aimParts(place: ChatPlace, how: string, who: string, cols: number): { text: string; title: string } {
   const { head, title, part } = placeLabel(place);
   const rest = `${how} · ${who}`;
-  const room = cols - 2 - columns(`to ${head}`) - columns(rest);
+  const room = cols - LEAD - 2 - columns(`to ${head}`) - columns(rest);
   let about = part ? `${ABOUT}${part}` : '';
   if (columns(title) + columns(about) > room) {
     const left = room - columns(title) - columns(ABOUT);
     about = part && left >= Math.min(PART_LEAST, columns(part)) ? `${ABOUT}${fit(part, left)}` : '';
   }
-  return `to ${head}${fit(title, Math.max(8, room - columns(about)))}${about}${rest}`;
+  const shown = fit(title, Math.max(8, room - columns(about)));
+  return { text: `to ${head}${shown}${about}${rest}`, title: shown };
 }
 
 // ---- sending there --------------------------------------------------------------------

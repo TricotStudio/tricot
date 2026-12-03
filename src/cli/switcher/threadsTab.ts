@@ -130,7 +130,7 @@
 import { cardOf } from '../../core/cards';
 import { isNumbered, threadChat, type ChatItem, type ChatPlace } from '../../core/chatStream';
 import { cardsLastKindFirst } from '../../core/conversationCards';
-import { replyPlaceholder, type Where } from '../../core/delivery';
+import { replyingTo, type Where } from '../../core/delivery';
 import { samePerson } from '../../core/format';
 import { ownName, seenBy, type CardRelay, type Visit } from '../../core/homeConversation';
 import { agentStateWords, boardAgents, boardPeople, findMentions, readTagTyping, readTyping } from '../../core/mentions';
@@ -143,19 +143,19 @@ import { lensChoice, presetLens, shownTitle } from '../../core/threads';
 import type { Board, Thread, ThreadLens, ThreadMessage } from '../../core/types';
 import { agentsOf, coordinatorOf, whoAnswers } from '../../core/whoAnswers';
 import { ago, type TabFrame } from './tabView';
-import { aimRow, answerable, latestFrom, named, placeChoices, reactOn, replyOn, threadPlace, withComment, type CardPlace } from './chatAim';
+import { aimParts, answerable, latestFrom, named, placeChoices, reactOn, replyOn, threadPlace, withComment, type CardPlace } from './chatAim';
 import { homeStream, opens, reactable, type HomeStream, type StreamItem } from './homeStream';
 import { homeYarn, yarnWidth, type Colours, type HomeYarn, type Look } from './homeView';
 import { ChatLayout, chatGeometry, compareAt, conversationOf, renderChat, type CardLinks, type ChatFrame, type ChatLines, type ChatTop } from './chatView';
-import type { BoardLive, Tone, Working } from './strip';
+import type { BoardLive, Working } from './strip';
 import type { TabKey } from './tabKeys';
 import { agentOf, choiceLabel, choiceNote, colonAfterName, completionAt, tabbed, type Choice, type Cycle, type Places, type Roster } from './threadsComplete';
 import { OWN_STEPS, lensPicked, lensRows } from './threadsLens';
 import { Line, editLine } from './threadsLine';
 import type { ThreadsRead } from './threadsRead';
 import type { ChatCard, CommentSent, ThreadSent, ThreadsSend } from './threadsSend';
-import { choiceRows, composeFoot, CONVERSATION, cursorAcross, inputRows, inputWidth, itemId, listItems, panelGeometry, safe, type Compose, type LensRow, type LensView, type ListItem, type PanelView } from './threadsView';
-import { hearsIt, heardBy } from './threadsWho';
+import { choiceRows, composeFoot, CONVERSATION, cursorAcross, inputRows, inputWidth, itemId, listItems, panelGeometry, safe, type Compose, type Foot, type LensRow, type LensView, type ListItem, type PanelView } from './threadsView';
+import { hearsIt, heardBy, type Said } from './threadsWho';
 import { TAB_COMMAND_LIST, tabCommand, tabCommandWords, type TabCommand } from './tabCommands';
 
 // What the threads need of the board: who is asking, the board, read, what
@@ -648,9 +648,10 @@ export class ThreadsTab {
 
   // The stream's lines as drawn, at `width`: laid out as the keys ask for
   // them, from the layout the frames draw from, which keeps them for the next.
-  private laid(items: StreamItem[], width: number, sending: ReadonlySet<string>): ChatLines {
+  // `body` is the stream's rows (streamShape), as the frame draws it, so what the keys scroll through is what shows.
+  private laid(items: StreamItem[], width: number, body: number, sending: ReadonlySet<string>): ChatLines {
     const beside = yarnWidth(this.yarn(items), width).width; // the yarn's columns, at the stream's left
-    return this.layout.lines(items, width - beside, this.host.access?.me ?? '', this.host.now(), sending, this.chosen, this.cards(), this.look);
+    return this.layout.lines(items, width - beside, this.host.access?.me ?? '', this.host.now(), sending, this.chosen, this.cards(), this.look, body);
   }
 
   // The cards a message can name, each to its page on the board (T36), as the board was read.
@@ -676,7 +677,7 @@ export class ThreadsTab {
   private streamShape(): { width: number; body: number } {
     const { cols, rows } = this.size;
     const side = panelGeometry(cols);
-    return chatGeometry(cols, rows, this.footRows(), { beside: side.wide && this.panelShows() ? side.width : 0, only: this.pickedThread() !== undefined });
+    return chatGeometry(cols, rows, this.foot(), { beside: side.wide && this.panelShows() ? side.width : 0, only: this.pickedThread() !== undefined });
   }
 
   // A thread whose latest message the stream shows to its end is seen: in Home's conversation, a thread of the
@@ -829,7 +830,7 @@ export class ThreadsTab {
             : aim
               ? this.aimWords(aim, draft, names, Boolean(listed?.choices.some((c) => c.kind === 'place')))
               : { text: 'Navigate in Tricot; no message is sent.', tone: 'normal' as const };
-    const placeholder = key === NAVIGATION ? `Choose ${TAB_COMMAND_LIST}` : aim?.kind === 'place' ? this.replyTo(aim) : this.askWords();
+    const placeholder = key === NAVIGATION ? `Run ${TAB_COMMAND_LIST}…` : aim?.kind === 'place' ? this.replyTo(aim) : this.askWords();
     const working = this.host.working?.() ?? [];
     return {
       text: draft.line.text,
@@ -949,7 +950,7 @@ export class ThreadsTab {
   // thread picked is where it goes unless said otherwise, so the row doesn't
   // call it the latest. `listed`: Tab has places to choose from for what is
   // typed after a >.
-  private aimWords(aim: Aim, draft: Draft, names: string[], listed: boolean): { text: string; tone: Tone } {
+  private aimWords(aim: Aim, draft: Draft, names: string[], listed: boolean): Said {
     const board = this.board!;
     // The board's agents, and which each is, for what a tag on one asks (threadsWho.ts).
     const agents = this.roster().agents;
@@ -964,21 +965,30 @@ export class ThreadsTab {
     const atLatest = !this.pickedThread() && (aim.how === 'latest' || (aim.how === 'held' && latest !== undefined && conversationOf(latest.place) === conversationOf(aim.place)));
     const how = atLatest ? ', the latest' : aim.how === 'chosen' ? ', the one chosen' : '';
     const where = this.whereOf(aim.place);
-    const heard = where ? hearsIt(where, { ...input, text: aim.text }) : { text: 'it is no longer on the board', tone: 'alert' as const };
-    return { text: aimRow(aim.place, how, heard.text, this.size.cols), tone: heard.tone };
+    const heard: Said = where ? hearsIt(where, { ...input, text: aim.text }) : { text: 'it is no longer on the board', tone: 'alert' };
+    const row = aimParts(aim.place, how, heard.text, this.size.cols);
+    return { text: row.text, tone: heard.tone, strong: [row.title, ...(heard.strong ?? [])] };
   }
 
-  // What the empty line says it is for: a reply to whoever wrote the message
-  // it answers, or the latest from someone else in the thread picked, else
-  // to the agent the thread is for (core/delivery.ts replyPlaceholder).
+  // What the empty line says it is for, in the words of Home's bar on the page
+  // (web/threads/timeline.tsx): an answer to the agent that asks in a relay, a
+  // reply to the one it tells in a thread, "in this thread" where the line
+  // under it says which; a reply to whoever wrote a plain message it answers;
+  // in a thread picked, to the agent it is for (core/delivery.ts replyingTo).
   private replyTo(aim: Extract<Aim, { kind: 'place' }>): string {
     const to = aim.how === 'chosen' ? this.chosenItem() : aim.how === 'latest' || aim.how === 'picked' ? this.latestOther() : undefined;
-    if (to?.home?.kind === 'sent' || (to?.home?.kind === 'relay' && to.home.relay.kind !== 'question')) return `Reply in ${safe(to.place.kind === 'thread' ? to.place.title : to.home.kind === 'relay' ? to.home.relay.title : '')}…`;
-    if (to?.home?.kind === 'relay') return `Answer ${safe(ownName(to.author.name))}…`;
+    if (to?.home?.kind === 'sent') return 'Reply in this thread…';
+    if (to?.home?.kind === 'relay') {
+      // A relay with no author (a blocked card's has no `by`) has no one to name: the thread it is in is.
+      if (!to.author.name) return `Reply in ${safe(to.place.kind === 'thread' ? to.place.title : to.home.relay.title)}…`;
+      return `${to.home.relay.kind === 'question' ? 'Answer' : 'Reply to'} ${safe(ownName(to.author.name))} in this thread…`;
+    }
     if (to) return `Reply to ${safe(to.author.name)}…`;
     const picked = aim.how === 'picked' ? this.pickedThread() : undefined;
     const here = (this.host.live()?.presence ?? []).filter((p) => p.state !== 'away').map((p) => p.name);
-    return picked ? replyPlaceholder(picked, here) : 'Reply…';
+    if (!picked) return 'Reply…';
+    const agent = replyingTo(picked, here);
+    return agent ? `Reply to ${safe(ownName(agent))} in this thread…` : 'Reply in this thread…';
   }
 
   // What the empty line says while it starts a thread: whom it asks, by the page's rule (core/whoAnswers.ts), the
@@ -989,11 +999,11 @@ export class ThreadsTab {
     return asks ? `Ask ${safe(ownName(asks))}, or give it work…` : 'What do you want to work through?';
   }
 
-  // The rows the line takes at the foot, as drawn, for the keys that scroll.
-  private footRows(): number {
+  // The foot as drawn, the line and its spacing, for the keys that scroll.
+  private foot(): Foot | undefined {
     const key = this.target();
     const compose = key === undefined ? undefined : this.composeView();
-    return compose ? composeFoot(this.size.rows, choiceRows(compose.choices), inputRows(compose.text, this.size.cols), Boolean(compose.working)).rows : 0;
+    return compose && composeFoot(this.size.rows, choiceRows(compose.choices), inputRows(compose.text, this.size.cols), Boolean(compose.working));
   }
 
   // "/" lists what each agent can be asked to run, which is read from the
@@ -1055,7 +1065,7 @@ export class ThreadsTab {
     if (!this.showing || (this.panelShows() && !panelGeometry(this.size.cols).wide)) return;
     const { items, sending } = this.shownStream();
     const { width, body } = this.streamShape();
-    const laid = this.laid(items, width, sending);
+    const laid = this.laid(items, width, body, sending);
     this.streamTop = laid.top(laid.move(laid.find(this.streamTop, body), -lines), body);
   }
 
@@ -1223,7 +1233,7 @@ export class ThreadsTab {
     if (this.edit(key, draft)) return;
     const { items, sending } = this.shownStream();
     const { width, body } = this.streamShape();
-    const next = scrolled(this.streamTop, key, this.laid(items, width, sending), body);
+    const next = scrolled(this.streamTop, key, this.laid(items, width, body, sending), body);
     if (next !== undefined) this.streamTop = next;
   }
 
@@ -1285,7 +1295,7 @@ export class ThreadsTab {
     const index = items.findIndex((item) => item.key === this.chosen);
     if (index < 0) return;
     const { width, body } = this.streamShape();
-    this.streamTop = revealed(this.streamTop, this.laid(items, width, sending), index, body);
+    this.streamTop = revealed(this.streamTop, this.laid(items, width, body, sending), index, body);
   }
 
   // ---- reacting ------------------------------------------------------------------------------

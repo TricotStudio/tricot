@@ -90,6 +90,7 @@
 import { approvalAction, approvalText, questionsOf, type Approval, type ApprovalReplyBehavior } from '../../core/approvals';
 import { admissionWords, type AdmissionView } from '../../core/seats';
 import type { BoardEvent } from '../../core/types';
+import { and, ink, inkOr, type Look } from './palette';
 import { columns, fit, type AgentDoing, type Tone } from './strip';
 
 export type TabPrompt =
@@ -141,11 +142,15 @@ export interface FrameLink {
 // The link at a cell of a frame, from 0, if one is drawn there.
 export const linkAt = (frame: TabFrame, x: number, y: number): string | undefined => frame.links?.[y]?.find((l) => x >= l.from && x < l.to)?.url;
 
-// Looks, as SGR parameters: the terminal's own colours, bold and dim, and
-// the strip's alert colour, light or dark.
+// Looks, as SGR parameters: the terminal's own colours, bold and dim, and the
+// palette's inks (palette.ts) for a terminal's `Look`. Where the terminal
+// draws no colour (NO_COLOR) an ink gives way to bold or dim, so a row still
+// says what it means.
 export const BOLD = '1';
 export const DIM = '2';
-export const alertOf = (light: boolean) => (light ? '38;5;130' : '38;5;214');
+export const mutedIn = (look: Look): string => inkOr('muted', look, DIM); // what is about the words: a time, a description, a hint
+export const alertIn = (look: Look): string => inkOr('alert', look, BOLD); // what waits on the person, said as a whole
+export const brandIn = (look: Look): string => and(BOLD, ink('brand', look))!; // Tricot's own marks: the prompt, the chosen row's ❯
 
 // `link`: where a click on it goes (FrameLink); it is drawn underlined.
 export type Part = [text: string, sgr?: string, link?: string];
@@ -174,17 +179,21 @@ export function paint(parts: Part[], width: number): { line: string; plain: stri
 export function webAddresses(text: string): FrameLink[] {
   const found: FrameLink[] = [];
   for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
-    let url = match[0];
-    // A sentence's end, or a bracket that closes around it, isn't the address's.
+    // A sentence's end, or a bracket that closes around it, isn't the address's: taken off its end, each character once,
+    // with the brackets counted once, so a long run of them costs its length.
+    const whole = match[0];
+    const count = (ch: string) => whole.split(ch).length - 1;
+    const left = { ')': count('('), ']': count('[') };
+    const right = { ')': count(')'), ']': count(']') };
+    let end = whole.length;
     for (;;) {
-      const trimmed = url.replace(/[.,;:!?*_]+$/, '');
-      const closing = /[)\]]$/.exec(trimmed)?.[0];
-      const open = closing === ')' ? '(' : '[';
-      const unbalanced = closing && trimmed.split(open).length <= trimmed.split(closing).length - 1;
-      const next = unbalanced ? trimmed.slice(0, -1) : trimmed;
-      if (next === url) break;
-      url = next;
+      while (end > 0 && '.,;:!?*_'.includes(whole[end - 1])) end--;
+      const closing = whole[end - 1];
+      if ((closing !== ')' && closing !== ']') || left[closing] >= right[closing]) break;
+      right[closing]--;
+      end--;
     }
+    const url = whole.slice(0, end);
     if (/^https?:\/\/[^/?#\s]/i.test(url)) found.push({ from: match.index!, to: match.index! + url.length, url });
   }
   return found;
@@ -193,8 +202,10 @@ export function webAddresses(text: string): FrameLink[] {
 // A row on a background (an SGR one, "48;5;235"), across `width` columns:
 // each part keeps its own looks on it, and spaces on it fill the rest, as
 // paint erases the rest of a row with the terminal's own background.
-export function onBand(parts: Part[], background: string, width: number): Part[] {
+// With no background (where the terminal draws no colour) it is the row as it is.
+export function onBand(parts: Part[], background: string | undefined, width: number): Part[] {
   const cut = cutParts(parts, width);
+  if (!background) return cut;
   const used = cut.reduce((sum, [text]) => sum + columns(text), 0);
   const fill: Part[] = used < width ? [[' '.repeat(width - used), background]] : [];
   return [...cut.map(([text, sgr, link]): Part => (link ? [text, sgr ? `${sgr};${background}` : background, link] : [text, sgr ? `${sgr};${background}` : background])), ...fill];
@@ -292,24 +303,28 @@ interface Row {
 }
 
 // A tone's look: the alert colour, dim, or the terminal's own.
-const toneOf = (tone: Tone, light: boolean) => (tone === 'alert' ? alertOf(light) : tone === 'quiet' ? DIM : undefined);
+const toneOf = (tone: Tone, look: Look) => (tone === 'alert' ? alertIn(look) : tone === 'quiet' ? DIM : undefined);
 
 // What the last key did, on as many rows as it takes, to a few: above the keys
 // here, and at the chat's foot for what a command typed there did (tricotTab.ts).
-export function noteRows(note: { text: string; tone: Tone }, cols: number, light = false): Part[][] {
-  return wrap(oneLine(note.text), Math.max(10, cols - 2), NOTE_ROWS).map((line) => [[` ${line}`, toneOf(note.tone, light)]]);
+export function noteRows(note: { text: string; tone: Tone }, cols: number, look: Look = PLAIN_LOOK): Part[][] {
+  return wrap(oneLine(note.text), Math.max(10, cols - 2), NOTE_ROWS).map((line) => [[` ${line}`, toneOf(note.tone, look)]]);
 }
 
-export function renderTab(view: TabView, cols: number, rows: number, light = false): TabFrame {
-  const alert = alertOf(light);
+// The look rows are drawn in where none is said: the 256 colours, on a dark background.
+const PLAIN_LOOK: Look = { colours: '256', light: false };
+
+export function renderTab(view: TabView, cols: number, rows: number, look: Look = PLAIN_LOOK): TabFrame {
+  const alert = ink('alert', look); // none where the terminal draws no colour: what is bold stays bold
+  const alertBold = and(BOLD, alert)!;
   const body: Row[] = [];
   const add = (priority: number, parts: Part[], more: Partial<Row> = {}) => body.push({ parts, priority, ...more });
   const blank = (priority: number) => add(priority, []);
-  const toneSgr = (tone: Tone) => toneOf(tone, light);
+  const toneSgr = (tone: Tone) => toneOf(tone, look);
   let cursorRow: { index: number; x: number } | undefined;
 
   // ---- the keys, and what the last one did: the last rows, always (the rest has the rows above them)
-  const footer: Part[][] = view.note ? noteRows(view.note, cols, light) : [];
+  const footer: Part[][] = view.note ? noteRows(view.note, cols, look) : [];
   footer.push(...promptRows(view, rows, cols));
   const room = Math.max(0, rows - footer.length);
 
@@ -322,7 +337,7 @@ export function renderTab(view: TabView, cols: number, rows: number, light = fal
   if (asking) {
     // The question whole, on as many rows as it takes: the code in it is what the person checks.
     const question = `${oneLine(admissionWords(asking))}. Allow?`;
-    for (const line of wrap(question, Math.max(10, cols - 2), 20)) add(99, [[` ${line}`, `${BOLD};${alert}`]]);
+    for (const line of wrap(question, Math.max(10, cols - 2), 20)) add(99, [[` ${line}`, alertBold]]);
     add(98, [[`   Allow it only if the ${asking.kind === 'terminal' ? 'terminal' : 'browser'} you're using shows ${asking.code}: it can then do all you do in Tricot.`, DIM]]);
     if (asking.first) add(97, [["   It would be the first: from then on, only what you've let in can let others in.", DIM]]);
     const pair: Part[] = [[' '], ...yesNo(asking.allow === true)];
@@ -347,7 +362,7 @@ export function renderTab(view: TabView, cols: number, rows: number, light = fal
     add(81, [[' Waiting for your OK', BOLD]]);
     add(80, [['   Nothing is waiting for you.', DIM]]);
   } else {
-    add(95, [[' Waiting for your OK', `${BOLD};${alert}`], ...(waiting.length > 1 ? ([[` · ${waiting.length}`, alert]] as Part[]) : [])]);
+    add(95, [[' Waiting for your OK', alertBold], ...(waiting.length > 1 ? ([[` · ${waiting.length}`, alert]] as Part[]) : [])]);
     const selected = Math.min(Math.max(0, view.selected), waiting.length - 1);
     for (const [i, approval] of waiting.entries()) {
       const several = waiting.length > 1;

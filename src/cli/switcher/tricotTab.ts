@@ -82,8 +82,10 @@ import type { Colours } from './homeView';
 import { agentDoing, workingNow, type AgentNow, type BoardLive, type Tone } from './strip';
 import { TabKeyReader, type TabKey } from './tabKeys';
 import { KNIT_MS, wordmarkFits, wordmarkNext, wordmarkRows } from './wordmark';
-import { alertOf, choicesOf, noteRows, paint, promptRows, renderTab, tabHeader, type ApprovalChoice, type Part, type TabFrame, type TabPrompt } from './tabView';
+import type { Look } from './palette';
+import { choicesOf, noteRows, paint, promptRows, renderTab, tabHeader, type ApprovalChoice, type Part, type TabFrame, type TabPrompt } from './tabView';
 import { ThreadsTab, type ThreadsAccess } from './threadsTab';
+import { noticeParts } from './threadsView';
 import type { TabCommand } from './tabCommands';
 
 const NOTE_MS = 6_000;
@@ -297,7 +299,8 @@ export class TricotTab {
 
   // `colours`: how much colour the terminal draws, for the chat's yarn (homeView.ts).
   render(cols: number, rows: number, light = false, colours: Colours = '256'): TabFrame {
-    if (this.threads.showing && !this.quitting) return this.renderChat(cols, rows, light, colours);
+    const look: Look = { colours, light };
+    if (this.threads.showing && !this.quitting) return this.renderChat(cols, rows, look);
     const now = this.host.now();
     const live = this.host.live();
     const waiting = this.settle();
@@ -326,7 +329,7 @@ export class TricotTab {
       },
       cols,
       rows,
-      light,
+      look,
     );
   }
 
@@ -334,16 +337,16 @@ export class TricotTab {
   // did shows at its foot, above its keys (the chat's last row); the list or
   // question /add or /stop asks takes the place of those keys while it has
   // them, as at this view's foot. A window too short for it all loses its top rows first.
-  private renderChat(cols: number, rows: number, light: boolean, colours: Colours): TabFrame {
+  private renderChat(cols: number, rows: number, look: Look): TabFrame {
     const live = this.host.live();
     const header = this.options.wordmark && rows >= 6 ? [...tabHeader({ title: live?.title ?? this.options.title, url: this.options.url, connected: live !== undefined, wordmark: this.wordmark(cols, rows) }, cols, rows - 4), []] : [];
     const notice = this.elsewhere();
-    const prefix: Part[][] = [...header, ...(notice && this.threads.typing && rows >= 5 ? [[[` ${notice}`, alertOf(light)]] as Part[]] : [])];
-    const said = this.note?.chat && this.note.until > this.host.now() ? noteRows(this.note, cols, light) : [];
+    const prefix: Part[][] = [...header, ...(notice && this.threads.typing && rows >= 5 ? [[[' '], ...noticeParts(notice, look)]] as Part[][] : [])];
+    const said = this.note?.chat && this.note.until > this.host.now() ? noteRows(this.note, cols, look) : [];
     const asked = this.prompt.kind === 'keys' ? [] : promptRows({ prompt: this.prompt }, Math.max(2, rows - prefix.length - said.length), cols);
     const foot = [...said, ...asked].map((parts) => paint(parts, cols));
     const replaced = asked.length ? 1 : 0; // the chat's rows the list or question takes the place of: its keys
-    const frame = this.threads.render(cols, Math.max(1, rows - prefix.length - foot.length + replaced), light, prefix.length > header.length ? undefined : notice, colours);
+    const frame = this.threads.render(cols, Math.max(1, rows - prefix.length - foot.length + replaced), look.light, prefix.length > header.length ? undefined : notice, look.colours);
     const keysAt = frame.rows.length - 1;
     const drawn = prefix.map((parts) => paint(parts, cols));
     const lines = [...drawn.map((row) => row.line), ...frame.rows.slice(0, keysAt), ...foot.map((row) => row.line), ...frame.rows.slice(keysAt + replaced)];

@@ -44,7 +44,7 @@ import type { Board, Thread } from '../../core/types';
 // What an item of Home's conversation is, beyond its message.
 export type HomeMark =
   | { kind: 'said'; tag?: string; inWork: boolean } // `inWork`: asked in the conversation, its thread an agent's work now
-  | { kind: 'sent'; to: Thread; taken: boolean; tone: StrandTone } // the card under an ask: the thread it went to
+  | { kind: 'sent'; to: Thread; taken: boolean; tone: StrandTone; mine: boolean } // the card under an ask: the thread it went to; `mine`: the ask is the person's own, which the card sits under
   | { kind: 'relay'; relay: Relay; stacked: boolean; link?: string }; // `link`: a part's card's page on the board
 
 // What is written before an item: the day, where the person was last here,
@@ -167,8 +167,8 @@ export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], 
           body: '',
           at: message.at,
           place: placeOf(to),
-          home: { kind: 'sent', to, taken: Boolean(taken), tone },
-          sig: JSON.stringify([shownTitle(to), to.owner, tone, Boolean(taken)]),
+          home: { kind: 'sent', to, taken: Boolean(taken), tone, mine: mine(message, me) },
+          sig: JSON.stringify([shownTitle(to), to.owner, tone, Boolean(taken), mine(message, me)]),
         });
       }
     }
@@ -182,7 +182,7 @@ export function homeStream({ board, me, onBoard, asked, visit, now, cards = [], 
 
 // ---- what an item is for ---------------------------------------------------------------
 
-const mine = (item: ChatItem, me: string) => item.author.kind === 'human' && samePerson(item.author.name, me);
+const mine = (item: Pick<ChatItem, 'author'>, me: string) => item.author.kind === 'human' && samePerson(item.author.name, me);
 
 // Whether Tab chooses it, to answer or open: what others said, a card, a relay that has a place to answer in.
 export function choosable(item: StreamItem, me: string): boolean {

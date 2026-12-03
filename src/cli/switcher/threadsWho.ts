@@ -18,6 +18,10 @@
 // here, only people see what is said there. With no agent here at all, the
 // comment stays on the card, or the board, for people to see.
 //
+// The row is drawn muted, with the names in it, the agent or the people, in the
+// terminal's own ink (`strong`, which lists them in the order they come:
+// threadsView.ts statusRow); a row that is an alert is all alert.
+//
 // A tag on an agent's mention (core/agentTags.ts, `@Claude:opus:high`) adds
 // what that agent does this message on ("to Claude, on Opus at high
 // thinking"); for one that can't take it, or a tag it can't read, the row
@@ -32,6 +36,14 @@ import { findMentions, peopleIn, resolveMentions } from '../../core/mentions';
 import type { Board, Thread } from '../../core/types';
 import type { AgentPresence } from '../../server/presence';
 import type { Tone } from './strip';
+
+// What the row says, how it reads (a tone), and which names in its words the
+// row sets in ink, in the order they come (threadsView.ts statusRow).
+export interface Said {
+  text: string;
+  tone: Tone;
+  strong?: string[];
+}
 
 export interface WhoInput {
   board: Pick<Board, 'activity'>;
@@ -65,13 +77,13 @@ function tagsIn({ text, names, agents = [], kindOf }: Pick<WhoInput, 'text' | 'n
 // honoured, before them. `place`: where the message goes is said already
 // ("to T19 …"), so what it runs on follows who hears it ("Claude hears it,
 // on Opus at high thinking"); else it leads ("to Claude, on Opus at high thinking · …").
-function withTags(said: { text: string; tone: Tone }, input: Pick<WhoInput, 'text' | 'names' | 'agents' | 'kindOf'>, place: boolean): { text: string; tone: Tone } {
+function withTags(said: Said, input: Pick<WhoInput, 'text' | 'names' | 'agents' | 'kindOf'>, place: boolean): Said {
   const tags = tagsIn(input);
   if (!tags) return said;
   if (tags.problems.length) return { text: `${tags.problems.join(' ')} ${said.text}`, tone: 'alert' };
-  if (!place) return { text: `${tags.on.map(({ name, words }) => `to ${name}, ${words}`).join('; ')} · ${said.text}`, tone: said.tone };
+  if (!place) return { text: `${tags.on.map(({ name, words }) => `to ${name}, ${words}`).join('; ')} · ${said.text}`, tone: said.tone, strong: [...tags.on.map(({ name }) => name), ...(said.strong ?? [])] };
   const on = tags.on.length === 1 ? `, ${tags.on[0].words}` : `; ${tags.on.map(({ name, words }) => `${name} ${words}`).join('; ')}`;
-  return { text: `${said.text}${on}`, tone: said.tone };
+  return { text: `${said.text}${on}`, tone: said.tone, ...(said.strong && { strong: said.strong }) };
 }
 
 // What becomes of a message: for people only; for agents by name, all here
@@ -122,26 +134,27 @@ function reach(board: Pick<Board, 'activity'>, where: Where, { text, names, pres
 
 // The line: what happens to the message, and whether anyone is there to see
 // it, after what its tags ask.
-export function heardBy(input: WhoInput): { text: string; tone: Tone } {
+export function heardBy(input: WhoInput): Said {
   return withTags(heard(input), input, false);
 }
 
-function heard({ board, thread, ...input }: WhoInput): { text: string; tone: Tone } {
+function heard({ board, thread, ...input }: WhoInput): Said {
   const said = reach(board, thread ? { thread: thread as Thread } : { boardContext: true }, input, !thread);
   switch (said.kind) {
     case 'people':
-      return { text: `For ${listNames(said.names)} only: no agent is asked.`, tone: 'normal' };
+      return { text: `For ${listNames(said.names)} only: no agent is asked.`, tone: 'normal', strong: [listNames(said.names)] };
     case 'named': {
       const verb = isWord(said.names.length);
-      if (said.listening && said.asleep) return { text: `${listNames(said.names)} ${verb} asleep: Tricot wakes ${said.names.length === 1 ? 'it' : 'them'} for this.`, tone: 'normal' };
-      if (said.listening) return { text: `${listNames(said.names)} ${verb} listening: this is seen at once.`, tone: 'normal' };
-      return { text: `${listNames(said.names)} ${verb} between steps: this is seen at the next check of the board.`, tone: 'normal' };
+      const strong = [listNames(said.names)];
+      if (said.listening && said.asleep) return { text: `${listNames(said.names)} ${verb} asleep: Tricot wakes ${said.names.length === 1 ? 'it' : 'them'} for this.`, tone: 'normal', strong };
+      if (said.listening) return { text: `${listNames(said.names)} ${verb} listening: this is seen at once.`, tone: 'normal', strong };
+      return { text: `${listNames(said.names)} ${verb} between steps: this is seen at the next check of the board.`, tone: 'normal', strong };
     }
     case 'gone':
       return { text: `${said.name} isn't listening here. ${sayTo(said.name)} “${LISTEN_PHRASE}”`, tone: 'alert' };
     case 'any':
-      if (said.asleep) return { text: `${listeningLabel(said.names)} ${isWord(said.names.length)} asleep: Tricot wakes ${said.names.length === 1 ? 'it' : 'them'} for this.`, tone: 'normal' };
-      return { text: `${listeningLabel(said.names)} ${isWord(said.names.length)} listening.`, tone: 'normal' };
+      if (said.asleep) return { text: `${listeningLabel(said.names)} ${isWord(said.names.length)} asleep: Tricot wakes ${said.names.length === 1 ? 'it' : 'them'} for this.`, tone: 'normal', strong: [listeningLabel(said.names)!] };
+      return { text: `${listeningLabel(said.names)} ${isWord(said.names.length)} listening.`, tone: 'normal', strong: [listeningLabel(said.names)!] };
     case 'away':
       return { text: `${said.words}. ${sayTo(said.agent)} “${LISTEN_PHRASE}”`, tone: 'alert' };
     case 'backlog': // a thread is on no card
@@ -156,21 +169,21 @@ function heard({ board, thread, ...input }: WhoInput): { text: string; tone: Ton
 // the backlog". `where`: a thread, a task's or a decision's discussion (a
 // part pinned on a card's canvas is in it), or a part of the board context.
 // What its tags ask follows: "Claude hears it, on Opus at high thinking".
-export function hearsIt(where: Where, input: Omit<WhoInput, 'thread'>): { text: string; tone: Tone } {
+export function hearsIt(where: Where, input: Omit<WhoInput, 'thread'>): Said {
   return withTags(hearsItThere(where, input), input, true);
 }
 
-function hearsItThere(where: Where, { board, ...input }: Omit<WhoInput, 'thread'>): { text: string; tone: Tone } {
+function hearsItThere(where: Where, { board, ...input }: Omit<WhoInput, 'thread'>): Said {
   const said = reach(board, where, input);
   switch (said.kind) {
     case 'people':
-      return { text: `for ${listNames(said.names)} only`, tone: 'normal' };
+      return { text: `for ${listNames(said.names)} only`, tone: 'normal', strong: [listNames(said.names)] };
     case 'named':
-      return { text: `${listNames(said.names)} ${hearWord(said.names.length)} it${said.listening ? '' : ' at the next check'}`, tone: 'normal' };
+      return { text: `${listNames(said.names)} ${hearWord(said.names.length)} it${said.listening ? '' : ' at the next check'}`, tone: 'normal', strong: [listNames(said.names)] };
     case 'gone':
       return { text: `${said.name} isn't listening here`, tone: 'alert' };
     case 'any':
-      return { text: `${listeningLabel(said.names)} ${hearWord(said.names.length)} it`, tone: 'normal' };
+      return { text: `${listeningLabel(said.names)} ${hearWord(said.names.length)} it`, tone: 'normal', strong: [listeningLabel(said.names)!] };
     case 'away':
       return { text: said.words, tone: 'alert' };
     case 'backlog':
