@@ -87,6 +87,12 @@
 //
 // What agents sent is shown as plain text, exactly: a control character is
 // shown as its picture (␛), never sent to the terminal.
+//
+// What a selection copies of a frame (select and copy) is said row by row, in
+// its `copy`, by the parts the rows are drawn from: a part is text (Part copy)
+// where it is words a person would want pasted, never where it is a glyph, a
+// bar, padding, a divider or a key, and paint (below) turns the text of a row
+// into the columns to copy. The drawing is the same with or without it.
 import { approvalAction, approvalText, questionsOf, type Approval, type ApprovalReplyBehavior } from '../../core/approvals';
 import { admissionWords, type AdmissionView } from '../../core/seats';
 import type { BoardEvent } from '../../core/types';
@@ -130,6 +136,24 @@ export interface TabFrame {
   plain: string[]; // the same as text
   cursor?: { x: number; y: number }; // from 0; shown only while a reason is typed
   links?: FrameLink[][]; // each row's links, where a click opens one (T36)
+  copy?: CopySpan[][]; // each row's text, as a selection copies it; none: each row copied whole
+}
+
+// What a selection copies of a row (select and copy): the columns, from 0,
+// `to` not included, of text a person would want pasted (no gutter, bar,
+// glyph or padding), the pane they are in (0, the default, the main column;
+// 1 the threads panel beside it), and how the row carries on the one before
+// when both are one line of text wrapped: ' ' where the wrap took a space,
+// '' where it broke a word. With no join it starts a new line. A row whose
+// list is empty has no text to copy and stands for a blank line between text
+// (a blank row, a divider, a bubble's padding, the keys): one in a copy,
+// however many such rows run together, and none at its start or end; a row
+// with no list is copied whole.
+export interface CopySpan {
+  from: number;
+  to: number;
+  pane?: number;
+  join?: '' | ' ';
 }
 
 // A link on a row: its columns, from 0, `to` not included, and where it goes.
@@ -153,15 +177,38 @@ export const alertIn = (look: Look): string => inkOr('alert', look, BOLD); // wh
 export const brandIn = (look: Look): string => and(BOLD, ink('brand', look))!; // Tricot's own marks: the prompt, the chosen row's ❯
 
 // `link`: where a click on it goes (FrameLink); it is drawn underlined.
-export type Part = [text: string, sgr?: string, link?: string];
+// `copy`: what a selection does with it (Copy); none, it is left out of what is copied. `skip`: its first columns
+// that aren't text, the indentation its string carries, so drawing needs no part of its own for it.
+export type Part = [text: string, sgr?: string, link?: string, copy?: Copy, skip?: number];
 
-// One row: the parts, cut to the width, the rest erased, and where its links are.
-export function paint(parts: Part[], width: number): { line: string; plain: string; links: FrameLink[] } {
+// What a selection does with a part (select and copy). A part with none is not copied: a glyph, a bar, padding, a
+// key. `text` is words a person would want pasted, which start a line of their own; `wrap` and `break` are words that
+// carry on the row before, which was one line of text the drawing wrapped: `wrap` where the wrap dropped a space,
+// `break` where it cut inside a word. Only the first text of a row says it.
+export type Copy = 'text' | 'wrap' | 'break';
+
+// A part of text a selection copies, after `skip` columns of indentation.
+export const copied = (text: string, sgr?: string, skip = 0, copy: Copy = 'text'): Part => (skip ? [text, sgr, undefined, copy, skip] : [text, sgr, undefined, copy]);
+
+// The spaces at the end of a text, one column each.
+function trailingSpaces(text: string): number {
+  let n = 0;
+  while (n < text.length && text.charCodeAt(text.length - 1 - n) === 32) n++;
+  return n;
+}
+
+// One row: the parts, cut to the width, the rest erased, where its links are, and the columns a selection copies of it.
+// The text parts that follow one another, with only spaces between them, are one span, and the spaces that end
+// the row's text are not in it: a row's padding is never copied.
+export function paint(parts: Part[], width: number): { line: string; plain: string; links: FrameLink[]; copy: CopySpan[] } {
   let line = '';
   let plain = '';
   let used = 0;
   const links: FrameLink[] = [];
-  for (const [text, sgr, link] of parts) {
+  const copy: CopySpan[] = [];
+  let open: CopySpan | undefined; // the span the text so far ends, which only spaces have followed: more text goes on it
+  let indent: number | undefined; // where spaces of the text's own (a nested item's indentation) began, for the text after them
+  for (const [text, sgr, link, mark, skip] of parts) {
     const room = width - used;
     if (room <= 0) break;
     const shown = fit(text, room);
@@ -170,9 +217,26 @@ export function paint(parts: Part[], width: number): { line: string; plain: stri
     plain += shown;
     const wide = columns(shown);
     if (link && wide) links.push({ from: used, to: used + wide, url: link });
+    if (wide) {
+      const spaces = mark ? trailingSpaces(shown) : 0;
+      if (mark && spaces === wide) indent ??= used;
+      else if (mark) {
+        if (open) open.to = used + wide - spaces;
+        else {
+          open = { from: indent ?? used + Math.min(skip ?? 0, wide), to: used + wide - spaces };
+          if (mark !== 'text') open.join = mark === 'wrap' ? ' ' : '';
+          copy.push(open);
+        }
+        indent = undefined;
+      } else if ((open || indent !== undefined) && shown.trim()) {
+        // A glyph or a word of the drawing's own: the text before it is done, and so is any indentation that led to it.
+        open = undefined;
+        indent = undefined;
+      }
+    }
     used += wide;
   }
-  return { line: used < width ? `${line}\x1b[0m\x1b[K` : `${line}\x1b[0m`, plain, links };
+  return { line: used < width ? `${line}\x1b[0m\x1b[K` : `${line}\x1b[0m`, plain, links, copy };
 }
 
 // Where the web addresses in a text are, by character, and each whole.
@@ -208,7 +272,7 @@ export function onBand(parts: Part[], background: string | undefined, width: num
   if (!background) return cut;
   const used = cut.reduce((sum, [text]) => sum + columns(text), 0);
   const fill: Part[] = used < width ? [[' '.repeat(width - used), background]] : [];
-  return [...cut.map(([text, sgr, link]): Part => (link ? [text, sgr ? `${sgr};${background}` : background, link] : [text, sgr ? `${sgr};${background}` : background])), ...fill];
+  return [...cut.map(([text, sgr, link, copy, skip]): Part => (copy ? [text, sgr ? `${sgr};${background}` : background, link, copy, skip] : link ? [text, sgr ? `${sgr};${background}` : background, link] : [text, sgr ? `${sgr};${background}` : background])), ...fill];
 }
 
 // Parts at the left and at the right of one row; the right ones go first
@@ -228,10 +292,10 @@ function spread(left: Part[], right: Part[], width: number, gap = 3): Part[] {
 export function cutParts(parts: Part[], room: number): Part[] {
   const out: Part[] = [];
   let left = room;
-  for (const [text, sgr, link] of parts) {
+  for (const [text, sgr, link, copy, skip] of parts) {
     if (left <= 0) break;
     const shown = fit(text, left);
-    out.push(link ? [shown, sgr, link] : [shown, sgr]);
+    out.push(copy ? [shown, sgr, link, copy, skip] : link ? [shown, sgr, link] : [shown, sgr]);
     left -= columns(shown);
   }
   return out;
@@ -284,16 +348,16 @@ const BESIDE_GAP = 3;
 export function tabHeader(view: Pick<TabView, 'title' | 'url' | 'connected' | 'wordmark'>, cols: number, room: number): Part[][] {
   const title = view.title ? oneLine(view.title) : undefined;
   // The address opens the board when clicked (tricotTab.ts).
-  const address: Part[] = [[view.url, DIM, view.url], ...(view.connected ? [] : ([[' · connecting…', DIM]] as Part[]))];
+  const address: Part[] = [[view.url, DIM, view.url, 'text'], ...(view.connected ? [] : [copied(' · connecting…', DIM)])];
   if (view.wordmark && room >= view.wordmark.length) {
     const width = Math.max(...view.wordmark.map(partsWidth));
-    const words: Part[][] = [title ? [[title, BOLD]] : [], address];
+    const words: Part[][] = [title ? [copied(title, BOLD)] : [], address];
     return view.wordmark.map((mark, i) => {
       const beside = words[i] ?? [];
       return beside.length ? [...mark, [' '.repeat(width - partsWidth(mark) + BESIDE_GAP)] as Part, ...cutParts(beside, cols - width - BESIDE_GAP - 1)] : mark;
     });
   }
-  return [spread([[' Tricot', BOLD], ...(title ? ([[' · '], [title, BOLD]] as Part[]) : [])], [...address, [' ']], cols, 2)];
+  return [spread([copied(' Tricot', BOLD, 1), ...(title ? [copied(' · '), copied(title, BOLD)] : [])], [...address, [' ']], cols, 2)];
 }
 
 interface Row {
@@ -308,7 +372,7 @@ const toneOf = (tone: Tone, look: Look) => (tone === 'alert' ? alertIn(look) : t
 // What the last key did, on as many rows as it takes, to a few: above the keys
 // here, and at the chat's foot for what a command typed there did (tricotTab.ts).
 export function noteRows(note: { text: string; tone: Tone }, cols: number, look: Look = PLAIN_LOOK): Part[][] {
-  return wrap(oneLine(note.text), Math.max(10, cols - 2), NOTE_ROWS).map((line) => [[` ${line}`, toneOf(note.tone, look)]]);
+  return wrap(oneLine(note.text), Math.max(10, cols - 2), NOTE_ROWS).map(({ text, copy }): Part[] => [copied(` ${text}`, toneOf(note.tone, look), 1, copy)]);
 }
 
 // The look rows are drawn in where none is said: the 256 colours, on a dark background.
@@ -337,64 +401,64 @@ export function renderTab(view: TabView, cols: number, rows: number, look: Look 
   if (asking) {
     // The question whole, on as many rows as it takes: the code in it is what the person checks.
     const question = `${oneLine(admissionWords(asking))}. Allow?`;
-    for (const line of wrap(question, Math.max(10, cols - 2), 20)) add(99, [[` ${line}`, alertBold]]);
-    add(98, [[`   Allow it only if the ${asking.kind === 'terminal' ? 'terminal' : 'browser'} you're using shows ${asking.code}: it can then do all you do in Tricot.`, DIM]]);
-    if (asking.first) add(97, [["   It would be the first: from then on, only what you've let in can let others in.", DIM]]);
+    for (const { text, copy } of wrap(question, Math.max(10, cols - 2), 20)) add(99, [copied(` ${text}`, alertBold, 1, copy)]);
+    add(98, [copied(`   Allow it only if the ${asking.kind === 'terminal' ? 'terminal' : 'browser'} you're using shows ${asking.code}: it can then do all you do in Tricot.`, DIM, 3)]);
+    if (asking.first) add(97, [copied("   It would be the first: from then on, only what you've let in can let others in.", DIM, 3)]);
     const pair: Part[] = [[' '], ...yesNo(asking.allow === true)];
     add(99, asking.sending ? [['   Answering…', DIM]] : fitOne(pair, [[['  '], ['(←→ Enter, or y/n · Esc later)', DIM]], [['  '], ['(Esc later)', DIM]]], cols));
     blank(46);
   }
 
   // ---- the agents (a heading goes before the rows under it, never without them)
-  add(89.9, [[' Your agents', BOLD]]);
+  add(89.9, [copied(' Your agents', BOLD, 1)]);
   const nameWidth = Math.max(0, ...view.agents.map((a) => columns(oneLine(a.name))));
   for (const [i, agent] of view.agents.entries()) {
     const name = oneLine(agent.name);
-    const left: Part[] = [[`   ${agent.number} `], [name + ' '.repeat(nameWidth - columns(name) + 3), agent.doing.tone === 'quiet' ? DIM : undefined], [upperFirst(agent.doing.words), toneSgr(agent.doing.tone)]];
-    add(90 - i * 0.01, spread(left, agent.doing.lasted ? [[agent.doing.lasted, DIM], [' ']] : [], cols));
+    const left: Part[] = [copied(`   ${agent.number} `, undefined, 3), copied(name + ' '.repeat(nameWidth - columns(name) + 3), agent.doing.tone === 'quiet' ? DIM : undefined), copied(upperFirst(agent.doing.words), toneSgr(agent.doing.tone))];
+    add(90 - i * 0.01, spread(left, agent.doing.lasted ? [copied(agent.doing.lasted, DIM), [' ']] : [], cols));
   }
-  if (!view.agents.length) add(89, [['   None yet: a adds one.', DIM]]);
+  if (!view.agents.length) add(89, [copied('   None yet: a adds one.', DIM, 3)]);
   blank(45);
 
   // ---- the requests waiting
   const waiting = view.approvals;
   if (!waiting.length) {
-    add(81, [[' Waiting for your OK', BOLD]]);
-    add(80, [['   Nothing is waiting for you.', DIM]]);
+    add(81, [copied(' Waiting for your OK', BOLD, 1)]);
+    add(80, [copied('   Nothing is waiting for you.', DIM, 3)]);
   } else {
-    add(95, [[' Waiting for your OK', alertBold], ...(waiting.length > 1 ? ([[` · ${waiting.length}`, alert]] as Part[]) : [])]);
+    add(95, [copied(' Waiting for your OK', alertBold, 1), ...(waiting.length > 1 ? [copied(` · ${waiting.length}`, alert)] : [])]);
     const selected = Math.min(Math.max(0, view.selected), waiting.length - 1);
     for (const [i, approval] of waiting.entries()) {
       const several = waiting.length > 1;
       if (i !== selected) {
-        add(58 - i * 0.01, [[`   ${wantsTo(approval)}`, DIM]]);
+        add(58 - i * 0.01, [copied(`   ${wantsTo(approval)}`, DIM, 3)]);
         continue;
       }
       if (approval.sealed) {
-        add(95, [[several ? ' › ' : '   ', alert], [`${waitingFor(approval)}.`, BOLD]]);
+        add(95, [[several ? ' › ' : '   ', alert], copied(`${waitingFor(approval)}.`, BOLD)]);
         if (view.seat?.code) {
-          add(94, [[`     Allow this terminal in Tricot's page, in a browser you've let in: it shows code ${view.seat.code}.`]]);
-          add(93, [['     Waiting for you there…', DIM]]);
+          add(94, [copied(`     Allow this terminal in Tricot's page, in a browser you've let in: it shows code ${view.seat.code}.`, undefined, 5)]);
+          add(93, [copied('     Waiting for you there…', DIM, 5)]);
         } else {
-          add(94, [["     This terminal can't see what it asks until you let it answer for you.", DIM]]);
+          add(94, [copied("     This terminal can't see what it asks until you let it answer for you.", DIM, 5)]);
           add(95, view.seat?.asking ? [['   Asking…', DIM]] : [['   '], ['[y]', BOLD], [' let this terminal answer for you'], ...(several ? ([['   '], ['↑↓', BOLD], [' another']] as Part[]) : [])]);
         }
         continue;
       }
-      add(95, [[several ? ' › ' : '   ', alert], [`${wantsTo(approval)}:`, BOLD]]);
+      add(95, [[several ? ' › ' : '   ', alert], copied(`${wantsTo(approval)}:`, BOLD)]);
       const { text, more } = textOf(approval);
       const lines = text.split(/\r\n|\r|\n/);
       // Its keys never show without the start of what they answer.
-      for (const [n, line] of lines.entries()) add(n === 0 ? 95 : n < 6 ? 60 - n * 0.01 : 30 - n * 0.0001, [[`     ${asSent(line)}`]], { command: n });
-      for (const line of more) add(55, [[`     ${asSent(line)}`, DIM]]);
-      if (approval.description?.trim()) add(55, [[`     “${oneLine(approval.description)}”`, DIM]]);
+      for (const [n, line] of lines.entries()) add(n === 0 ? 95 : n < 6 ? 60 - n * 0.01 : 30 - n * 0.0001, [copied(`     ${asSent(line)}`, undefined, 5)], { command: n });
+      for (const line of more) add(55, [copied(`     ${asSent(line)}`, DIM, 5)]);
+      if (approval.description?.trim()) add(55, [copied(`     “${oneLine(approval.description)}”`, DIM, 5)]);
       if (view.reason !== undefined) {
         add(96, [[`   Tell ${oneLine(approval.agent)} why (optional; it reads this). `], ['Enter', BOLD], [' deny · '], ['Esc', BOLD], [' back']]);
         const room = Math.max(1, cols - 6);
         const typed = view.reason.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
         const shown = columns(typed) < room ? typed : `…${tail(typed, room - 2)}`;
         cursorRow = { index: body.length, x: 5 + columns(shown) };
-        add(96, [['   › ', alert], [shown]]);
+        add(96, [['   › ', alert], copied(shown)]);
       } else if (view.sending) {
         add(95, [[`   ${view.sending === 'allow' ? 'Allowing' : view.sending === 'terminal' ? 'Leaving it to the terminal' : 'Denying'}…`, DIM]]);
       } else {
@@ -406,10 +470,10 @@ export function renderTab(view: TabView, cols: number, rows: number, look: Look 
 
   // ---- the board's latest activity
   if (view.activity.length) {
-    add(39.9, [[' Lately on the board', BOLD]]);
+    add(39.9, [copied(' Lately on the board', BOLD, 1)]);
     for (const [i, event] of view.activity.entries()) {
       const words = `${oneLine(event.actor.name)} ${oneLine(event.summary)}`;
-      add(i < 3 ? 40 - i * 0.01 : 20 - i * 0.01, spread([[`   ${words}`]], [[ago(event.at, view.now), DIM], [' ']], cols));
+      add(i < 3 ? 40 - i * 0.01 : 20 - i * 0.01, spread([copied(`   ${words}`, undefined, 3)], [copied(ago(event.at, view.now), DIM), [' ']], cols));
     }
     blank(44);
   }
@@ -433,12 +497,13 @@ export function renderTab(view: TabView, cols: number, rows: number, look: Look 
   const cursorAt = cursorRow && kept.has(cursorRow.index) ? shown.indexOf(body[cursorRow.index]) : -1;
   while (shown.length && !shown[shown.length - 1].parts.length) shown = shown.slice(0, -1);
 
-  const out: TabFrame = { rows: [], plain: [], links: [] };
+  const out: TabFrame = { rows: [], plain: [], links: [], copy: [] };
   const push = (parts: Part[]) => {
-    const { line, plain, links } = paint(parts, cols);
+    const { line, plain, links, copy } = paint(parts, cols);
     out.rows.push(line);
     out.plain.push(plain);
     out.links!.push(links);
+    out.copy!.push(copy);
   };
   for (const row of shown) push(row.parts);
   while (out.rows.length < room) push([]);
@@ -446,6 +511,7 @@ export function renderTab(view: TabView, cols: number, rows: number, look: Look 
   out.rows = out.rows.slice(0, rows);
   out.plain = out.plain.slice(0, rows);
   out.links = out.links!.slice(0, rows);
+  out.copy = out.copy!.slice(0, rows);
   if (cursorAt >= 0 && cursorRow) out.cursor = { x: Math.min(cols - 1, cursorRow.x), y: cursorAt };
   return out;
 }
@@ -575,10 +641,17 @@ function listRows(question: string, rows: Part[][], at: number, room: number, co
 
 // The note's rows: as many as it needs, to this many; what doesn't fit ends
 // the last row with an ellipsis, so a note never looks whole when it isn't.
+// Each row says how it carries on the one before, for a selection to copy a note
+// as the line it was: after a space the wrap dropped, or inside a word it broke.
 const NOTE_ROWS = 4;
-function wrap(text: string, width: number, rows: number): string[] {
-  const lines: string[] = [];
+function wrap(text: string, width: number, rows: number): { text: string; copy: Copy }[] {
+  const lines: { text: string; copy: Copy }[] = [];
   let line = '';
+  let carry: Copy = 'text'; // how the next row made carries on
+  const emit = (row: string, then: Copy) => {
+    lines.push({ text: row, copy: carry });
+    carry = then;
+  };
   for (const word of text.split(/\s+/).filter(Boolean)) {
     let rest = word;
     // A word longer than a row is broken at the row's end.
@@ -589,22 +662,22 @@ function wrap(text: string, width: number, rows: number): string[] {
         head += ch;
       }
       if (!head) break;
-      if (line) lines.push(line);
-      lines.push(head);
+      if (line) emit(line, 'wrap');
+      emit(head, 'break');
       line = '';
       rest = rest.slice(head.length);
     }
     if (!rest) continue;
     if (line && columns(`${line} ${rest}`) > width) {
-      lines.push(line);
+      emit(line, 'wrap');
       line = rest;
     } else line = line ? `${line} ${rest}` : rest;
   }
-  if (line) lines.push(line);
+  if (line) emit(line, 'text');
   if (lines.length <= rows) return lines;
   const shown = lines.slice(0, rows);
-  let last = shown[rows - 1];
+  let last = shown[rows - 1].text;
   while (last && columns(`${last}…`) > width) last = [...last].slice(0, -1).join('').trimEnd();
-  shown[rows - 1] = `${last}…`;
+  shown[rows - 1] = { text: `${last}…`, copy: shown[rows - 1].copy };
   return shown;
 }

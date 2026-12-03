@@ -87,6 +87,8 @@
 // question about deleting in its place, is at the stream's right in a window
 // of a hundred columns or more, the stream narrower and a thin │ between
 // them; in a narrower window it is over the stream. The line runs under both.
+// A selection copies the stream and the panel beside it apart (`framed` makes
+// the panel's text a pane of its own); over the stream, the panel is the one pane.
 //
 // The keys say what the line does. While it answers a message: Enter sends,
 // @ starts a new thread, > sends elsewhere, Tab chooses an earlier one, Esc
@@ -107,8 +109,8 @@ import type { StreamItem } from './homeStream';
 import { homeLayout, isBubble, messageLayout, rhythm, yarnParts, yarnWidth, type Around, type Colours, type HomeYarn, type ItemLines, type Look, type MessageHead } from './homeView';
 import { ink, inkOr } from './palette';
 import { columns, fit } from './strip';
-import { BOLD, DIM, ago, cutParts, type Part, type TabFrame } from './tabView';
-import { EDGE, choiceRows, column, composeFoot, composeRows, framed, inputRows, keysOf, lastRow, mutedSgr, panelGeometry, panelKeys, panelRows, safe, wrapLine, type CardLink, type Compose, type Foot, type PanelView } from './threadsView';
+import { BOLD, DIM, ago, copied, cutParts, type Part, type TabFrame } from './tabView';
+import { EDGE, choiceRows, column, composeFoot, composeRows, framed, inputRows, keysOf, lastRow, mutedSgr, panelGeometry, panelKeys, panelRows, safe, wrapRows, type CardLink, type Compose, type Foot, type PanelView } from './threadsView';
 
 // The cards the stream can link to (CardLink), and what tells one board's
 // cards from another's, or from the same board's before a card came or went.
@@ -391,7 +393,7 @@ export function renderChat(view: ChatViewData, cols: number, rows: number, light
   if (over) {
     // Out of sight: nothing of it is drawn, or seen.
   } else if (view.status) {
-    const wrapped = (text: string, sgr?: string): Part[][] => wrapLine(safe(text), Math.max(1, width - 3)).map((line): Part[] => [[`  ${line}`, sgr]]);
+    const wrapped = (text: string, sgr?: string): Part[][] => wrapRows(safe(text), Math.max(1, width - 3)).map(({ text: line, copy }): Part[] => [copied(`  ${line}`, sgr, 2, copy)]);
     stream.push(...[...wrapped(view.status.text, view.status.tone === 'alert' ? alert : undefined), ...(view.status.hint ? wrapped(view.status.hint, DIM) : [])].slice(0, body));
   } else {
     // Only the items that show are laid out, each kept by the layout until it changes, beside the yarn.
@@ -463,5 +465,5 @@ export function renderChat(view: ChatViewData, cols: number, rows: number, light
     return keysOf(said.map(([k, words]): [string, string] => [k, compact ? '' : words]), look, compact);
   };
   out.push(lastRow(panel?.keys ? panelKeys(panel, look) : keysRow, compose, foot, view.notice, cols, look));
-  return { ...framed(out, rows, cols, cursor), seen, times };
+  return { ...framed(out, rows, cols, cursor, side?.wide ? { from: width + 1, rows: height } : undefined), seen, times };
 }

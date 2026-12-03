@@ -5,12 +5,14 @@
 // Switching sets what differs, and leaving (as every agent ends, or the
 // person quits) or a stop (SIGTSTP) puts each back as a terminal starts.
 //
-// The mouse is the exception (T30): the terminal reports presses and
-// releases in every tab, in SGR, so a click on the strip always switches,
-// and drags or any motion as well while the agent showing asked for them
-// (terminalModes). What reaches the agent is what it asked for, in its own
-// encoding (mouse.ts, keys.ts). While the terminal reports the mouse, a
-// plain drag no longer selects text: Shift held does (Option in iTerm2).
+// The mouse is the exception (T30): the terminal reports presses, releases
+// and drags in every tab, in SGR, so a click on the strip always switches and
+// a drag can select text (host.ts); all motion as well while the agent
+// showing asked for that (terminalModes). What reaches the agent is what it
+// asked for, in its own encoding (mouse.ts, keys.ts); an agent that asked for
+// none has its drags selected by Tricot, which copies what they cover.
+// While the terminal reports the mouse it selects nothing of its own: Shift
+// held does (Option in iTerm2).
 //
 // The kitty keyboard's flags are set only in a terminal that answered for
 // them (host.ts asks it once, at the start); elsewhere nothing about them is
@@ -36,10 +38,12 @@ const ENCODING: Record<Exclude<MouseEncoding, 'default'>, number> = { utf8: 1005
 const MOUSE_OFF = '\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1006l\x1b[?1015l\x1b[?1005l';
 
 // What the terminal is set to while `modes` are wanted of it: those, the
-// mouse reported at least on press and release, and always in SGR, which
-// says which button was let go and reaches every column.
+// mouse reported at least on press, release and drag, all motion where the
+// agent asked for that, and always in SGR, which says which button was let go
+// and reaches every column. What the agent gets of it is cut to what it asked
+// for (mouse.ts forTracking).
 export function terminalModes(modes: InputModes): InputModes {
-  return { ...modes, mouse: modes.mouse === 'drag' || modes.mouse === 'any' ? modes.mouse : 'vt200', mouseEncoding: 'sgr' };
+  return { ...modes, mouse: modes.mouse === 'any' ? 'any' : 'drag', mouseEncoding: 'sgr' };
 }
 
 const dec = (code: number, on: boolean) => `\x1b[?${code}${on ? 'h' : 'l'}`;

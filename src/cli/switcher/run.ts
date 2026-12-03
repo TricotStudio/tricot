@@ -24,6 +24,7 @@ import { useChatFields, watchBoard } from './live';
 import { findPtyHelper } from './pty';
 import { threadsAccess, type ChatCard } from './threadsSend';
 import { startHost, type HostedAgent, type HostOutcome, type TricotSetup } from './host';
+import { copyText } from '../../platform/clipboard';
 import { boardWakes } from './wake';
 
 export interface SwitcherRun {
@@ -107,6 +108,7 @@ export async function runSwitcher({ agents, key, live, tricot, wakeHolder }: Swi
     agents,
     key,
     helper,
+    copy: (text, toTerminal) => copyText(text, toTerminal),
     ...(feed && { live: feed }),
     ...(wakes && { wakes, ...(wakeHolder && { wakeHolder }) }),
     ...(live && tricot && { tricot: { ...tricot, url: live.url, ...(answers && { answers, threads: threadsAccess({ cards: edition.cards, ...(edition.relays && { relays: edition.relays }), url: live.url, board: live.board, headers, me: tricot.actor, answers, dataDir: live.dataDir }) }) } }),

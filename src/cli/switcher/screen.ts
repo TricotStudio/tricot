@@ -20,8 +20,9 @@
 // The package is CommonJS: its default export holds the classes, and its
 // types come by name (erased, so Node never looks for named exports).
 import xterm from '@xterm/headless';
-import type { IBufferCell as BufferCell, IBufferLine as BufferLine, Terminal } from '@xterm/headless';
+import type { IBufferCell as BufferCell, IBufferLine as BufferLine, IMarker, Terminal } from '@xterm/headless';
 import { KeyboardState } from './keyboard';
+import { textEnd, type Row, type Span } from './selection';
 
 // The real terminal's colours, as it answered OSC 10, 11 and 12: "rgb:1e1e/1e1e/1e1e".
 export interface TerminalColours {
@@ -37,6 +38,9 @@ export interface ScreenEvents {
   progress?(sequence: string): void; // a progress report (OSC 9;4)
   clipboard?(sequence: string): void; // a copy to the clipboard (OSC 52)
 }
+
+// Where a line of the history is, as the oldest lines are trimmed (markLine).
+export type LineMarker = IMarker;
 
 export type MouseTracking = 'none' | 'x10' | 'vt200' | 'drag' | 'any';
 export type MouseEncoding = 'default' | 'utf8' | 'sgr' | 'urxvt';
@@ -260,15 +264,48 @@ export class AgentScreen {
   }
 
   // Row y of what shows now, painted: its characters with their colours and
-  // styles, as SGR codes the real terminal reads with its own palette.
-  row(y: number): string {
+  // styles, as SGR codes the real terminal reads with its own palette. `mark`:
+  // the columns of it to draw highlighted, a selection (selection.ts).
+  row(y: number, mark?: Span): string {
     const buffer = this.term.buffer.active;
-    return paintLine(buffer.getLine(buffer.baseY + y), this.term.cols, this.cell);
+    return paintLine(buffer.getLine(buffer.baseY + y), this.term.cols, this.cell, mark);
   }
 
   // Line `index` of the normal screen and its history (0 is the oldest kept).
-  historyRow(index: number): string {
-    return paintLine(this.term.buffer.normal.getLine(index), this.term.cols, this.cell);
+  historyRow(index: number, mark?: Span): string {
+    return paintLine(this.term.buffer.normal.getLine(index), this.term.cols, this.cell, mark);
+  }
+
+  // The line of the screen showing now that is its first row: a row y of it is
+  // line `top + y`, which stays the same text as the screen scrolls.
+  get top(): number {
+    return this.term.buffer.active.baseY;
+  }
+
+  // A marker on line `line` of the normal screen and its history, which says
+  // where that line is as the history fills and a new line trims the oldest
+  // (`line` moves up, and is -1 once it is trimmed off); none on the alternate
+  // screen, which keeps no history.
+  markLine(line: number): IMarker | undefined {
+    const buffer = this.term.buffer.active;
+    return this.term.registerMarker(line - (buffer.baseY + buffer.cursorY));
+  }
+
+  // Line `index` as a selection reads it (selection.ts Row), in the screen
+  // showing now or, with `normal`, the normal screen and its history: the
+  // text of each column, whether a wrap carried it over from the line
+  // before, and where its text ends (all of it, where another line carries on).
+  rowOf(index: number, normal = false): Row | undefined {
+    const buffer = normal ? this.term.buffer.normal : this.term.buffer.active;
+    const line = buffer.getLine(index);
+    if (!line) return undefined;
+    const cells: string[] = [];
+    for (let x = 0; x < this.term.cols; x++) {
+      if (!line.getCell(x, this.cell)) break;
+      cells.push(this.cell.getWidth() === 0 ? '' : this.cell.getChars() || ' ');
+    }
+    const carried = buffer.getLine(index + 1)?.isWrapped ?? false;
+    return { cells, end: carried ? cells.length : textEnd(cells), ...(line.isWrapped && { wraps: true }) };
   }
 
   // Row y as plain text, for tests and transcripts.
@@ -306,15 +343,16 @@ export class AgentScreen {
   }
 }
 
-// A cell's look as SGR parameters; '' for the terminal's own.
-function sgrOf(cell: BufferCell): string {
+// A cell's look as SGR parameters; '' for the terminal's own. `flip`: its
+// reverse video the other way round (a selection's highlight).
+function sgrOf(cell: BufferCell, flip = false): string {
   const codes: (number | string)[] = [];
   if (cell.isBold()) codes.push(1);
   if (cell.isDim()) codes.push(2);
   if (cell.isItalic()) codes.push(3);
   if (cell.isUnderline()) codes.push(4);
   if (cell.isBlink()) codes.push(5);
-  if (cell.isInverse()) codes.push(7);
+  if ((cell.isInverse() !== 0) !== flip) codes.push(7);
   if (cell.isInvisible()) codes.push(8);
   if (cell.isStrikethrough()) codes.push(9);
   if (cell.isOverline()) codes.push(53);
@@ -330,15 +368,16 @@ function sgrOf(cell: BufferCell): string {
 // One line as the real terminal should show it, from its first column: the
 // cells' characters, a style change only where the style changes, and the
 // blank end of the line erased rather than written. A wide character takes
-// its two columns; the cell after it holds nothing of its own.
-export function paintLine(line: BufferLine | undefined, cols: number, cell: BufferCell): string {
+// its two columns; the cell after it holds nothing of its own. The cells in
+// `mark` (columns, `to` not included) have their reverse video flipped.
+export function paintLine(line: BufferLine | undefined, cols: number, cell: BufferCell, mark?: Span): string {
   if (!line) return '\x1b[0m\x1b[K';
   const parts: { sgr: string; text: string; width: number }[] = [];
   for (let x = 0; x < cols; x++) {
     if (!line.getCell(x, cell)) break;
     const width = cell.getWidth();
     if (width === 0) continue;
-    const sgr = sgrOf(cell);
+    const sgr = sgrOf(cell, mark !== undefined && x < mark.to && x + width > mark.from);
     const text = cell.getChars() || ' ';
     const last = parts.at(-1);
     if (last && last.sgr === sgr) {

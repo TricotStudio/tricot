@@ -16,6 +16,10 @@
 //   the wheel                 where the agent showing didn't ask for the mouse: the
 //                             host scrolls (its history, the chat, or ↑ ↓ for an
 //                             agent drawing its own screen)
+//   a drag above the strip    where the agent showing didn't ask for the mouse: the
+//                             host selects the text under it and copies it on
+//                             release; a double click picks a word, a triple click
+//                             a line
 //
 // The switch key is Tricot's alone: it never reaches an agent, in any form.
 // Each of these keys counts in whichever form the real terminal sends it
@@ -37,14 +41,20 @@
 // The mouse: a press on the strip is Tricot's, and so are its drag and its
 // release, wherever they land; the left button picks the tab under it.
 // Above the strip, the agent showing gets what it asked for and nothing more,
-// in the encoding it asked for (mouse.ts), and the wheel it didn't ask for
-// goes to the host, as does a left press (the Tricot tab opens a link
-// clicked there, T36); the rest goes nowhere. A drag the agent began that ends
-// on the strip reaches it at its last row, as a terminal keeps a drag that
-// leaves its window at the edge. In the scroll view, no report reaches the
-// agent, and the wheel scrolls.
+// in the encoding it asked for (mouse.ts). Where it asked for none (the
+// Tricot tab, an agent that didn't ask, the scroll view), the report is
+// Tricot's: the wheel goes to the host to scroll, and the left button selects
+// text (`select`: its press, each drag and its release, with the cell and the
+// count of clicks, a second or third in quick succession on one cell, which
+// pick a word and a line). A click that didn't move is also a `point`, sent
+// when the button is let go (the Tricot tab opens a link clicked there, T36);
+// the rest goes nowhere. Where the agent asked for the mouse, it does its own
+// selecting and its reports reach it as asked, whatever the button. A drag the
+// agent or the selection began that ends on the strip reaches it at its last
+// row, as a terminal keeps a drag that leaves its window at the edge. In the
+// scroll view, no report reaches the agent, and the wheel scrolls.
 import { isModifierKey, legacyOf, readKey, type KeyEvent } from './keyboard';
-import { encodeMouse, forTracking, isLeftPress, isPress, isWheel, NO_MOUSE, readMouse, wheelDown, wheelUp, type MouseReport, type MouseWanted } from './mouse';
+import { encodeMouse, forTracking, isLeftDrag, isLeftPress, isLeftRelease, isPress, isWheel, NO_MOUSE, readMouse, wheelDown, wheelUp, type MouseReport, type MouseWanted } from './mouse';
 
 export interface SwitchKey {
   byte: number; // 0x1c
@@ -63,7 +73,8 @@ export type HostAction =
   | { kind: 'scroll-view' }
   | { kind: 'click'; column: number } // on the strip, from 1
   | { kind: 'wheel'; up: boolean } // a turn of it, not for the agent showing
-  | { kind: 'point'; column: number; row: number } // a left press above the strip, not for the agent showing, from 1
+  | { kind: 'point'; column: number; row: number } // a left click above the strip that didn't move (the button let go where it was pressed), not for the agent showing, from 1
+  | { kind: 'select'; phase: 'press' | 'drag' | 'release'; column: number; row: number; clicks: number } // the left button above the strip, not for the agent showing, from 1; `clicks`: 1, 2 or 3 in quick succession on a cell
   | { kind: 'suspend' } // Ctrl+Z
   | { kind: 'scroll'; lines: number } // up when positive
   | { kind: 'scroll-page'; pages: number }
@@ -88,6 +99,7 @@ const PASTE_END = `${ESC}[201~`;
 const CTRL_Z = 0x1a;
 export const ARM_MS = 1_000;
 const HOLD_MS = 30;
+export const CLICK_MS = 500; // a press this soon after one on the same cell is its second click, or its third
 
 // The start of something the router must see whole, cut off at the end of a
 // read: a paste mark, a mouse report, a key in the protocols' forms, an arrow
@@ -125,6 +137,8 @@ export class InputRouter {
   private readonly held = new Set<number>(); // keys whose press was taken here: their repeats and release are too
   private pressed = 0; // the mouse button last pressed, for a release in the first encoding, which doesn't say
   private mouseHeld: 'strip' | 'above' | undefined; // where the button held down was pressed
+  private lastPress: { at: number; column: number; row: number; clicks: number } | undefined; // the left press above the strip before, for counting clicks
+  private selecting: { column: number; row: number; clicks: number; moved: boolean } | undefined; // the left press being followed as a selection
   private readonly now: () => number;
 
   constructor(private readonly options: RouterOptions) {
@@ -324,8 +338,10 @@ export class InputRouter {
       if (this.mouseHeld !== 'above' || isWheel(r)) return;
       r = { ...r, row: strip - 1 };
     }
-    if (press) this.mouseHeld = 'above';
-    else if (r.release) this.mouseHeld = undefined;
+    if (press) {
+      this.mouseHeld = 'above';
+      this.selecting = undefined;
+    } else if (r.release) this.mouseHeld = undefined;
     const wheel = wheelUp(r) || wheelDown(r) ? { kind: 'wheel' as const, up: wheelUp(r) } : undefined;
     const wanted = this.options.scrolling() ? NO_MOUSE : (this.options.mouse?.() ?? NO_MOUSE);
     const kept = forTracking(r, wanted.tracking);
@@ -333,6 +349,31 @@ export class InputRouter {
       const bytes = encodeMouse(kept, wanted.encoding);
       if (bytes) pass(bytes);
     } else if (wheel) act(wheel);
-    else if (press && isLeftPress(r) && !this.options.scrolling()) act({ kind: 'point', column: r.column, row: r.row });
+    else if (wanted.tracking === 'none') this.select(r, act);
+  }
+
+  // The left button where the agent asked for no mouse: a selection's press,
+  // drags and release, and a click that didn't move as a point too.
+  private select(r: MouseReport, act: (action: HostAction) => void): void {
+    if (isLeftPress(r)) {
+      const last = this.lastPress;
+      const again = last && this.now() - last.at <= CLICK_MS && last.column === r.column && last.row === r.row;
+      const clicks = again ? (last.clicks % 3) + 1 : 1;
+      this.lastPress = { at: this.now(), column: r.column, row: r.row, clicks };
+      this.selecting = { column: r.column, row: r.row, clicks, moved: false };
+      act({ kind: 'select', phase: 'press', column: r.column, row: r.row, clicks });
+      return;
+    }
+    const s = this.selecting;
+    if (!s) return;
+    if (isLeftDrag(r)) {
+      if (r.column !== s.column || r.row !== s.row) s.moved = true;
+      act({ kind: 'select', phase: 'drag', column: r.column, row: r.row, clicks: s.clicks });
+    } else if (isLeftRelease(r)) {
+      this.selecting = undefined;
+      if (r.column !== s.column || r.row !== s.row) s.moved = true;
+      act({ kind: 'select', phase: 'release', column: r.column, row: r.row, clicks: s.clicks });
+      if (!s.moved && s.clicks === 1) act({ kind: 'point', column: s.column, row: s.row });
+    }
   }
 }

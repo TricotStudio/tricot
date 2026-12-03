@@ -20,6 +20,19 @@
 // the person; a hidden one that rings "wants you" in the strip (strip.ts),
 // which also shows each agent's step from the board (live.ts).
 //
+// Where no agent asked for the mouse (the Tricot tab, an agent that didn't,
+// the scroll view), a drag above the strip selects text, as it does in the
+// agents that do their own selecting: the host highlights it as the drag
+// goes (reverse video, drawn into the rows it paints), and copies it when the
+// button is let go (HostOptions.copy), saying in the strip where it went. A
+// double click picks a word, a triple click a line. The selection is of lines
+// of the agent's buffer, so it stays on its text as the screen scrolls, and a
+// drag held on the top or bottom row of an agent's screen scrolls it as it
+// goes. It lasts until the next press, a key, a switch of tab, a resize, or
+// (in the Tricot tab) a change in the text under it. What a selection is, and
+// what it copies, is selection.ts's; what the Tricot tab means to be copied
+// of its rows (leaving out the gutter and padding) is its frame's `copy`.
+//
 // The keyboard protocols an agent asks for (keyboard.ts) follow it too, so
 // Shift+Enter reaches it as itself. The real terminal is asked once,
 // at the start, whether it speaks the kitty keyboard protocol. If it does,
@@ -65,10 +78,12 @@ import type { LiveFeed } from './live';
 import { modeChanges, PLAIN_MODES, terminalModes } from './modes';
 import { NO_MOUSE } from './mouse';
 import { spawnPty, type Pty, type PtyHelper } from './pty';
-import { AgentScreen, type InputModes, type TerminalColours } from './screen';
+import { AgentScreen, type InputModes, type LineMarker, type TerminalColours } from './screen';
 import type { Colours } from './homeView';
+import { extend, markRow, onRow, paneAt, samePoint, tabRows, textOf, textUnder, unitAt, type Grain, type Range, type Rows, type Span } from './selection';
 import { agentWords, isLight, renderStrip, type AgentNow, type StripEntry, type StripLayout } from './strip';
 import { linkAt, type TabFrame } from './tabView';
+import { osc52, type CopyOutcome } from '../../platform/clipboard';
 import type { ThreadsAccess } from './threadsTab';
 import { TricotTab, waitingFrom, type AddChoice } from './tricotTab';
 import { Wakes, type WakeLink, type WakesOptions } from './wake';
@@ -144,6 +159,9 @@ export interface HostOptions {
   kitty?: boolean;
   now?: () => number;
   closeMs?: number; // how long closing agents get before they are let go
+  // Copies what a drag selected (src/platform/clipboard.ts); `toTerminal`
+  // writes to the real terminal, for OSC 52. None: OSC 52 alone.
+  copy?: (text: string, toTerminal: (bytes: string) => void) => Promise<CopyOutcome>;
 }
 
 export interface HostOutcome {
@@ -190,6 +208,21 @@ interface Agent extends AgentNow {
   cleanup?: () => void; // what was made for it alone, taken away when it ends
 }
 
+// What a drag, a double click or a triple click picked (selection.ts), in the tab it was made in.
+interface Selecting {
+  tab: number; // the tab it was made in
+  pane: number; // the pane of the Tricot tab the press was in (CopySpan.pane)
+  alt: boolean; // an agent drawing its own screen then: its lines are that screen's, not the history's
+  grain: Grain; // what the press picked: a cell, a word or a line
+  anchor: Range; // that
+  range?: Range; // what is picked now: none for a click, or a drag back to where it began
+  down: boolean; // the button is still held
+  pointer: { column: number; row: number }; // where it is, from 1
+  under?: string; // the text under the range when it was picked: in the Tricot tab, the highlight goes when it changes
+  marker?: LineMarker; // on the line pressed on, in an agent's history: where that line is as a full history trims its oldest lines
+  at: number; // the line the marker was on when the lines held here were last moved to match it
+}
+
 export const TRICOT_TAB = -1;
 export const MAX_AGENTS = 9; // as many as the switch key's digits pick
 const RELAUNCH_MS = 2 * 60_000; // a thread's owner that ended is started again after this, at the soonest
@@ -209,6 +242,7 @@ const SYNC_WAIT_MS = 150; // the most a frame asked to be shown whole is waited 
 const FRAME_MS = 8;
 const DRAWING_GAP_MS = 750; // a pause this long ends a run of drawing above its prompt (wake.ts: a turn it began on its own)
 const WHEEL_LINES = 3; // what a turn of the wheel scrolls the scroll view and the chat by; an agent drawing its own screen gets one ↑ or ↓
+const AUTOSCROLL_MS = 50; // a drag held on an agent's top or bottom row scrolls it a row this often
 // The Tricot tab reads pastes whole (a reason for a denial), and nothing else.
 const TAB_MODES: InputModes = { ...PLAIN_MODES, bracketedPaste: true };
 
@@ -229,6 +263,9 @@ export function startHost(options: HostOptions): Host {
   let painted: string[] = [];
   let tabShown: string[] = [];
   let tabLinks: TabFrame['links']; // where the links are in the Tricot tab as shown
+  let tabCopy: TabFrame['copy']; // what a selection copies of its rows, as shown
+  let selecting: Selecting | undefined;
+  let autoTimer: NodeJS.Timeout | undefined; // scrolling a screen as a drag is held at its edge
   let tabDrawn: TabFrame | undefined; // the Tricot tab as last drawn, painted again for a tick that changes nothing in it
   let stripShown = '';
   let cursorShown = '';
@@ -359,12 +396,30 @@ export function startHost(options: HostOptions): Host {
     if (drawn) {
       tabShown = drawn.plain;
       tabLinks = drawn.links;
+      tabCopy = drawn.copy;
       // The wordmark knitting: its next stitch, through this same scheduling.
       const next = tab!.nextFrame();
       if (next !== undefined) schedule(next);
     }
+    // A selection goes with the text it was over: another screen than it was made on, or in the Tricot tab other words;
+    // in a history that trims, the lines it holds move with their text, and it goes with its first line.
+    if (selecting && !follow(selecting)) forget();
+    if (selecting && (selecting.alt !== (agent?.screen.altScreen ?? false) || (!agent && selecting.range && selecting.under !== textUnder(selectionRows(selecting)!, selecting.range)))) forget();
+    const picked = selecting?.range;
+    const pickedRows = picked && selectionRows(selecting!);
+    const top = agent ? (scroll ? scroll.top : agent.screen.top) : 0;
+    // The columns of line `line` that the selection takes in, to draw highlighted.
+    const marks = (line: number): Span[] => {
+      const rows = picked && line >= picked.from.line && line <= picked.to.line ? pickedRows : undefined;
+      const read = rows?.(line);
+      return read ? onRow(read, picked!, line) : [];
+    };
     for (let y = 0; y < appRows(); y++) {
-      const row = drawn ? (drawn.rows[y] ?? '\x1b[0m\x1b[K') : scroll ? agent!.screen.historyRow(scroll.top + y) : agent!.screen.row(y);
+      const row = drawn
+        ? markRow(drawn.rows[y] ?? '\x1b[0m\x1b[K', marks(y))
+        : scroll
+          ? agent!.screen.historyRow(scroll.top + y, marks(top + y)[0])
+          : agent!.screen.row(y, marks(top + y)[0]);
       if (painted[y] !== row) {
         out += `\x1b[${y + 1};1H${row}`;
         painted[y] = row;
@@ -424,6 +479,7 @@ export function startHost(options: HostOptions): Host {
       t.write('\x1b]9;4;0\x1b\\');
       progressShown = false;
     }
+    clearSelection();
     visible = j;
     scroll = undefined;
     const shown = j === TRICOT_TAB ? undefined : agents[j];
@@ -439,6 +495,143 @@ export function startHost(options: HostOptions): Host {
     flash = { text, until: now() + ms, ...(answer && { answer }) };
     schedule();
     setTimeout(() => schedule(), ms + 20).unref?.();
+  }
+
+  // ---- selecting -------------------------------------------------------------------
+
+  // The rows of the tab a selection was made in, as a selection reads them.
+  function selectionRows(s: Selecting): Rows | undefined {
+    if (s.tab === TRICOT_TAB) return tabRows(tabShown, tabCopy, s.pane);
+    const screen = agents[s.tab]?.screen;
+    return screen && ((line) => screen.rowOf(line, scroll !== undefined));
+  }
+
+  // The line a row of the screen showing (from 0) is: the Tricot tab's row, or a line of the agent's buffer, which stays the same text as it scrolls.
+  const lineAt = (row: number): number => (visible === TRICOT_TAB ? row : (scroll ? scroll.top : agents[visible].screen.top) + row);
+
+  function forget(): void {
+    selecting?.marker?.dispose();
+    selecting = undefined;
+    stopAutoscroll();
+  }
+
+  function clearSelection(): void {
+    if (!selecting) return stopAutoscroll();
+    forget();
+    schedule();
+  }
+
+  // Once an agent's history is full, each new line trims the oldest and every line number falls by one: the marker on
+  // the line pressed on says by how much, and the lines the selection holds move with it, so it stays on its text.
+  // Whether it can: not when that line itself was trimmed off.
+  function follow(s: Selecting): boolean {
+    if (!s.marker) return true;
+    const line = s.marker.line;
+    if (line < 0) return false;
+    const by = line - s.at;
+    if (by) {
+      const moved = (r: Range): Range => ({ from: { ...r.from, line: r.from.line + by }, to: { ...r.to, line: r.to.line + by } });
+      s.anchor = moved(s.anchor);
+      if (s.range) s.range = moved(s.range);
+      s.at = line;
+    }
+    return true;
+  }
+
+  // A press picks a cell, a word or a line (a click, a double, a triple), and what was picked before goes.
+  function beginSelect(column: number, row: number, clicks: number, showing: Agent | undefined): void {
+    clearSelection();
+    const grain: Grain = clicks >= 3 ? 'line' : clicks === 2 ? 'word' : 'char';
+    const point = { column: column - 1, line: lineAt(row - 1) };
+    const s: Selecting = { tab: visible, pane: showing ? 0 : paneAt(tabCopy, column - 1, row - 1), alt: showing?.screen.altScreen ?? false, grain, anchor: { from: point, to: point }, down: true, pointer: { column, row }, at: point.line };
+    const rows = selectionRows(s);
+    if (!rows) return;
+    s.marker = showing && !s.alt ? showing.screen.markLine(point.line) : undefined;
+    s.at = s.marker?.line ?? point.line;
+    const unit = unitAt(rows, point, grain);
+    if (unit) s.anchor = unit;
+    if (grain !== 'char' && unit) {
+      s.range = unit;
+      s.under = textUnder(rows, unit);
+    }
+    selecting = s;
+    schedule();
+  }
+
+  // The pointer moved with the button held: everything from the press's unit to the pointer's is picked.
+  function dragTo(column: number, row: number): void {
+    const s = selecting;
+    if (s && !follow(s)) return forget();
+    const rows = s?.down ? selectionRows(s) : undefined;
+    if (!s || !rows) return;
+    s.pointer = { column, row };
+    const point = { column: column - 1, line: lineAt(row - 1) };
+    const head = unitAt(rows, point, s.grain) ?? { from: point, to: point };
+    s.range = s.grain === 'char' && samePoint(s.anchor.from, point) ? undefined : extend(s.anchor, head);
+    s.under = s.range && textUnder(rows, s.range);
+    schedule();
+    autoscroll();
+  }
+
+  // The button let go: what is picked is copied, and stays highlighted.
+  function endSelect(column: number, row: number): void {
+    const s = selecting;
+    if (!s?.down) return;
+    if (column !== s.pointer.column || row !== s.pointer.row) dragTo(column, row);
+    if (selecting !== s) return; // its first line was trimmed off
+    s.down = false;
+    stopAutoscroll();
+    const rows = selectionRows(s);
+    const text = s.range && rows ? textOf(rows, s.range) : '';
+    if (!text) {
+      forget();
+      schedule();
+      return;
+    }
+    copy(text);
+  }
+
+  // To the clipboard, and the strip says where it went: only a copy a system confirms is "Copied", not OSC 52, which no terminal answers.
+  function copy(text: string): void {
+    const toTerminal = (bytes: string) => t.write(bytes);
+    const size = [...text].length;
+    const characters = size === 1 ? '1 character' : `${size} characters`;
+    const outcome: Promise<CopyOutcome> = options.copy ? Promise.resolve().then(() => options.copy!(text, toTerminal)) : Promise.resolve().then(() => (toTerminal(osc52(text)), { via: 'terminal' }));
+    void outcome.then(
+      (done) => (done.via === 'none' ? say(`Not copied: ${done.reason}`, ANSWER_HINT_MS) : say(done.via === 'terminal' ? `Sent ${characters} to the terminal's clipboard` : `Copied ${characters}`)),
+      (error: unknown) => say(`Not copied: ${error instanceof Error ? error.message : error}`, ANSWER_HINT_MS),
+    );
+  }
+
+  // Which way a held drag scrolls its screen: up from the top row, down from the bottom, where it is an agent's own history.
+  function edge(): 1 | -1 | 0 {
+    const s = selecting;
+    const agent = s?.down && s.tab !== TRICOT_TAB ? agents[s.tab] : undefined;
+    if (!s || !agent || agent.screen.altScreen) return 0;
+    return s.pointer.row <= 1 ? 1 : s.pointer.row >= appRows() ? -1 : 0;
+  }
+
+  function stopAutoscroll(): void {
+    clearInterval(autoTimer);
+    autoTimer = undefined;
+  }
+
+  // The pointer stays still while it is held, so no report comes: a timer scrolls a row at a time and takes the pointer's new line in.
+  function autoscroll(): void {
+    if (!edge()) return stopAutoscroll();
+    autoTimer ??= setInterval(() => {
+      const way = edge();
+      const s = selecting;
+      if (!way || !s) return stopAutoscroll();
+      const screen = agents[s.tab].screen;
+      if (way > 0) {
+        if (!scroll && !screen.history) return;
+        scroll ??= { top: screen.history }; // into the history, as the wheel goes
+        moveScroll(1);
+      } else if (scroll) moveScroll(-1);
+      dragTo(s.pointer.column, s.pointer.row);
+    }, AUTOSCROLL_MS);
+    autoTimer.unref?.();
   }
 
   function moveScroll(lines: number): void {
@@ -472,6 +665,8 @@ export function startHost(options: HostOptions): Host {
   function act(action: HostAction): void {
     if (finished) return;
     const showing = visible === TRICOT_TAB ? undefined : agents[visible];
+    // The highlight stays until the next press, key, switch or resize: the wheel scrolls under it, and a click that didn't move follows its release.
+    if (action.kind !== 'select' && action.kind !== 'wheel' && action.kind !== 'point') clearSelection();
     switch (action.kind) {
       case 'send':
         if (!showing) tab?.key(action.data);
@@ -511,6 +706,11 @@ export function startHost(options: HostOptions): Host {
       }
       case 'wheel':
         wheel(showing, action.up);
+        return;
+      case 'select':
+        if (action.phase === 'press') beginSelect(action.column, action.row, action.clicks, showing);
+        else if (action.phase === 'drag') dragTo(action.column, action.row);
+        else endSelect(action.column, action.row);
         return;
       case 'point': {
         const url = !showing && !scroll ? linkAt({ rows: [], plain: [], links: tabLinks }, action.column - 1, action.row - 1) : undefined;
@@ -794,6 +994,7 @@ export function startHost(options: HostOptions): Host {
   function leave(agent: Agent): void {
     const at = agents.indexOf(agent);
     if (at < 0) return;
+    clearSelection(); // the tabs after it change places
     if (visible === at) switchTo(TRICOT_TAB); // never so: it is stopped from the Tricot tab
     agents.splice(at, 1);
     for (const [place, a] of agents.entries()) a.index = place;
@@ -863,6 +1064,7 @@ export function startHost(options: HostOptions): Host {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
+    stopAutoscroll();
     void wakes.stop();
     router.dispose();
     for (const cleanup of cleanups.splice(0)) cleanup();
@@ -918,6 +1120,7 @@ export function startHost(options: HostOptions): Host {
           agent.pty?.resize(size.cols, appRows());
         }
         if (scroll) scroll.top = Math.min(scroll.top, agents[visible].screen.history);
+        clearSelection();
         clearFirst = true;
         tabDrawn = undefined;
         frame();
@@ -967,6 +1170,7 @@ export function startHost(options: HostOptions): Host {
       if (!begun || finished || suspended) return;
       clearTimeout(timer);
       timer = undefined;
+      clearSelection();
       t.write(restoreSequence());
       progressShown = false;
       suspended = true;
@@ -974,6 +1178,7 @@ export function startHost(options: HostOptions): Host {
     },
     restoreNow() {
       if (finished) return;
+      stopAutoscroll();
       if (begun) t.write(restoreSequence());
       for (const agent of all) {
         agent.pty?.dispose();

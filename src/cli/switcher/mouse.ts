@@ -1,10 +1,12 @@
 // The mouse, as the real terminal reports it and as an agent asked for it
-// (T30). Tricot keeps the terminal reporting presses and releases in every
-// tab, in SGR (modes.ts terminalModes), so a click on the strip always
-// switches; the router (keys.ts) reads each report here, and what reaches an
-// agent is what it asked for: the tracking it set (presses only, presses and
-// releases, drags, or any motion), in the encoding it set (the first one,
-// UTF-8, SGR or URXVT), as a terminal set that way would have sent it.
+// (T30). Tricot keeps the terminal reporting presses, releases and drags in
+// every tab, in SGR (modes.ts terminalModes), so a click on the strip always
+// switches and a drag can select text (host.ts); the router (keys.ts) reads
+// each report here. What reaches an agent is what it asked for: the tracking
+// it set (presses only, presses and releases, drags, or any motion), in the
+// encoding it set (the first one, UTF-8, SGR or URXVT), as a terminal set that
+// way would have sent it. One that asked for none gets nothing, and its drags
+// are Tricot's to select with.
 import type { MouseEncoding, MouseTracking } from './screen';
 
 // A report, as SGR gives it: `code` holds the button (0 left, 1 middle, 2
@@ -34,6 +36,9 @@ export const isPress = (r: MouseReport): boolean => !r.release && !isMotion(r) &
 export const wheelUp = (r: MouseReport): boolean => isWheel(r) && (r.code & 3) === 0;
 export const wheelDown = (r: MouseReport): boolean => isWheel(r) && (r.code & 3) === 1;
 export const isLeftPress = (r: MouseReport): boolean => isPress(r) && (r.code & ~MODIFIERS) === 0;
+// Motion with the left button held (a drag), or the left button let go.
+export const isLeftDrag = (r: MouseReport): boolean => !r.release && isMotion(r) && !isWheel(r) && (r.code & ~(MODIFIERS | 32)) === 0;
+export const isLeftRelease = (r: MouseReport): boolean => r.release && !isMotion(r) && !isWheel(r) && (r.code & ~MODIFIERS) === 0;
 const buttonHeld = (r: MouseReport): boolean => (r.code & 3) !== 3;
 
 // A report at the start of `text`, and the bytes it took: SGR (CSI < b;x;y M

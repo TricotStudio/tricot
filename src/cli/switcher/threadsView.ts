@@ -106,9 +106,9 @@ import { shownTitle } from '../../core/threads';
 import type { Reaction } from '../../core/types';
 import { isWindows } from '../../platform/os';
 import { columns, columnsOf, fit, type Tone, type Working } from './strip';
-import { bodyRows, linksIn, wrapLine, type CardLink } from './chatMarkdown';
+import { bodyRows, linksIn, wrapLine, wrapRows, type CardLink } from './chatMarkdown';
 import { and, ink, inkOr, shade, toneSgr, type Look } from './palette';
-import { BOLD, DIM, ago, alertIn, asSent, brandIn, cutParts, mutedIn, oneLine, onBand, paint, yesNo, type Part, type TabFrame } from './tabView';
+import { BOLD, DIM, ago, alertIn, asSent, brandIn, copied, cutParts, mutedIn, oneLine, onBand, paint, yesNo, type Copy, type Part, type TabFrame } from './tabView';
 
 // ---- what is in the list -----------------------------------------------------------
 
@@ -141,7 +141,7 @@ export const EDGE = 2; // the columns kept empty at the stream's right edge, so 
 const PLAIN_LOOK: Look = { colours: '256', light: false };
 
 // Where a message's text is cut and what it links to (chatMarkdown.ts), for the views that import them from here.
-export { linksIn, wrapLine, type CardLink };
+export { linksIn, wrapLine, wrapRows, type CardLink };
 
 // The panel's columns in a window `cols` wide, and whether it is beside the
 // stream: about a third of a wide window, from thirty to forty-four
@@ -243,13 +243,13 @@ export function workingRow(working: Working[], cols: number, now: number, look: 
   const muted = mutedIn(look);
   const parts: Part[] = [spin];
   working.forEach((w, i) => {
-    if (i) parts.push([sep, DIM]);
+    if (i) parts.push(copied(sep, DIM));
     const words = w.lasted ? `${w.words} · ${w.lasted}` : w.words;
     const name = safe(w.name);
     const at = name.indexOf(' · '); // an agent that works in a thread is named for it: "Claude · Cache headers"
-    if (at > 0) parts.push([name.slice(0, at), BOLD], [' · ', DIM], [name.slice(at + 3), muted]);
-    else parts.push([name, BOLD]);
-    parts.push([`: ${fit(safe(words), each)}`, muted]);
+    if (at > 0) parts.push(copied(name.slice(0, at), BOLD), copied(' · ', DIM), copied(name.slice(at + 3), muted));
+    else parts.push(copied(name, BOLD));
+    parts.push(copied(`: ${fit(safe(words), each)}`, muted));
   });
   return cutParts(parts, cols - 1);
 }
@@ -360,8 +360,8 @@ export function reactionsLine(reactions: Reaction[] | undefined, me: string, wid
   if (!groups.length) return undefined;
   const parts: Part[] = indent ? [[' '.repeat(indent)]] : [];
   groups.forEach(({ emoji, reactions: these }, i) => {
-    if (i) parts.push([' · ', DIM]);
-    parts.push([`${emoji} `], [reactors(these, me), these.some((r) => isMe(r.by, me)) ? BOLD : mutedSgr(look)]);
+    if (i) parts.push(copied(' · ', DIM));
+    parts.push(copied(`${emoji} `), copied(reactors(these, me), these.some((r) => isMe(r.by, me)) ? BOLD : mutedSgr(look)));
   });
   return cutParts(parts, width);
 }
@@ -397,10 +397,10 @@ export function messageRows(body: string, reactions: Reaction[] | undefined, wid
   const rows: Part[][] = bodyRows(body, room, look, card, { onShade }).map((row) => (row.length ? led(row) : []));
   for (const file of images ?? []) {
     const link = pictureLink(file);
-    for (const row of wrapLine(`Image: ${safe(file)}`, room)) {
+    for (const { text: row, copy } of wrapRows(`Image: ${safe(file)}`, room)) {
       const label = row.startsWith('Image: ') ? 'Image: ' : '';
       const rest = row.slice(label.length);
-      rows.push(led([...(label ? ([[label, mutedSgr(look)]] as Part[]) : []), link ? [rest, undefined, link] : [rest, mutedSgr(look)]]));
+      rows.push(led([...(label ? [copied(label, mutedSgr(look))] : []), link ? [rest, undefined, link, copy] : copied(rest, mutedSgr(look), 0, copy)]));
     }
   }
   const reacted = reactionsLine(reactions, me, Math.max(1, width - EDGE), look, indent);
@@ -473,7 +473,7 @@ function listLines(view: PanelView, width: number, look: Look): { lines: Part[][
   let on = 0;
   const { groups } = view;
   const marker = view.keys ? brandIn(look) : muted; // the ❯: bold while the panel has the keys, quiet while the line does
-  const heading = (text: string, count: number, sgr = BOLD, counted = muted) => lines.push([[` ${text}`, sgr], ...(count ? ([[` · ${count}`, counted]] as Part[]) : [])]);
+  const heading = (text: string, count: number, sgr = BOLD, counted = muted) => lines.push([copied(` ${text}`, sgr, 1), ...(count ? [copied(` · ${count}`, counted)] : [])]);
   const thread = ({ entry }: Extract<ListItem, { kind: 'thread' }>) => {
     const { thread: t, waiting, unread } = entry;
     const here = t.id === view.at;
@@ -486,7 +486,8 @@ function listLines(view: PanelView, width: number, look: Look): { lines: Part[][
     const title = fit(oneLine(shownTitle(t)), Math.max(1, keepTime ? room - columns(when) - 3 : room));
     const gap = keepTime ? width - 5 - columns(lens) - columns(title) - columns(when) - 1 : 0;
     // ● waits on the person, • has replies they haven't seen.
-    lines.push([[` ${here ? '❯' : ' '} `, marker], [waiting ? '● ' : unread ? '• ' : '  ', waiting ? alert : ink('fresh', look)], ...(lens ? ([[lens, muted]] as Part[]) : []), [title, waiting || here ? BOLD : undefined], ...(keepTime ? ([[' '.repeat(gap)], [when, muted], [' ']] as Part[]) : [])]);
+    // What a selection copies of it: the lens, the title and the time, not the marks before them.
+    lines.push([[` ${here ? '❯' : ' '} `, marker], [waiting ? '● ' : unread ? '• ' : '  ', waiting ? alert : ink('fresh', look)], ...(lens ? [copied(lens, muted)] : []), copied(title, waiting || here ? BOLD : undefined), ...(keepTime ? ([[' '.repeat(gap)], copied(when, muted), [' ']] as Part[]) : [])]);
   };
   // The conversation's row: every quick question and its answer, in the stream, with when it was last said in.
   const conversation = ({ entry }: Extract<ListItem, { kind: 'conversation' }>) => {
@@ -495,7 +496,7 @@ function listLines(view: PanelView, width: number, look: Look): { lines: Part[][
     const when = ago(entry.last.at, view.now);
     const title = 'Conversation';
     const gap = Math.max(1, width - 5 - columns(title) - columns(when) - 1);
-    lines.push([[` ${here ? '❯' : ' '} `, marker], [entry.unread ? '• ' : '  ', ink('fresh', look)], [title, BOLD], [' '.repeat(gap)], [when, muted], [' ']]);
+    lines.push([[` ${here ? '❯' : ' '} `, marker], [entry.unread ? '• ' : '  ', ink('fresh', look)], copied(title, BOLD), [' '.repeat(gap)], copied(when, muted), [' ']]);
   };
   const work = groups.waiting.length + groups.recent.length + groups.earlier.length;
   const some = work > 0 || Boolean(groups.conversation);
@@ -515,7 +516,7 @@ function listLines(view: PanelView, width: number, look: Look): { lines: Part[][
   };
   if (groups.conversation) {
     drawn(rows(1));
-    if (!work) lines.push([['    No work sent on yet.', muted]]);
+    if (!work) lines.push([copied('    No work sent on yet.', muted, 4)]);
   }
   if (groups.waiting.length) {
     heading('Waiting on you', groups.waiting.length, and(BOLD, ink('alert', look)), alert);
@@ -539,8 +540,8 @@ export const safe = (text: string): string => asSent(oneLine(text));
 // The lenses to pick from: the thread it is for, a row each with its brief, scrolled so the highlighted one shows.
 function lensRows(lens: LensView, width: number, body: number, look: Look): Part[][] {
   const muted = mutedIn(look);
-  const head: Part[] = [[' Lens', BOLD], [` · ${fit(oneLine(lens.title), Math.max(1, width - 9))}`, muted]];
-  if (lens.form) return [head, ...lens.form.lines.flatMap((text) => wrapLine(text, Math.max(1, width - 3))).map((text): Part[] => [[`  ${text}`, muted]]).slice(0, body)];
+  const head: Part[] = [copied(' Lens', BOLD, 1), copied(` · ${fit(oneLine(lens.title), Math.max(1, width - 9))}`, muted)];
+  if (lens.form) return [head, ...lens.form.lines.flatMap((text) => wrapRows(text, Math.max(1, width - 3))).map(({ text, copy }): Part[] => [copied(`  ${text}`, muted, 2, copy)]).slice(0, body)];
   const room = Math.max(0, body - (lens.said ? 1 : 0));
   // The briefs line up after the longest name, unless a name is long: then that one pushes its own.
   const named = Math.min(14, Math.max(...lens.rows.map((row) => columns(oneLine(row.name)))));
@@ -548,11 +549,11 @@ function lensRows(lens: LensView, width: number, body: number, look: Look): Part
     const here = i === lens.at;
     const name = oneLine(row.name);
     const gap = ' '.repeat(Math.max(0, named - columns(name)) + 2);
-    const brief = row.brief ? ([[gap], [fit(oneLine(row.brief), Math.max(0, width - 6 - Math.max(named, columns(name)) - 2)), muted]] as Part[]) : [];
-    return [[` ${here ? '❯' : ' '} `, brandIn(look)], [row.current ? '✓ ' : '  '], [name, here ? BOLD : undefined], ...brief];
+    const brief = row.brief ? ([[gap], copied(fit(oneLine(row.brief), Math.max(0, width - 6 - Math.max(named, columns(name)) - 2)), muted)] as Part[]) : [];
+    return [[` ${here ? '❯' : ' '} `, brandIn(look)], [row.current ? '✓ ' : '  '], copied(name, here ? BOLD : undefined), ...brief];
   });
   const first = lines.length <= room ? 0 : Math.min(Math.max(0, lens.at - Math.floor(room / 2)), lines.length - room);
-  const said: Part[][] = lens.said ? [[[` ${safe(lens.said.text)}`, lens.said.tone === 'alert' ? alertIn(look) : muted]]] : [];
+  const said: Part[][] = lens.said ? [[copied(` ${safe(lens.said.text)}`, lens.said.tone === 'alert' ? alertIn(look) : muted, 1)]] : [];
   return [head, ...lines.slice(first, first + room), ...said];
 }
 
@@ -563,20 +564,20 @@ export function panelRows(view: PanelView, width: number, height: number, look: 
   const alert = alertIn(look);
   const muted = mutedIn(look);
   const body = Math.max(0, height - 1); // under the heading
-  const wrapped = (text: string, sgr: string | undefined): Part[][] => wrapLine(safe(text), Math.max(1, width - 3)).map((line): Part[] => [[`  ${line}`, sgr]]);
+  const wrapped = (text: string, sgr: string | undefined): Part[][] => wrapRows(safe(text), Math.max(1, width - 3)).map(({ text: line, copy }): Part[] => [copied(`  ${line}`, sgr, 2, copy)]);
   if (view.deletion) {
     const { title, said } = view.deletion;
-    const lines: Part[][] = [[[' Delete thread?', BOLD]], ...wrapLine(safe(title), Math.max(1, width - 3)).slice(0, 2).map((line): Part[] => [[`  ${line}`]])];
+    const lines: Part[][] = [[copied(' Delete thread?', BOLD, 1)], ...wrapRows(safe(title), Math.max(1, width - 3)).slice(0, 2).map(({ text: line, copy }): Part[] => [copied(`  ${line}`, undefined, 2, copy)])];
     lines.push(...(said ? wrapped(said.text, said.tone === 'alert' ? alert : muted) : wrapped('What it led to stays. You can undo this.', muted)));
     return lines.slice(0, body + 1);
   }
   if (view.lens) return lensRows(view.lens, width, body, look);
   const waiting = view.groups.waiting.length;
-  const head: Part[] = [[' Threads', BOLD], ...(waiting ? ([[` · ${waiting} waiting on you`, alert]] as Part[]) : [])];
+  const head: Part[] = [copied(' Threads', BOLD, 1), ...(waiting ? [copied(` · ${waiting} waiting on you`, alert)] : [])];
   const said: Part[][] = view.said?.text ? wrapped(view.said.text, view.said.tone === 'alert' ? alert : muted) : [];
   if (view.status) {
-    said.push([[`  ${view.status.text}`, view.status.tone === 'alert' ? alert : undefined]]);
-    if (view.status.hint) said.push([[`  ${view.status.hint}`, muted]]);
+    said.push([copied(`  ${view.status.text}`, view.status.tone === 'alert' ? alert : undefined, 2)]);
+    if (view.status.hint) said.push([copied(`  ${view.status.hint}`, muted, 2)]);
     return [head, ...said.slice(0, body)];
   }
   const { lines, on } = listLines(view, width, look);
@@ -676,7 +677,11 @@ function lineRows(compose: Compose, cols: number, count: number, look: Look): { 
   const rows = layout.slice(first, first + count).map(({ start, end }, i): Part[] => {
     const words = asSent(compose.text.slice(start, end));
     const more = (i === 0 && first > 0) || (i === count - 1 && first + count < layout.length);
-    return [...(i === 0 && first === 0 ? prompt : lead(more ? (i === 0 ? '↑' : '↓') : ' ', mutedIn(look))), [fit(words, room)]];
+    // A row cut from the one before it is that line of text wrapped (it was cut after a space, which stays on the row it
+    // ends, or inside a word): what is typed is copied as the line it is.
+    const wrapped = i > 0 && layout[first + i - 1].end === start;
+    const carry: Copy = wrapped ? (compose.text[start - 1] === ' ' ? 'wrap' : 'break') : 'text';
+    return [...(i === 0 && first === 0 ? prompt : lead(more ? (i === 0 ? '↑' : '↓') : ' ', mutedIn(look))), copied(fit(words, room), undefined, 0, carry)];
   });
   return { rows, x: LEAD + columns(asSent(compose.text.slice(layout[here].start, compose.cursor))), y: here - first };
 }
@@ -754,15 +759,20 @@ export function lastRow(keysRow: (lens: boolean, compact: boolean) => Part[], co
 
 // Rows drawn as a frame `rows` tall: a window too short for them all loses
 // those at the top first, so the line and the keys stay. `cursor` is the
-// line's, among the rows, and is kept while it shows.
-export function framed(parts: Part[][], rows: number, cols: number, cursor?: { x: number; y: number }): TabFrame {
+// line's, among the rows, and is kept while it shows. `beside`: the threads'
+// panel is at the right of the first `rows` of them, from column `from`, which
+// a selection keeps apart from the stream at its left (a pane of its own).
+export function framed(parts: Part[][], rows: number, cols: number, cursor?: { x: number; y: number }, beside?: { from: number; rows: number }): TabFrame {
   const cut = Math.max(0, parts.length - rows);
-  const out: TabFrame = { rows: [], plain: [], links: [] };
-  for (const row of parts.slice(cut)) {
-    const { line, plain, links } = paint(row, cols);
+  const out: TabFrame = { rows: [], plain: [], links: [], copy: [] };
+  for (const [y, row] of parts.entries()) {
+    if (y < cut) continue;
+    const { line, plain, links, copy } = paint(row, cols);
+    if (beside && y < beside.rows) for (const span of copy) if (span.from >= beside.from) span.pane = 1;
     out.rows.push(line);
     out.plain.push(plain);
     out.links!.push(links);
+    out.copy!.push(copy);
   }
   if (cursor && cursor.y >= cut) out.cursor = { x: Math.min(cols - 1, cursor.x), y: cursor.y - cut };
   return out;

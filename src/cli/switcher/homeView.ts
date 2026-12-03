@@ -88,12 +88,19 @@
 // characters, each lane's character saying where its work stands (| at work or
 // done, ! waiting on a person or their review, : not started), and bold and dim
 // carry the rest.
+//
+// What a selection copies of an item (tabView.ts Copy) is its words: a head, a
+// message's text as it was written (a list's bullets and a code block's text
+// included, a wrapped row carrying on the one before), a card's title and whom
+// it went to, a relay's head and what it says, the time under a bubble. Not
+// the yarn, the ❯, a square, a bar, a divider, the state a card shows beside
+// its title or the hint under a review.
 import { samePerson } from '../../core/format';
 import type { ChatPlace } from '../../core/chatStream';
 import { answeredWords, earlierWords, firstLine, ownName, relayWords, sentStateWords, verdictWords, type Strand, type StrandTone } from '../../core/homeConversation';
 import { columns, fit } from './strip';
 import { and, ink, inkOr, shade, toneSgr, type Look } from './palette';
-import { BOLD, DIM, cutParts, onBand, type Part } from './tabView';
+import { BOLD, DIM, copied, cutParts, onBand, type Part } from './tabView';
 import type { Divider, HomeMark, StreamItem } from './homeStream';
 import { EDGE, MEASURE, messageRows, mutedSgr, reactionsLine, safe, type CardLink } from './threadsView';
 
@@ -250,7 +257,7 @@ export interface MessageHead {
 
 function headParts(head: MessageHead, mark: Part, look: Look): Part[] {
   const quiet = mutedSgr(look);
-  return [mark, [head.name, BOLD], ...(head.agent ? ([['  agent', quiet]] as Part[]) : []), ...head.words.map((words): Part => [` · ${words}`, quiet]), [` · ${head.when}`, quiet]];
+  return [mark, copied(head.name, BOLD), ...(head.agent ? [copied('  agent', quiet)] : []), ...head.words.map((words): Part => copied(` · ${words}`, quiet)), copied(` · ${head.when}`, quiet)];
 }
 
 export interface MessageInput {
@@ -284,7 +291,7 @@ export function messageLayout(item: StreamItem, head: MessageHead, { width, me, 
     // It has no head, so ❯ goes just before its first row.
     const text = rows.map((row, i): Part[] => (i === 0 && selected && left >= 2 ? [[' '.repeat(left - 2)], mark, ...fill(row)] : [[' '.repeat(left)], ...fill(row)]));
     const pad: Part[] = [[' '.repeat(left)], [' '.repeat(size), bg]];
-    const when: Part[][] = !around.leads || sending ? [atRight([[head.when, mutedSgr(look)]], edge)] : [];
+    const when: Part[][] = !around.leads || sending ? [atRight([copied(head.when, mutedSgr(look))], edge)] : [];
     const reacted = reactionsLine(item.reactions, me, edge, look, 0);
     return { lines: [...before, ...(padded ? [pad] : []), ...text, ...(padded ? [pad] : []), ...when, ...(reacted ? [atRight(reacted, edge)] : [])], head: before.length + Number(padded) };
   }
@@ -332,13 +339,14 @@ export function homeLayout(item: StreamItem, input: HomeLineInput): ItemLines {
     const right = home.mine && shade(look) !== undefined;
     const lead: Part[] = right ? [[`${g.card} `, quiet]] : [mark, ['  '], [`${g.card} `, quiet]];
     const needs = home.tone === 'waiting' || home.tone === 'review';
+    // The card is copied as its title and who it went to: where its work stands is a mark beside them, as the square is.
     const state: Part[] = [['  '], ...square(home.tone, look), [sentStateWords(home.tone), needs ? needsYou(look) : toneSgr(home.tone, look)]];
     const words = home.taken && agent ? `Taken on by ${agent}` : safe(shownOf(item));
     // Where there is no room for both, the title keeps the room and who it went to goes, so where its work stands shows.
-    const sentTo: Part[] = home.taken || !agent ? [] : [[` · sent on to ${agent}`, quiet]];
+    const sentTo: Part[] = home.taken || !agent ? [] : [copied(` · sent on to ${agent}`, quiet)];
     const rowIn = (columnsLeft: number): Part[] => {
       const by = columnsLeft - used(lead) - used(state) - used(sentTo) >= Math.min(12, columns(words)) ? sentTo : [];
-      return cutParts([...lead, [fit(words, Math.max(4, columnsLeft - used(lead) - used(state) - used(by)))], ...by, ...state], columnsLeft);
+      return cutParts([...lead, copied(fit(words, Math.max(4, columnsLeft - used(lead) - used(state) - used(by)))), ...by, ...state], columnsLeft);
     };
     const row = rowIn(room);
     if (!right) return { lines: [...lines, row], head: headAt };
@@ -359,16 +367,16 @@ function relayLayout(item: StreamItem, home: Extract<HomeMark, { kind: 'relay' }
   const quiet = mutedSgr(look);
   const g = glyphsOf(look);
   const tone: Tone = relay.tone;
-  const linked = (text: string): Part => (link ? [text, BOLD, link] : [text, BOLD]);
+  const linked = (text: string): Part => (link ? [text, BOLD, link, 'text'] : copied(text, BOLD));
   const title: Part[] = [...(relay.label ? [linked(`${safe(relay.label)} `)] : []), linked(safe(relay.title))];
   const asking = relay.kind === 'question' && relay.needsYou;
   const replied = relay.kind === 'reply' && !relay.answer;
   const answered = (relay.kind === 'question' && !relay.needsYou) || (relay.kind === 'reply' && Boolean(relay.answer));
   const reviewing = relay.kind === 'review' && relay.needsYou;
   const verdict = relay.kind === 'review' ? verdictWords(relay, me) : undefined;
-  const when: Part = [` · ${clock(relay.at)}`, quiet];
-  const dot: Part = [' · ', DIM];
-  const blocked = (text: string): Part => [text, and(BOLD, toneSgr('blocked', look))];
+  const when: Part = copied(` · ${clock(relay.at)}`, quiet);
+  const dot: Part = copied(' · ', DIM);
+  const blocked = (text: string): Part => copied(text, and(BOLD, toneSgr('blocked', look)));
   // What is under the head, after a bar `depth` columns in: its text, drawn as a message's, in its room, and the hint or the words that fold it.
   const bar = (depth: number): Part[] => [[' '.repeat(depth)], [`${g.trunk} `, toneSgr(tone, look)]];
   const under = (depth: number, rows: Part[][]): Part[][] => rows.map((row) => [...bar(depth), ...row]);
@@ -378,18 +386,18 @@ function relayLayout(item: StreamItem, home: Extract<HomeMark, { kind: 'relay' }
   if (stacked) {
     // One line: what it is, when, and what it says, which is cut first; a question or a review chosen shows in full under it.
     const what: Part[] = asking
-      ? [dot, ['Asks: ', needsYou(look)], [safe(firstLine(relay.body))]]
+      ? [dot, copied('Asks: ', needsYou(look)), copied(safe(firstLine(relay.body)))]
       : reviewing
-        ? [dot, ['Waits for your review: ', needsYou(look)], [safe(firstLine(relay.body))]]
+        ? [dot, copied('Waits for your review: ', needsYou(look)), copied(safe(firstLine(relay.body)))]
         : relay.kind === 'blocked'
-          ? [dot, blocked('Blocked: '), [safe(firstLine(relay.body))]]
+          ? [dot, blocked('Blocked: '), copied(safe(firstLine(relay.body)))]
           : verdict
-            ? [[` · ${safe(verdict)}`, quiet]]
+            ? [copied(` · ${safe(verdict)}`, quiet)]
             : answered
-              ? [[` · ${safe(answeredWords(relay, me))}`, quiet]]
+              ? [copied(` · ${safe(answeredWords(relay, me))}`, quiet)]
               : replied
-                ? [dot, [safe(firstLine(relay.body))]]
-                : [[` · ${safe(firstLine(relay.body))}`, quiet]];
+                ? [dot, copied(safe(firstLine(relay.body)))]
+                : [copied(` · ${safe(firstLine(relay.body))}`, quiet)];
     const at = lines.length;
     lines.push(cutParts([mark, ['  '], ...square(tone, look), ...title, when, ...what], room));
     if ((asking || reviewing) && selected) lines.push(...said(4, relay.body));
@@ -398,17 +406,17 @@ function relayLayout(item: StreamItem, home: Extract<HomeMark, { kind: 'relay' }
     return { lines, head: at };
   }
   const words = relayWords(relay);
-  const earlier: Part[] = replied && relay.earlier ? [[` · ${earlierWords(relay)}`, quiet]] : [];
+  const earlier: Part[] = replied && relay.earlier ? [copied(` · ${earlierWords(relay)}`, quiet)] : [];
   const sgr = asking || reviewing ? needsYou(look) : relay.kind === 'blocked' ? toneSgr('blocked', look) : quiet;
   const at = lines.length;
-  lines.push(cutParts([mark, ...square(tone, look), ...title, dot, [words, sgr], when, ...earlier], room));
+  lines.push(cutParts([mark, ...square(tone, look), ...title, dot, copied(words, sgr), when, ...earlier], room));
   if (replied) lines.push(...shortRows(relay.body, width, me, look, card, bar(2)));
   else if (asking || reviewing) {
     lines.push(...said(2, relay.body));
     if (reviewing) lines.push(...line(2, [[REVIEW_HINT, DIM]]));
-  } else if (verdict) lines.push(...line(2, [[`${g.check}${safe(verdict)}`, DIM]]));
-  else if (answered) lines.push(...line(2, [[`${g.check}${safe(answeredWords(relay, me))}`, DIM]]));
-  else lines.push(...line(2, [[safe(firstLine(relay.body)), relay.kind === 'done' ? quiet : undefined]]));
+  } else if (verdict) lines.push(...line(2, [copied(`${g.check}${safe(verdict)}`, DIM, g.check.length)]));
+  else if (answered) lines.push(...line(2, [copied(`${g.check}${safe(answeredWords(relay, me))}`, DIM, g.check.length)]));
+  else lines.push(...line(2, [copied(safe(firstLine(relay.body)), relay.kind === 'done' ? quiet : undefined)]));
   return { lines, head: at };
 }
 

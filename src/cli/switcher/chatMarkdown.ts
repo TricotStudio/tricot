@@ -40,7 +40,7 @@ import type { NumberedPlace } from '../../core/chatStream';
 import { findRefs } from '../../core/refKinds';
 import { and, inkOr, shade, type Look } from './palette';
 import { columns, columnsOf } from './strip';
-import { asSent, BOLD, DIM, webAddresses, type FrameLink, type Part } from './tabView';
+import { asSent, BOLD, copied, DIM, webAddresses, type Copy, type FrameLink, type Part } from './tabView';
 
 // ---- wrapping ----------------------------------------------------------------------------
 
@@ -93,14 +93,24 @@ function cutRows(text: string, width: number, pad: number, indent = pad): Cut[] 
   }
 }
 
+// How a row of a line cut by `cutRows` carries on the one before it, for a selection to copy the line as it was
+// written (Copy): after a space the cut dropped, or inside a word it broke; the first row starts the line.
+const carries = (before: Cut | undefined, cut: Cut): Copy => (!before ? 'text' : cut.from > before.to ? 'wrap' : 'break');
+
 // One line of text cut into lines of at most `width` columns, at a space where
 // there is one, and else inside a word. A line's own indentation (a code
 // block's) goes on to the lines it is cut into, and a list item's ("- ", "* ",
 // "1. ") goes on to under its text, not under its marker.
 export function wrapLine(line: string, width: number): string[] {
+  return wrapRows(line, width).map(({ text }) => text);
+}
+
+// The same lines, each with how it carries on the one before.
+export function wrapRows(line: string, width: number): { text: string; copy: Copy }[] {
   const hang = /^ *(?:[-*+]|\d+[.)]) +/.exec(line)?.[0] ?? /^ */.exec(line)![0];
   const pad = Math.max(0, Math.min(hang.length, Math.floor(width / 2)));
-  return cutRows(line, width, pad).map(({ lead, from, to }) => (to > from ? ' '.repeat(lead) + line.slice(from, to) : ''));
+  const cuts = cutRows(line, width, pad);
+  return cuts.map((cut, n) => ({ text: cut.to > cut.from ? ' '.repeat(cut.lead) + line.slice(cut.from, cut.to) : '', copy: carries(cuts[n - 1], cut) }));
 }
 
 // ---- links --------------------------------------------------------------------------------
@@ -501,11 +511,13 @@ function inlineOf(text: string, base: Base, kit: Kit): Inline {
 }
 
 // The parts of the rows of a text, one stretch after another: asked for each
-// row in turn, from the first on, so none is looked for twice.
-function partsOver({ shown, ends, sgrs, links }: Inline): (from: number, to: number) => Part[] {
+// row in turn, from the first on, so none is looked for twice. Each is text a
+// selection copies, the first of a row saying how it carries on the row before
+// (`first`), the words being the same line wrapped.
+function partsOver({ shown, ends, sgrs, links }: Inline): (from: number, to: number, first?: Copy) => Part[] {
   let s = 0;
   let l = 0;
-  return (from, to) => {
+  return (from, to, first = 'text') => {
     const parts: Part[] = [];
     for (let i = from; i < to; ) {
       while (ends[s] <= i) s++;
@@ -515,7 +527,7 @@ function partsOver({ shown, ends, sgrs, links }: Inline): (from: number, to: num
       if (link) end = Math.min(end, link.to);
       else if (l < links.length) end = Math.min(end, links[l].from);
       const text = shown.slice(i, end);
-      parts.push(link ? [text, sgrs[s], link.url] : sgrs[s] ? [text, sgrs[s]] : [text]);
+      parts.push([text, sgrs[s], link?.url, i === from ? first : 'text']);
       i = end;
     }
     return parts;
@@ -528,8 +540,9 @@ function partsOver({ shown, ends, sgrs, links }: Inline): (from: number, to: num
 function flow(inline: Inline, room: number, gutter: Part[], first: Part[], rest: Part[], rows: Part[][]): void {
   const width = Math.max(1, room - columns(gutter.map(([text]) => text).join('')) - columns(first.map(([text]) => text).join('')));
   const parts = partsOver(inline);
-  cutRows(inline.shown, width, 0).forEach(({ from, to }, n) => {
-    rows.push([...gutter, ...(n ? rest : first), ...parts(from, to)]);
+  const cuts = cutRows(inline.shown, width, 0);
+  cuts.forEach((cut, n) => {
+    rows.push([...gutter, ...(n ? rest : first), ...parts(cut.from, cut.to, carries(cuts[n - 1], cut))]);
   });
 }
 
@@ -579,10 +592,13 @@ function codeRows(line: string, fence: Fence, room: number, kit: Kit, rows: Part
   const hang = Math.min(own + 2, Math.floor(width / 2));
   const inline: Inline = { shown: code, ends: [code.length], sgrs: [undefined], links: webAddresses(code) };
   const parts = partsOver(inline);
-  for (const { lead, from, to } of cutRows(code, width, hang, own)) {
-    if (to > from) rows.push([...before, [`${kit.glyph.bar} `, kit.bar], ...(lead ? ([[' '.repeat(lead)]] as Part[]) : []), ...parts(from, to)]);
+  // A line the block wraps is copied as the one line it is: its rows carry on one another, past the bar and the hang.
+  const cuts = cutRows(code, width, hang, own);
+  cuts.forEach((cut, n) => {
+    const { lead, from, to } = cut;
+    if (to > from) rows.push([...before, [`${kit.glyph.bar} `, kit.bar], ...(lead ? ([[' '.repeat(lead)]] as Part[]) : []), ...parts(from, to, carries(cuts[n - 1], cut))]);
     else rows.push([...before, [kit.glyph.bar, kit.bar]]);
-  }
+  });
 }
 
 // A heading's text, or none where the line isn't one: one to six #s, a space,
@@ -668,7 +684,8 @@ function blockRows(line: string, room: number, kit: Kit, rows: Part[][]): void {
     const marker = item.number ?? kit.glyph.bullet;
     // Nested, but never past half the room.
     const indent = Math.min(item.indent, Math.max(0, Math.floor((room - used) / 2) - marker.length - 1));
-    const first: Part[] = [...(indent ? ([[' '.repeat(indent)]] as Part[]) : []), [marker, kit.muted], [' ']];
+    // The bullet or number is where the item's text starts, and a nested item's indentation before it, as written.
+    const first: Part[] = [...(indent ? [copied(' '.repeat(indent))] : []), copied(marker, kit.muted), [' ']];
     flow(inlineOf(item.text, base, kit), room, gutter, first, [[' '.repeat(indent + marker.length + 1)]], rows);
     return;
   }

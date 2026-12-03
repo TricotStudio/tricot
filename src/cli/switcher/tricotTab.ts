@@ -353,9 +353,12 @@ export class TricotTab {
     const plain = [...drawn.map((row) => row.plain), ...frame.plain.slice(0, keysAt), ...foot.map((row) => row.plain), ...frame.plain.slice(keysAt + replaced)];
     const chatLinks = frame.links ?? frame.rows.map(() => []);
     const links = [...drawn.map((row) => row.links), ...chatLinks.slice(0, keysAt), ...foot.map((row) => row.links), ...chatLinks.slice(keysAt + replaced)];
+    // What a selection copies goes with its rows: the header's title and address, the chat's, and what a command said at its foot.
+    const chatCopy = frame.copy ?? frame.rows.map(() => []);
+    const copy = [...drawn.map((row) => row.copy), ...chatCopy.slice(0, keysAt), ...foot.map((row) => row.copy), ...chatCopy.slice(keysAt + replaced)];
     const cut = Math.max(0, lines.length - rows); // a window too short for it all: from the top
     const y = frame.cursor && !asked.length ? frame.cursor.y + prefix.length + (frame.cursor.y >= keysAt ? foot.length : 0) - cut : -1;
-    return { rows: lines.slice(cut), plain: plain.slice(cut), links: links.slice(cut), ...(frame.cursor && y >= 0 && { cursor: { x: frame.cursor.x, y } }) };
+    return { rows: lines.slice(cut), plain: plain.slice(cut), links: links.slice(cut), copy: copy.slice(cut), ...(frame.cursor && y >= 0 && { cursor: { x: frame.cursor.x, y } }) };
   }
 
   // What waits on the person in the tab's own view, for the threads to say on their last row.

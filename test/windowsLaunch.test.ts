@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { clipboardCommands, osc52, tmuxPassthrough } from '../src/platform/clipboard';
 import { openCommand } from '../src/platform/openUrl';
 import { batchArgument, batchCommandLine } from '../src/platform/run';
 
-// Starting programs, opening the browser and finding the home folder on
-// Windows, through the platform layer's `os` parameter, so they run on every
+// Starting programs, opening the browser, copying to the clipboard and finding
+// the home folder on Windows, through the platform layer's `os` parameter, so they run on every
 // system. The last block starts real .cmd files, and runs on Windows only.
 
 // ---- a model of what Windows does with the line ------------------------------------------
@@ -121,5 +122,36 @@ describe('Opening the browser', () => {
     for (const url of ['file:///C:/Windows/System32/calc.exe', 'C:\\Windows\\System32\\calc.exe', 'javascript:alert(1)', 'ms-settings:network', '', 'not a url']) {
       assert.equal(openCommand(url, {}, 'win32'), undefined, url);
     }
+  });
+});
+
+describe('Copying to the clipboard', () => {
+  const names = (env: NodeJS.ProcessEnv, os: NodeJS.Platform) => clipboardCommands(env, os).map((c) => c.command);
+
+  it('picks the program each system has, none over SSH, and wraps OSC 52 for tmux', () => {
+    // pbcopy writes non-ASCII wrongly without a UTF-8 locale, which a terminal may not give it.
+    assert.deepEqual(clipboardCommands({}, 'darwin'), [{ command: 'pbcopy', args: [], env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }]);
+    assert.deepEqual(names({ WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, 'linux'), ['wl-copy', 'xclip', 'xsel']);
+    assert.deepEqual(names({ DISPLAY: ':0' }, 'linux'), ['xclip', 'xsel']);
+    assert.deepEqual(names({}, 'linux'), [], 'no display, nothing to copy to');
+    assert.deepEqual(names({ WSL_DISTRO_NAME: 'Ubuntu' }, 'linux'), ['powershell.exe', 'clip.exe']);
+    assert.deepEqual(names({ WSL_INTEROP: '/run/WSL/1_interop', DISPLAY: ':0' }, 'linux'), ['powershell.exe', 'clip.exe', 'xclip', 'xsel']);
+    assert.deepEqual(names({}, 'win32'), ['powershell', 'clip']);
+
+    // PowerShell takes the text as base64 (a console's code page is not UTF-8) in one
+    // argument that has no double quote, and clip is for ASCII text only.
+    const [shell, clip] = clipboardCommands({}, 'win32');
+    assert.equal(shell.base64, true);
+    assert.equal(shell.args.at(-1)?.includes('"'), false);
+    assert.match(shell.args.at(-1) ?? '', /Set-Clipboard/);
+    assert.equal(clip.asciiOnly, true);
+
+    // Over SSH a native program would fill the clipboard of the machine Tricot runs on.
+    for (const ssh of [{ SSH_CONNECTION: '1 2 3 4' }, { SSH_CLIENT: '1 2 3' }, { SSH_TTY: '/dev/pts/0' }]) {
+      for (const os of ['darwin', 'linux', 'win32'] as const) assert.deepEqual(clipboardCommands({ ...ssh, DISPLAY: ':0', WSL_DISTRO_NAME: 'Ubuntu' }, os), [], `${os} over ${Object.keys(ssh)[0]}`);
+    }
+
+    // tmux reads an escape sequence of its own: the sequence goes through in its DCS wrapper, ESC doubled.
+    assert.equal(tmuxPassthrough(osc52('hi')), '\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\');
   });
 });
