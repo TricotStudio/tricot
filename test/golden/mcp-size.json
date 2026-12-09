@@ -1,10 +1,10 @@
 {
-  "instructions": 3798,
-  "instructionsWoken": 3800,
-  "instructionsListening": 3800,
-  "tools": 49,
-  "descriptionChars": 16270,
-  "schemaChars": 29367,
-  "carried": 49435,
-  "carriedWoken": 49511
+  "instructions": 3278,
+  "instructionsWoken": 3280,
+  "instructionsListening": 3280,
+  "tools": 41,
+  "descriptionChars": 12959,
+  "schemaChars": 25812,
+  "carried": 42049,
+  "carriedWoken": 42150
 }

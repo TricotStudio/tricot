@@ -7,8 +7,8 @@
 // It checks the tag out in a temporary worktree outside this folder, starts
 // that version from source on a temporary data folder and a free port (its
 // HOME is a temporary folder too, so nothing of yours is read or written),
-// makes a small board through its MCP tools (three blocks on its board context,
-// or on a Sketchbook page for a release that is Canvas), stops it, and copies the database
+// makes a small board through its MCP tools (three blocks on its board context where its `add_block`
+// takes a `board_id`, else on a Sketchbook page), stops it, and copies the database
 // it left. Nothing in ~/.tricot, and no port you use, is touched. The worktree
 // and the folders are removed after.
 import { execFileSync, spawn } from 'node:child_process';
@@ -96,10 +96,11 @@ try {
   );
   const made = await cards?.first({ call, idOf, boardId });
 
-  // A Tricot with no part registered (Canvas, which says `parts: []`) has no board context: its blocks go on a
-  // Sketchbook page, made here. One that says no parts at all is from before them, and has a board context.
-  const { parts } = await (await fetch(`${base}/api/info`)).json();
-  const onPage = Array.isArray(parts) && parts.length === 0;
+  // Where the blocks go is what the server offers: a Tricot whose `add_block` takes a `board_id` has a board context to
+  // put them on (the releases before Canvas, and the full edition while it had one); one that does not (Canvas, and the
+  // full edition now that it keeps decisions only) puts them on a Sketchbook page, made here.
+  const { tools } = await client.listTools();
+  const onPage = !('board_id' in (tools.find((tool) => tool.name === 'add_block')?.inputSchema.properties ?? {}));
   const pageId = onPage ? (/\[page id: ([^\]]+)\]/.exec(await call('add_page', { board_id: boardId, title: 'Fixture page' }))?.[1] ?? assertNever('add_page')) : undefined;
   const where = onPage ? { page_id: pageId } : { board_id: boardId };
   const noteId = idOf(await call('add_block', { ...where, type: 'note', title: 'Notes', text: 'First line\n\nSecond line' }));
