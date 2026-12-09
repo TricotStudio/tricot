@@ -131,15 +131,24 @@ export class Shown {
 const BEFORE = 3; // messages before the one to answer, at most
 const BEFORE_CLIP = 200;
 
-// A message quoted whole, its lines kept and indented under the update's.
-export function whole(text: string): string {
-  return `"${text.trim().replace(/\n(?!\n)/g, '\n  ')}"`;
+// How much of a message an update quotes whole. A person may paste a document into one, so a longer text is cut here,
+// with a pointer to where it is read in full: one message never swamps an agent's updates.
+export const QUOTE_LIMIT = 20_000;
+
+// A message quoted whole, its lines kept and indented under the update's. One past QUOTE_LIMIT is cut there, followed
+// by how much was left out and where to read it all (`read`: the call that does, else "where it was posted").
+export function whole(text: string, read?: string): string {
+  const body = text.trim();
+  if (body.length <= QUOTE_LIMIT) return `"${body.replace(/\n(?!\n)/g, '\n  ')}"`;
+  const cut = /[\uDC00-\uDFFF]/.test(body[QUOTE_LIMIT] ?? '') ? QUOTE_LIMIT - 1 : QUOTE_LIMIT; // never between a pair of surrogates
+  const kept = body.slice(0, cut).replace(/\n(?!\n)/g, '\n  ');
+  return `"${kept}" (cut here: ${cut.toLocaleString('en-US')} of ${body.length.toLocaleString('en-US')} characters; the text goes on, and is read in full ${read ? `with ${read}` : 'where it was posted'})`;
 }
 
 // What follows the words naming a message in an update: all of it, or for
 // one this session has read already, that it has.
-export function quote(text: string, id: string, shown: Shown | undefined): string {
-  return shown?.hasRead(id) ? " (you've seen it)" : `: ${whole(text)}`;
+export function quote(text: string, id: string, shown: Shown | undefined, read?: string): string {
+  return shown?.hasRead(id) ? " (you've seen it)" : `: ${whole(text, read)}`;
 }
 
 function speaker(author: Actor, viewer: string | undefined): string {

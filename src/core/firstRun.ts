@@ -6,7 +6,6 @@
 // its first question card lands beside the conversation (web/firstRun.tsx). Words and rules only: the
 // browser imports this, and the tests read it.
 
-import { LIMITS } from './schemas/limits';
 import { defaultAgent, findAgent } from './agents/registry';
 import type { PresenceState } from './delivery';
 import { opensOn } from './doors';
@@ -103,7 +102,6 @@ export function folderNote(folder: StartFolder | undefined): { title: string; te
 
 // ---- what is sent -------------------------------------------------------------------
 
-export const FIRST_RUN_LIMIT = LIMITS.goal; // the sentence is the board's goal, so it holds as much as a goal does
 export const FIRST_QUESTION = 'What do you need me to decide first?';
 
 // The thread's first message: the sentence as written, then the ask.

@@ -137,7 +137,6 @@ export function BoardEditor({ board, name, focus, onDone }: EditorProps) {
         onFocus={(e) => e.currentTarget.select()}
         placeholder="Add a goal: what this work is for"
         aria-label="Goal"
-        maxLength={LIMITS.goal}
         readOnly={busy}
         autoFocus={focus === 'goal'}
       />

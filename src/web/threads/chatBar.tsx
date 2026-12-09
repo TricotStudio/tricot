@@ -4,7 +4,6 @@ import { ApprovalChip } from '../access';
 import { listNames, samePerson } from '../../core/format';
 import { reachedByAny } from '../../core/liveAgents';
 import { splitLensCommand } from '../../core/lensCommand';
-import { THREAD_TEXT_LIMIT } from '../../core/threads';
 import { listeningLabel } from './chatDoor';
 import { Icon, timeAgo, type IconName } from '../shared/components';
 import { openConnect, toolOf, useConnectedAgents, useInstalledAgents } from '../conversation';
@@ -153,7 +152,6 @@ export function ChatBar(props: Props) {
         value={value}
         onValue={onValue}
         onKeyDown={onKeyDown}
-        maxLength={THREAD_TEXT_LIMIT}
         placeholder={shown && !value.trim() ? `Say what ${shown === 1 ? 'the picture is' : 'the pictures are'} about, to send ${shown === 1 ? 'it' : 'them'}…` : placeholder}
         aria-label={label}
       />

@@ -1,9 +1,15 @@
 // How much each field holds. The schemas check these before a call reaches the
 // store, and the store checks them again as the last line, so one number
 // answers for people, agents and the tests.
+
+// The ceiling for prose: free text a person writes or pastes (a doc's worth
+// and far more). It bounds abuse only, as other accounts on the computer can
+// reach the port, so a field of prose never makes someone cut what they paste.
+const PROSE = 1_000_000;
+
 export const LIMITS = {
   blocks: 300,
-  text: 20_000,
+  text: PROSE, // a note block's, and a diagram's source
   columns: 20,
   rows: 300,
   cell: 2_000,
@@ -13,28 +19,28 @@ export const LIMITS = {
   url: 2_000,
   pins: 500, // per canvas
   pages: 100, // of a board's Sketchbook
-  asked: 300, // what a person asked the agent that made a page to show, kept on it
-  quote: 1_000,
+  asked: PROSE, // what a person asked the agent that made a page to show, kept on it: the request, tidied
+  quote: 1_000, // a pinned excerpt: a selection, not prose, and every line about its pin repeats it
   pinnedCells: 200,
-  prompt: 2_000,
+  prompt: PROSE, // a pin's, which becomes a task's detail
   area: 60,
   focus: 50, // files in a diff's focus
   boardTitle: 200,
-  goal: 2_000,
+  goal: PROSE,
   standing: 1_500, // the status: short enough to read at a glance, long enough to stand in for the decisions
-  comment: 10_000,
-  message: 10_000, // in a thread
+  comment: PROSE,
+  message: PROSE, // in a thread
   messageImages: 6, // the pictures a person sends with one
   toldFiles: 50, // the files an agent's tell in a thread names as touched
   filePath: 500, // one of them
   topics: 5, // the topics of a thread's work one call names (core/topics.ts)
   topic: 40, // one of them
   threadTopics: 10, // a thread keeps
-  request: 500, // an ask on the board context
+  request: PROSE, // an ask on the board context, or on a page
   lensName: 24,
-  lensBrief: 300,
-  note: 2_000,
-  longNote: 4_000, // what a person says when they defer, explore or answer
+  lensBrief: PROSE,
+  note: PROSE,
+  longNote: PROSE, // what a person says when they defer, explore or answer
   rationale: 4_000,
   reason: 500, // why an option no longer applies
   optionLabel: 200,
@@ -45,7 +51,7 @@ export const LIMITS = {
   askNames: 10,
   name: 60, // of a person or an agent
   taskTitle: 200,
-  taskDetail: 4_000,
+  taskDetail: PROSE,
   taskLink: 500,
   noCommit: 300, // why a task's work has nothing to commit
   tasks: 50, // planned at once

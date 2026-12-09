@@ -342,7 +342,7 @@ function said(board: Board, message: ThreadMessage, max = 300): string {
 // of it (mentions.ts asHeard, `kind`: which agent it is).
 function heard(board: Board, message: ThreadMessage, viewer: string | undefined, shown: Shown | undefined, kind?: AgentBrowserHalf): { quoted: string; ask: string } {
   const { text, ask } = asHeard(board, { author: message.author, text: message.body, mentions: message.mentions }, viewer, kind);
-  return { quoted: quote(text, message.id, shown), ask };
+  return { quoted: quote(text, message.id, shown, 'get_thread'), ask };
 }
 
 // The thread's lens, for the General thread what people ask there, and for

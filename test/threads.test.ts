@@ -16,7 +16,7 @@ import { deliveryOf, newRepliesTo } from '../src/core/delivery';
 import { saidMark } from '../src/core/agentTalk';
 import { childrenOf, parentOf, peersOf, peopleAbove, sentOnBy } from '../src/core/lineage';
 import { ownerNews } from '../src/core/ownerNews';
-import { whole } from '../src/core/answering';
+import { QUOTE_LIMIT, whole } from '../src/core/answering';
 import { openWorkDigest, pictureLines, STEER_RULE, threadEventLine, threadWaiting } from '../src/core/threads';
 import { saidTo, stillAsks, TALK_KINDS, talkOf } from '../src/core/talkKinds';
 import { threadChat } from '../src/core/chatStream';
@@ -151,6 +151,19 @@ describe('Threads over MCP and REST', () => {
     assert.equal((await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Look', images: ['../../lock.json'] })).status, 400);
     assert.equal((await request('POST', `/threads/${shotThread}/messages`, { actor: 'Sam', body: 'All', images: Array(7).fill(shot) })).status, 400);
     assert.equal(store.getThread(shotThread).thread.messages.length, 2);
+
+    // A doc pasted in is kept whole, far past what a message once held. An agent's update quotes the first QUOTE_LIMIT
+    // characters of it and says where the rest is (core/answering.ts), where a message at the limit reads as it always did.
+    const doc = Array.from({ length: 2_000 }, (_, n) => `Line ${n} of a pasted doc.`).join('\n');
+    const sinceDoc = store.getBoard(boardId).seq;
+    const pasted = await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: doc });
+    assert.deepEqual([pasted.status, pasted.json.messages[0].body.length], [201, doc.length]);
+    const heardDoc = await callText('Claude', 'wait_for_updates', { board_id: boardId, since: sinceDoc, timeout_seconds: 1 });
+    assert.ok(heardDoc.includes(`: ${whole(doc, 'get_thread')}. For any agent`), 'the update quotes it cut');
+    assert.match(heardDoc, /\(cut here: 20,000 of \d\d,\d{3} characters; the text goes on, and is read in full with get_thread\)\./);
+    assert.ok(!heardDoc.includes(`Line ${doc.split('\n').length - 1} of a pasted doc`), 'and not what follows the cut');
+    assert.equal(whole('x'.repeat(QUOTE_LIMIT)), `"${'x'.repeat(QUOTE_LIMIT)}"`, 'a message at the limit is quoted whole, with no pointer');
+    assert.ok((await callText('Claude', 'get_thread', { thread_id: pasted.json.id })).includes(`Line ${doc.split('\n').length - 1} of a pasted doc.`), 'get_thread gives all of it');
   });
 
   // An agent shows on the board as what it is, though its address borrowed another agent's name (core/agents/registry.ts
@@ -919,7 +932,7 @@ describe('Threads over MCP and REST', () => {
     older.sweep();
     older.stop();
     assert.deepEqual([thread(buns.id).status, thread(buns.id).messages.at(-1)!.body], ['done', 'The buns are proving; none are baked.']);
-    const unworded = closeSummaryOf({ body: `Stop here. ${'Nothing more. '.repeat(1000)}` });
+    const unworded = closeSummaryOf({ body: `Stop here. ${'Nothing more. '.repeat(80_000)}` });
     assert.deepEqual([unworded.length, unworded.startsWith('Stop here. Nothing more.')], [CLOSE_SUMMARY_LIMIT, true]);
     // A source takes back its own wrap-ups alone, by thread: the close's, as its owner sets the thread done or in review.
     const fired: string[] = [];

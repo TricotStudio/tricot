@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { samePerson } from '../../core/format';
-import { LENS_BRIEF_LIMIT, LENS_NAME_LIMIT, LENSES, lensChoice, presetLens } from '../../core/threads';
+import { LENS_NAME_LIMIT, LENSES, lensChoice, presetLens } from '../../core/threads';
 import type { ThreadLens } from '../../core/types';
 import { Icon } from '../shared/components';
 import { useDismiss } from '../shared/hooks';
@@ -251,7 +251,6 @@ function LensMenu(props: {
           <textarea
             rows={2}
             value={ownBrief}
-            maxLength={LENS_BRIEF_LIMIT}
             onChange={(e) => setOwnBrief(e.target.value)}
             placeholder="How agents should answer, in a sentence or two"
             aria-label="Lens brief"

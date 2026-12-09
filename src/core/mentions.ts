@@ -76,7 +76,7 @@ export function findMentions(text: string, names: string[], agents: readonly str
   const found: Mention[] = [];
   for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@', at + 1)) {
     if (at > 0 && BEFORE.test(text[at - 1])) continue;
-    const rest = text.slice(at + 1).toLowerCase();
+    const rest = text.slice(at + 1, at + 1 + 2 * known[0].length).toLowerCase(); // as far as the longest name reaches (its lowercase may be longer), so a long text with many @ stays quick
     const name = known.find((n) => rest.startsWith(n.toLowerCase()) && !AFTER.test(text[at + 1 + n.length] ?? ''));
     if (!name) continue;
     const nameEnd = at + 1 + name.length;
@@ -305,10 +305,10 @@ export function asHeard(board: Pick<Board, 'activity'>, said: { author: Actor; t
 
 // A comment asking an agent, after the words naming it: whole, or for one its
 // session has read, that it has (answering.ts); and what a tag asks of it.
-function heard(board: Board, comment: Comment, viewer: string | undefined, shown: Shown | undefined, kind: AgentBrowserHalf | undefined): { quoted: string; ask: string } {
+function heard(board: Board, comment: Comment, where: Where, viewer: string | undefined, shown: Shown | undefined, kind: AgentBrowserHalf | undefined): { quoted: string; ask: string } {
   const { text, ask } = asHeard(board, { author: comment.author, text: comment.body, mentions: comment.mentions }, viewer, kind);
   const lens = commentLensNote(comment);
-  return { quoted: quote(text, comment.id, shown), ask: `${ask}${lens ? ` ${lens}` : ''}` };
+  return { quoted: quote(text, comment.id, shown, where.discussion.read), ask: `${ask}${lens ? ` ${lens}` : ''}` };
 }
 
 // A skill request, as the agent it asks reads it: "asks you to run
@@ -399,7 +399,7 @@ export function mentionsDigest(board: Board, viewer: string | undefined, shown?:
   if (!viewer) return undefined;
   const lines = mentionsWaitingOn(board, viewer, told?.offers('cards') ?? false).flatMap(({ comment, where }) => {
     if (shown?.inThisResult(comment.id)) return [];
-    const { quoted, ask } = heard(board, comment, viewer, shown, kind);
+    const { quoted, ask } = heard(board, comment, where, viewer, shown, kind);
     const line = asksYouToRun(comment.skill, viewer)
       ? `${comment.author.name} ${asksToRun(comment.skill, viewer, `on ${where.on} ${where.id}`, where.reply, where.read)}${ask}`
       : `${comment.author.name} asked you on ${where.on} ${where.id}${quoted}.${ask} Reply with ${where.reply}.`;
@@ -458,7 +458,7 @@ export function mentionEventLine(event: BoardEvent, board: Board, viewer: string
   const doing = comment.ask ? (askingWords(comment.askPart)?.doing ?? 'Reply') : 'Reply';
   // A comment on a part of the card's canvas is answered on that part, where the person asked.
   const reply = comment.pin ? `comment(pin_id: ${comment.pin.id})` : where.reply;
-  const { quoted, ask } = heard(board, comment, viewer, shown, kind);
+  const { quoted, ask } = heard(board, comment, where, viewer, shown, kind);
   const line = asksYouToRun(comment.skill, viewer)
     ? `${lead} ${asksToRun(comment.skill, viewer, `on ${where.on} ${where.id}`, reply, where.read)}${ask}`
     : `${lead} asked you on ${where.on} ${where.id}${quoted}.${ask} ${doing} with ${reply}.`;

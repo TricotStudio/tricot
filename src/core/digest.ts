@@ -361,7 +361,7 @@ function personLine(e: BoardEvent, board: Board, viewer: string | undefined, sho
   if (onCard && !cardReply) return undefined;
   const short = `: "${clip(said.body, 200)}"`; // as the event logged it
   if (!logged.includes(short)) return undefined;
-  const summary = logged.replace(short, quote(said.body, said.id, shown));
+  const summary = logged.replace(short, quote(said.body, said.id, shown, discussion.read));
   const reply = onCard ? cardReply : isThreadEvent(e) ? undefined : `comment(pin_id: ${e.itemId})`;
   const lens = isThreadEvent(e) ? undefined : commentLensNote(said);
   const line = `- (${e.seq}) ${who(e.actor)} ${summary}${target}${reply ? `. Reply with ${reply}.` : ''}${lens ? ` ${lens}` : ''}`;

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   cancelRefusal,
   finishRefusal,
+  REQUEST_TEXT_LIMIT,
   requestsDigest,
 } from '../src/core/requests';
 import { Store } from '../src/core/store';
@@ -66,7 +67,7 @@ describe('People asking agents on the board context', () => {
 
   it('takes a request from a person, and shows it to agents until one takes it', () => {
     assert.throws(() => store.askAgents(boardId, '   ', sam), /A request must not be empty/);
-    assert.throws(() => store.askAgents(boardId, 'x'.repeat(501), sam), /A request is too long \(max 500 characters\)/);
+    assert.throws(() => store.askAgents(boardId, 'x'.repeat(REQUEST_TEXT_LIMIT + 1), sam), /A request is too long \(max 1000000 characters\)/);
     assert.throws(() => store.askAgents(boardId, 'Diagram it', claude), /Only people ask agents on the board context/);
 
     const request = store.askAgents(boardId, '  Get me an architecture view\n of the project ', sam);

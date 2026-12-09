@@ -1388,7 +1388,7 @@ export class ThreadsTab {
   // The line a lens of one's own is typed on: its name, then its brief.
   private ownView(menu: LensMenu, own: NonNullable<LensMenu['own']>): Compose {
     const step = OWN_STEPS[own.step];
-    return { text: own.line.text, cursor: own.line.cursor, placeholder: step.placeholder, status: this.lensSaid(menu) ?? { text: `${own.line.text.length} of ${step.limit} characters`, tone: 'normal' } };
+    return { text: own.line.text, cursor: own.line.cursor, placeholder: step.placeholder, status: this.lensSaid(menu) ?? { text: own.step === 'name' ? `${own.line.text.length} of ${step.limit} characters` : `${own.line.text.length} characters`, tone: 'normal' } };
   }
 
   // The keys of the picker: ↑ ↓ (or k j) move the highlight, wrapping round; Home
