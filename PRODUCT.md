@@ -36,7 +36,7 @@ The board is a boundary object, after Maggie Appleton's *Planning with Agents*: 
 
 ## Capabilities and Constraints
 
-- Web UI in React (Vite) with React Flow for canvases and Mermaid for diagrams; Express server with REST, SSE, and an MCP endpoint, bundled into the `tricot` command (Node 22.13 or newer). Boards live in one SQLite database, `tricot.db`, in `~/.tricot` (or `TRICOT_DATA_DIR`), with images in `assets/` beside it.
+- Web UI in React (Vite) with React Flow for canvases and Mermaid for diagrams; Express server with REST, SSE, and an MCP endpoint, bundled into the `tricot` command (Node 22.24.0 or a later 22.x, 24.24.0 or a later 24.x, or 26.15.0 or newer). Boards live in one SQLite database, `tricot.db`, in `~/.tricot` (or `TRICOT_DATA_DIR`), with images in `assets/` beside it.
 - Local-only by default: it binds to `127.0.0.1` with no token, refuses requests whose `Origin` isn't its own and requests addressed to other hostnames, and keeps the data folder private to the account. Any program running as the person can still act on a local board, so the steps left to people are a convention agents keep, not a wall. Set to listen beyond this machine (`HOST`), it requires a token on everything, over plain HTTP, so only on a trusted network or through a tunnel.
 - Human identity is a self-chosen name stored in the browser; agents are labelled by `?agent=Name` or their MCP client name.
 - Connectors are internal, not plugins: Google Docs (the person picks each doc), GitHub, Figma and Linear (read-only), plus link cards that recognise common sites without signing in.

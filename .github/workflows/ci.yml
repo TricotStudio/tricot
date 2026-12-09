@@ -1,5 +1,6 @@
 # The typecheck and the tests, on every pull request and push to main, on
-# Linux and Windows, and the build on Linux. The clean-machine check (npm run
+# Linux and Windows, each on the lowest and the newest Node.js line Tricot
+# supports, and the build on Linux. The clean-machine check (npm run
 # smoke:release) is left to the release workflow, which runs it on each version
 # tag, to keep this quick.
 #
@@ -31,19 +32,28 @@ defaults:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
-      # A failure on one system shouldn't hide what the other says.
+      # A failure on one system or Node.js shouldn't hide what the others say.
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22', '26']
         include:
           # Each runner's own Chrome, for the diagram and page tests.
           - os: ubuntu-latest
             chrome: /usr/bin/google-chrome
           - os: windows-latest
             chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
+          # The first patched release of each line, or a later one (src/core/nodeFloors.ts, which the
+          # command's start check reads). A range, not the line alone: the runner image may hold an
+          # older release of the line already, which "22" would take and the command would refuse.
+          - node: '22'
+            node-version: ^22.24.0
+          - node: '26'
+            node-version: ^26.15.0
     env:
       CHROME_PATH: ${{ matrix.chrome }}
     steps:
@@ -53,7 +63,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.node-version }}
           cache: npm
 
       # Without it the diagram and page tests skip themselves, quietly.
@@ -74,9 +84,10 @@ jobs:
       # this checkout, checks it and takes it out again, even when the check
       # fails; it touches nothing outside the checkout and the temporary folder.
       # After the tests, so that nothing else reads the files while they change.
-      # Once is enough, and they start npx, which Windows runs as npx.cmd.
+      # Once is enough (on Linux, with the lowest Node.js), and they start npx,
+      # which Windows runs as npx.cmd.
       - name: Check what adding a kind and a connector takes
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.node == '22'
         run: |
           npx tsx scripts/check-new-kind.ts
           npx tsx scripts/check-new-connector.ts

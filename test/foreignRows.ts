@@ -48,7 +48,7 @@ type Db = import('node:sqlite').DatabaseSync;
 
 function openReadOnly(file: string): Db {
   const sqlite = process.getBuiltinModule('node:sqlite');
-  if (!sqlite) throw new Error('This needs Node 22.13 or newer.');
+  if (!sqlite) throw new Error('This needs a Node.js with node:sqlite built in.');
   return new sqlite.DatabaseSync(file, { readOnly: true });
 }
 

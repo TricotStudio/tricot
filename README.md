@@ -6,7 +6,7 @@ Tricot is a shared workspace where you and your agents work together on a board 
 
 ## Install
 
-Tricot is one download for every system, and needs Node 22.13 or newer. Which command to use:
+Tricot is one download for every system, and needs Node 22.24.0 or a later 22.x, 24.24.0 or a later 24.x, or 26.15.0 or newer. Which command to use:
 
 - **macOS:** Homebrew, which brings Node.js along if you don't have it, or npm.
 - **Linux:** npm.

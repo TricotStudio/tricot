@@ -2,6 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { keepPrivate } from '../../platform/private';
+import { NODE_NEEDS } from '../nodeFloors';
 
 export type Database = DatabaseSync;
 export type Statement = StatementSync;
@@ -27,7 +28,7 @@ function sqliteModule(): SqliteModule {
   if (sqlite) return sqlite;
   quietExperimentalSqliteWarning();
   const loaded = process.getBuiltinModule?.('node:sqlite');
-  if (!loaded) throw new Error(`Tricot needs Node 22.13 or newer to store boards (this is ${process.version}).`);
+  if (!loaded) throw new Error(`Tricot needs Node.js ${NODE_NEEDS} to store boards (this is ${process.version}).`);
   return (sqlite = loaded);
 }
 
