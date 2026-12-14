@@ -7,8 +7,6 @@ import { useBoardCards } from '../src/core/cards';
 import { atOnce, cleanRule, roleRule, ruleKeyOf, subagentWords } from '../src/core/agentRules';
 import { findAgent } from '../src/core/agents/registry';
 import { answersForYou, commentsForYou } from '../src/core/bell';
-import { batchWords, canvasBatches, canvasHoldings } from '../src/core/canvasBatches';
-import { GAP_MS } from '../src/core/agentActivity';
 import { askedOn, conversationWaitingOn, inConversation, threadGroups, threadOpensOn, threadsWaitingOn, threadView, waitingAt, waitsOnYou } from '../src/core/threadList';
 import { eventPlace } from '../src/core/eventPlace';
 import { concernsAgent } from '../src/core/concerns';
@@ -17,6 +15,7 @@ import { saidMark } from '../src/core/agentTalk';
 import { childrenOf, parentOf, peersOf, peopleAbove, sentOnBy } from '../src/core/lineage';
 import { ownerNews } from '../src/core/ownerNews';
 import { QUOTE_LIMIT, whole } from '../src/core/answering';
+import { clip } from '../src/core/format';
 import { openWorkDigest, pictureLines, STEER_RULE, threadEventLine, threadWaiting } from '../src/core/threads';
 import { saidTo, stillAsks, TALK_KINDS, talkOf } from '../src/core/talkKinds';
 import { threadChat } from '../src/core/chatStream';
@@ -28,7 +27,7 @@ import { CLOSE_AFTER_DELETE_MS, CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeStands,
 import { wakes as wakesSchema } from '../src/core/schemas';
 import { CLOSE_LISTS, hearsOf } from '../src/core/wakeWire';
 import { pictureWhere } from '../src/server/mcp/session';
-import { seatTools } from '../src/server/mcp/tools/roles';
+import { seatTools, steerOwner } from '../src/server/mcp/tools/roles';
 import type { ToolContext } from '../src/server/mcp/tools/context';
 import { PAIRING_IDLE_MS, type PairingSession } from '../src/core/pairing';
 import { DONE_WAIT_MS, PAIRING_LEAVE_MS, PairingSessions } from '../src/server/pairing';
@@ -41,6 +40,7 @@ import { Store } from '../src/core/store';
 import { liveAgents, liveState, liveWords, reachedByAny } from '../src/core/liveAgents';
 import { answeredWords, askedWhileWaiting, homeRelays, homeRows, homeSaid, ownedThreads, relayStack, relayWords, repliable, threadTone, verdictWords, type Relay } from '../src/core/homeConversation';
 import { choosable, homeStream } from '../src/cli/switcher/homeStream';
+import { Line } from '../src/cli/switcher/threadsLine';
 import { bodyRows } from '../src/cli/switcher/chatMarkdown';
 import { carriesOn, homeLines, REVIEW_HINT, rhythm, type Colours, type Look } from '../src/cli/switcher/homeView';
 import { ink } from '../src/cli/switcher/palette';
@@ -164,6 +164,29 @@ describe('Threads over MCP and REST', () => {
     assert.ok(!heardDoc.includes(`Line ${doc.split('\n').length - 1} of a pasted doc`), 'and not what follows the cut');
     assert.equal(whole('x'.repeat(QUOTE_LIMIT)), `"${'x'.repeat(QUOTE_LIMIT)}"`, 'a message at the limit is quoted whole, with no pointer');
     assert.ok((await callText('Claude', 'get_thread', { thread_id: pasted.json.id })).includes(`Line ${doc.split('\n').length - 1} of a pasted doc.`), 'get_thread gives all of it');
+
+    // A message of nothing but mentions is read once and not once for each: 120,000 of them, a megabyte, are titled, posted and
+    // quoted to an agent as the words after them, where reading the rest of the text for every mention took minutes
+    // (core/mentions.ts leadingMentions). The bound is generous: this takes well under a second.
+    const flood = `${'@Claude '.repeat(120_000)}then look at the dialog`;
+    const sinceFlood = store.getBoard(boardId).seq;
+    const startedFlood = Date.now();
+    const flooded = await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: flood });
+    assert.deepEqual([flooded.status, flooded.json.title], [201, 'Then look at the dialog']);
+    const heardFlood = await callText('Claude', 'wait_for_updates', { board_id: boardId, since: sinceFlood, timeout_seconds: 1 });
+    assert.ok(heardFlood.includes(': "then look at the dialog"'), 'the words after the mentions');
+    assert.ok(!heardFlood.includes('@Claude @Claude'), 'and not the mentions');
+    assert.ok(Date.now() - startedFlood < 20_000, 'in seconds, not minutes');
+
+    // A text held to a limit is never cut between the two halves of an emoji, which a plain slice leaves as half a character:
+    // a line the terminal takes, a summary, and any text clipped.
+    const half = (text: string) => /[\uD800-\uDBFF]$/.test(text);
+    const emoji = closeSummaryOf({ body: `${'x'.repeat(CLOSE_SUMMARY_LIMIT - 2)}😀 and the rest` });
+    assert.deepEqual([half(emoji.slice(0, -1)), emoji.length], [false, CLOSE_SUMMARY_LIMIT - 1]);
+    assert.equal(clip(`${'x'.repeat(498)}😀${'y'.repeat(50)}`, 500), `${'x'.repeat(498)}…`);
+    const typed = new Line(5);
+    typed.set('abcd😀');
+    assert.deepEqual([typed.text, typed.cursor], ['abcd', 4]);
   });
 
   // An agent shows on the board as what it is, though its address borrowed another agent's name (core/agents/registry.ts
@@ -1129,7 +1152,7 @@ describe('Threads over MCP and REST', () => {
       `Thread "Tart prices" is Router's to close, as the coordinator its owner tells and asks: leave it to Router.`,
       `Thread "Tart prices" is Router's to restart, as the coordinator its owner tells and asks: leave it to Router.`,
     ]);
-    assert.deepEqual(await refusals(coordinator, pies.id), ['Thread "Pies" is done already.', 'Thread "Pies" is done: a follow-up of its work goes on with route_to_thread.']);
+    assert.deepEqual(await refusals(coordinator, pies.id), ['Thread "Pies" is done already.', `Thread "Pies" is done: its work goes on with a follow-up sent on with route_to_thread, or a steer (steer_thread) to an owner that isn't running, which Tricot starts again.`]);
     assert.equal((await said(coordinator, 'close_thread', { thread_id: bread.id, summary: 'Stop here.' })).text, `Thread "Rye loaf" waits for a person's review, and done means landed: ask them in the thread to review it rather than close it.`);
     assert.throws(() => store.closeThread(bread.id, 'Stop here.', router), /waits for a person's review/);
     const byHand = await handOut('Sweep the shop.', 'Shop sweep', null);
@@ -1143,8 +1166,10 @@ describe('Threads over MCP and REST', () => {
 
     // Where a word to an owner that isn't running goes (server/sessions.ts ownerStanding): a terminal that holds a coordinator of
     // its agent kind starts it, and the answer says so, and that it reads the word first; with none, or for an owner connected by
-    // hand, nothing does, and the answer says what would. A steer to done work whose owner isn't running is kept and sets the
-    // work back to working, as a person's follow-up sent on does, which starts its owner.
+    // hand, nothing does, and the answer says what would. A coordinator's own steer (steer_thread) to done work whose owner isn't
+    // running, and that Tricot starts again, is kept and sets the work back to working, as a person's follow-up sent on does,
+    // which starts its owner; where nothing would start it, a plain reply kept as a steer, or a pairing session's, it is kept and
+    // the work stays done.
     const coordinators = (held: boolean) => {
       const presence = new Presence(() => {});
       presence.started('Router', { tool: 'claude', role: { kind: 'coordinator' } });
@@ -1176,36 +1201,66 @@ describe('Threads over MCP and REST', () => {
       await words(withTerminal, 'restart_thread', { thread_id: fudge.id, note: 'Stir twice.' }),
       `Starting ${fudge.owner} again on thread "Fudge": it isn't running, so Tricot starts it, carrying on where its agent can, and it reads your note at the top of its first Tricot call.`,
     );
-    // Done work whose owner is gone (the pairing closed above) keeps a steer and is set back to working with it, in one change the
-    // log records as Router's; with a terminal holding the coordinator, Tricot starts its owner again, which the terminal is
-    // told to as a pairing on the same page, and it reads the steer first.
-    const owned: Actor = { kind: 'agent', name: pairing.owner! };
-    assert.equal(thread(pairing.id).status, 'done');
+    // Done work whose owner isn't running keeps a steer, and is set back to working with it, in one change the log records as
+    // Router's, when it is Router's own steer (steer_thread) and a terminal holding its coordinator starts the owner again,
+    // which the terminal is told to, and it reads the steer first.
+    // Whatever sets a thread's work back to working tells those who listen (store.onReopened), which is what pairing's end waits on.
+    const reopenedIds: string[] = [];
+    const stopListening = store.onReopened((reopened) => reopenedIds.push(reopened.id));
+    const granola = await handOut('Make the granola.', 'Granola');
+    const granolaOwner: Actor = { kind: 'agent', name: granola.owner! };
+    store.setThreadStatus(granola.id, 'done', granolaOwner, 'The granola is made.');
     const beforeSteer = board().seq;
     assert.equal(
-      await words(withTerminal, 'steer_thread', { thread_id: pairing.id, body: 'And greener.' }),
-      `Steered ${pairing.owner} in thread "Warmer colours." and set its work back to working: ${pairing.owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`,
+      await words(withTerminal, 'steer_thread', { thread_id: granola.id, body: 'And a nut-free one.' }),
+      `Steered ${granola.owner} in thread "Granola" and set its work back to working: ${granola.owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`,
     );
-    const greener = thread(pairing.id).messages.at(-1)!;
-    assert.deepEqual([thread(pairing.id).status, greener.said, greener.body, greener.held], ['working', 'steer', 'And greener.', undefined]);
+    const nutFree = thread(granola.id).messages.at(-1)!;
+    assert.deepEqual([thread(granola.id).status, nutFree.said, nutFree.body, nutFree.held], ['working', 'steer', 'And a nut-free one.', undefined]);
     assert.deepEqual(store.eventsSince(boardId, beforeSteer).map((e) => [e.type, e.actor.name]), [['thread_replied', 'Router'], ['thread_status_changed', 'Router']]);
-    const steerLaunch = withTerminal.terminal().launches?.find((l) => l.thread === pairing.id);
-    assert.deepEqual([steerLaunch?.pairing, steerLaunch && launchRole(steerLaunch).role.kind], [{ person: 'Sam', page: signs.id }, 'pairing']);
-    // The same through a plain reply kept as a steer, here with no terminal holding a coordinator (the server's own presence):
-    // it reopens too, and says nothing starts its owner now. So does steer_thread with none.
-    store.setThreadStatus(pairing.id, 'done', owned, 'The sign is greener.');
-    const viaReply = await said(coordinator, 'reply_in_thread', { thread_id: pairing.id, body: `@${pairing.owner} and the sign post.` });
+    const steerLaunch = withTerminal.terminal().launches?.find((l) => l.thread === granola.id);
+    assert.deepEqual([steerLaunch?.name, steerLaunch && launchRole(steerLaunch).role.kind], [granola.owner, 'orchestrator']);
+    // A plain reply kept as a steer ("@Owner thanks") is no steer of the coordinator's own: the work stays done, nothing starts
+    // its owner for it, and the answer says what would, here with no terminal holding a coordinator (the server's own presence)
+    // and with one.
+    store.setThreadStatus(granola.id, 'done', granolaOwner, 'The nut-free granola is made.');
+    const startsAgain = `Steer it with steer_thread to set the work back to working where Tricot starts it again.`;
+    const viaReply = await said(coordinator, 'reply_in_thread', { thread_id: granola.id, body: `@${granola.owner} thanks.` });
     assert.deepEqual(viaReply, {
       refused: false,
-      text: `Kept your steer in thread "Warmer colours." and set its work back to working, but ${pairing.owner} isn't running, and ${noTerminal('your steer')}. It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`,
+      text: `Kept it in thread "Granola" for ${granola.owner}, which isn't running: its work is done, so nothing starts it to read it. ${startsAgain} It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`,
     });
-    assert.deepEqual([thread(pairing.id).status, thread(pairing.id).messages.at(-1)!.said], ['working', 'steer']);
-    store.setThreadStatus(pairing.id, 'done', owned, 'The sign post is greener.');
+    assert.deepEqual([thread(granola.id).status, thread(granola.id).messages.at(-1)!.said], ['done', 'steer']);
+    const thanked = steerOwner(store, withTerminal.presence, router, granola.id, `@${granola.owner} thanks again.`, granola.owner!);
+    assert.equal(thanked.answer, `Kept it in thread "Granola" for ${granola.owner}, which isn't running: its work is done, so nothing starts it to read it. ${startsAgain}`);
+    assert.deepEqual([thread(granola.id).status, launchesOn(board(), () => false).some((l) => l.thread === granola.id), withTerminal.presence.unreadSteers.all().length], ['done', false, 0]);
+    // Where nothing would start the owner (no terminal holds a coordinator of its agent, or it isn't an agent Tricot starts), a
+    // steer is kept and the work stays done: leaving it working would leave it with no one on it.
     assert.equal(
-      await words(without, 'steer_thread', { thread_id: pairing.id, body: 'And the shop door.' }),
-      `Kept your steer in thread "Warmer colours." and set its work back to working, but ${pairing.owner} isn't running, and ${noTerminal('your steer')}.`,
+      await words(without, 'steer_thread', { thread_id: granola.id, body: 'And the oat one.' }),
+      `Kept your steer in thread "Granola" and left its work done, but ${granola.owner} isn't running, and nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: its work stays done until a steer of yours, once Tricot's terminal runs one here, sets it back to working and starts it, and it reads both steers first.`,
     );
-    assert.equal(thread(pairing.id).status, 'working');
+    store.setThreadStatus(byHand.id, 'done', { kind: 'agent', name: byHand.owner! }, 'The shop is swept.');
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: byHand.id, body: 'And the windows.' }),
+      `Kept your steer in thread "Shop sweep" and left its work done, but ${byHand.owner} isn't running, and Tricot doesn't start it, as it isn't an agent Tricot starts: it reads your steer once the person who runs it starts it.`,
+    );
+    assert.deepEqual([thread(granola.id).status, thread(byHand.id).status], ['done', 'done']);
+    // A pairing session's done work (closed above) is never set back by a steer, though a terminal holds its coordinator: its
+    // pairing ends when its person leaves the page, so one started so would never end, and nothing starts it; its person's
+    // next request on the page starts it again, and it reads the steer then.
+    const owned: Actor = { kind: 'agent', name: pairing.owner! };
+    assert.equal(thread(pairing.id).status, 'done');
+    const beforePairing = board().seq;
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: pairing.id, body: 'And greener.' }),
+      `Kept your steer in thread "Warmer colours.", and its work stays done: ${pairing.owner} isn't running, and a steer doesn't set a pairing session's work back to working, as its pairing ends when its person leaves the page. Its person's next request on the page starts it again, and it reads your steer first.`,
+    );
+    assert.deepEqual([thread(pairing.id).status, thread(pairing.id).messages.at(-1)!.said, store.eventsSince(boardId, beforePairing).map((e) => e.type)], ['done', 'steer', ['thread_replied']]);
+    assert.equal(withTerminal.terminal().launches?.some((l) => l.thread === pairing.id) ?? false, false, 'nothing starts it for the steer');
+    const pairedReply = await said(coordinator, 'reply_in_thread', { thread_id: pairing.id, body: `@${pairing.owner} and the sign post.` });
+    assert.match(pairedReply.text, /^Kept your steer in thread "Warmer colours\.", and its work stays done: .* Its person's next request on the page starts it again, and it reads your steer first\. It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread\.$/);
+    assert.equal(thread(pairing.id).status, 'done');
     // One the loop guard held wakes no one and reopens nothing: the work waits on people.
     const pretzels = await handOut('Bake pretzels.', 'Pretzels');
     const pretzelsOwner: Actor = { kind: 'agent', name: pretzels.owner! };
@@ -1249,6 +1304,59 @@ describe('Threads over MCP and REST', () => {
     afterClose.sweep();
     afterClose.stop();
     assert.deepEqual([thread(crumpets.id).status, thread(crumpets.id).messages.at(-1)!.body], ['working', 'Bake six more.']);
+    // A steer to done work whose owner runs is kept, and the work stays done; but if its session ends before it reads it, the work
+    // would be left done with a steer no one reads. The board waits on such a steer (presence.unreadSteers, in memory) and, once
+    // the terminal says the owner is gone and Tricot can start it, sets the work back to working then, as Router's change, so
+    // the terminal starts it to read the steer first (sessions.ts reopenUnreadSteers). One the owner read first, a plain reply
+    // kept as a steer, and a pairing session's are never waited on.
+    const doughKey = boardKey(board());
+    const owners = new Map<string, Actor>();
+    const runs = async (title: string, body: string, launch: string | null = 'claude') => {
+      const made = await handOut(body, title, launch);
+      owners.set(made.id, { kind: 'agent', name: made.owner! });
+      withTerminal.presence.started(made.owner!, { tool: 'claude', role: { kind: 'orchestrator', thread: made.id } });
+      withTerminal.presence.seen(doughKey, made.owner!);
+      store.setThreadStatus(made.id, 'done', owners.get(made.id)!, `${title} is done.`);
+      return made;
+    };
+    const report = (views: string[], gone: string[] = []) =>
+      heldBy(store, withTerminal.presence, board(), 'terminal-one', views.map((name) => ({ name, asleep: true, at: Date.now() })), gone);
+    const waiting = () => withTerminal.presence.unreadSteers.all().map((s) => s.thread);
+    const dough = await runs('Dough', 'Knead the dough.');
+    const loaf = await runs('Loaf', 'Shape the loaf.');
+    const roll = await runs('Roll', 'Roll the pastry.');
+    const [doughOwner, loafOwner, rollOwner] = [dough, loaf, roll].map((t) => t.owner!);
+    report(['Router', doughOwner, loafOwner, rollOwner]);
+    const runningWords = (title: string, owner: string) => `Steered ${owner} in thread "${title}": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`;
+    for (const [made, title] of [[dough, 'Dough'], [loaf, 'Loaf']] as const) assert.equal(await words(withTerminal, 'steer_thread', { thread_id: made.id, body: 'Use the cold water.' }), runningWords(title, made.owner!));
+    assert.deepEqual([thread(dough.id).status, thread(loaf.id).status, waiting()], ['done', 'done', [dough.id, loaf.id]], 'the steers stay unread, the work done');
+    // Another reply of Router's, kept as a steer in all but name, is none to wait on.
+    steerOwner(store, withTerminal.presence, router, roll.id, `@${rollOwner} thanks.`, rollOwner);
+    assert.deepEqual(waiting(), [dough.id, loaf.id]);
+    // Loaf's owner reads its steer, as its next call opens with it (mcp/steers.ts): the work stays done, and it is waited on no more.
+    store.seeMessages(loaf.id, owners.get(loaf.id)!, [thread(loaf.id).messages.at(-1)!.id]);
+    // The owners run on in the terminal's next view: nothing changes.
+    assert.equal(report(['Router', doughOwner, loafOwner, rollOwner]).launches?.some((l) => l.thread === dough.id) ?? false, false);
+    assert.deepEqual([thread(dough.id).status, waiting()], ['done', [dough.id]], "and Loaf's steer, read, is let go of");
+    // Dough's session ends before it reads its steer, and the terminal lets it go: the same report sets the work back to working
+    // and tells the terminal to start its owner, which reads the steer first.
+    const beforeEnd = board().seq;
+    const gone = report(['Router', loafOwner, rollOwner], [doughOwner]);
+    assert.deepEqual([thread(dough.id).status, waiting()], ['working', []]);
+    const reopenedFor = store.eventsSince(boardId, beforeEnd).filter((e) => e.type === 'thread_status_changed');
+    assert.deepEqual(reopenedFor.map((e) => [e.actor.name, e.summary]), [['Router', `set the work of thread "Dough" back to work with its steer to ${doughOwner}, whose session ended before it read it`]]);
+    const doughLaunch = gone.launches?.find((l) => l.thread === dough.id);
+    assert.deepEqual([doughLaunch?.name, doughLaunch?.asked], [doughOwner, true], 'started again, a word waiting for it');
+    // Loaf's, whose steer it read, stays done when it ends; nothing starts it.
+    const loafGone = report(['Router', rollOwner], [loafOwner]);
+    assert.deepEqual([thread(loaf.id).status, loafGone.launches?.some((l) => l.thread === loaf.id) ?? false], ['done', false]);
+    // A pairing session's done work isn't waited on either, as no steer sets it back to working.
+    const pairingRuns = coordinators(true);
+    pairingRuns.presence.started(pairing.owner!, { tool: 'claude', role: { kind: 'pairing', thread: pairing.id } });
+    pairingRuns.presence.seen(doughKey, pairing.owner!);
+    assert.equal(thread(pairing.id).status, 'done');
+    assert.match(await words(pairingRuns, 'steer_thread', { thread_id: pairing.id, body: 'And the shop door.' }), /^Steered /);
+    assert.deepEqual(pairingRuns.presence.unreadSteers.all(), []);
     // A person's follow-up sent on to it sets it working, and says what becomes of it: with a terminal holding the coordinator,
     // Tricot starts its owner again, which the terminal is told to as a pairing on the same page; without one, nothing does.
     const followUp = async (c: ReturnType<typeof coordinators>, body: string) => {
@@ -1269,6 +1377,10 @@ describe('Threads over MCP and REST', () => {
     store.postToThread(piesAsk.id, 'Sending it on to the pies.', router);
     const heard = await said(coordinator, 'route_to_thread', { thread_id: piesAsk.id, message_id: piesAsk.messages[0].id, to_thread_id: pies.id });
     assert.ok(heard.text.startsWith(`Sent it to thread "Pies" [thread id: ${pies.id}], which ${pies.owner} owns: it hears it now. You said where it went`), heard.text);
+    // Each of them told those who listen: a steer that set the work back to working, the board setting it back for a steer its
+    // owner never read, and a follow-up sent on (to the pairing session and to Pies, whose owner runs); never work that stayed done.
+    stopListening();
+    assert.deepEqual([granola, crumpets, dough, pairing, pies, loaf, byHand].map((t) => reopenedIds.includes(t.id)), [true, true, true, true, true, false, false]);
   });
 
   // A terminal's report names the close lists it acts on (core/wakeWire.ts `hears`), and a report that names none is
@@ -1733,6 +1845,27 @@ describe('Threads over MCP and REST', () => {
       assert.equal(store.getThread(thread.id).thread.status, 'done');
       assert.equal(launchesOn(store.getBoard(boardId), () => false).some((l) => l.thread === thread.id), false, "the summary Tricot closed it with, as Sam's, starts no owner");
       assert.deepEqual(doneRelays().map((r) => [r.kind, r.body.startsWith('Paired')]), [['done', true]], "one Done line: Tricot's summary");
+      // Work set back to working by anything but a request on the page is not the end that was waited on: a pairing ended and its
+      // wrap-up armed, its agent says done itself, and Sam writes in its thread within DONE_WAIT_MS (as a verdict or a follow-up sent
+      // on would): the wrap-up then sets nothing done, under work that goes on, though it comes due.
+      const footer = store.commentOnPin(pin.id, `@${thread.owner} Anything for the footer?`, sam);
+      pairs.requestedOnPin(pin.id, 'Sam', footer.comment);
+      assert.equal(store.getThread(thread.id).thread.status, 'working');
+      now += PAIRING_IDLE_MS + 1;
+      pairs.sweep();
+      now += PAIRING_LEAVE_MS;
+      pairs.sweep();
+      store.setThreadStatus(thread.id, 'done', owner, 'The footer is fine as it is.');
+      await request('POST', `/threads/${thread.id}/messages`, { actor: 'Sam', body: 'Thanks. One more thing in the footer.' });
+      assert.equal(store.getThread(thread.id).thread.status, 'working', "Sam's word sets it back to working");
+      now += DONE_WAIT_MS + 1;
+      pairs.sweep();
+      assert.equal(store.getThread(thread.id).thread.status, 'working', 'the wrap-up armed before it is gone: nothing sets it done again');
+      // A coordinator's steer to done pairing work sets nothing back to working, whoever runs it (core/roles.ts steerReopens), so
+      // no session starts with no one on the page, which nothing would end.
+      store.setThreadStatus(thread.id, 'done', owner, 'The footer is done.');
+      store.postMarked(thread.id, 'Tidy the footer once more.', { kind: 'agent', name: 'Router' }, { said: 'steer', for: thread.owner! });
+      assert.deepEqual([store.getThread(thread.id).thread.status, launchesOn(store.getBoard(boardId), () => false).some((l) => l.thread === thread.id)], ['done', false]);
       const codex = pairs.start({ blockId: second.id, part: 'code', person: 'Sam', launch: 'codex' });
       assert.equal(codex.agent, 'Codex · Pair Mood board', 'another kind is another session');
       const again = store.pinComment(second.id, { kind: 'line', file: 'src/total.ts', line: 2 }, `@${codex.agent} Add a test.`, sam, { ask: true });
@@ -2104,70 +2237,6 @@ describe("The bell's comments", () => {
       assert.deepEqual(listed('@Pat can you answer this?'), []);
       assert.deepEqual(listed('The billing one.'), ['reply: The billing one.']);
       assert.deepEqual(listed('@Sam and @Pat, the billing one.'), ['mention: @Sam and @Pat, the billing one.']);
-    } finally {
-      removeScratch(dir);
-    }
-  });
-});
-
-// Which piece of work a change to a canvas belongs to (core/canvasBatches.ts), so what is new says an agent's run of
-// blocks once: Studio's inbox shows each piece as one row.
-describe('The pieces of work on the canvases', () => {
-  it("folds what was made for a thread into it, what is on a card's canvas into the card, and a run on a page or the board context by who made it until a pause", () => {
-    const sam: Actor = { kind: 'human', name: 'Sam' };
-    const claude: Actor = { kind: 'agent', name: 'Claude' };
-    const codex: Actor = { kind: 'agent', name: 'Codex' };
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'tricot-batches-'));
-    const store = new Store(dir);
-    try {
-      store.load();
-      const board = store.createBoard({ title: 'Site', goal: 'A landing page' }, sam);
-      const page = store.addPage(board.id, 'Mood board', sam);
-      const thread = store.startThread(board.id, 'Find references for the hero', sam, null, { pageId: page.id });
-      const since = store.getBoard(board.id).seq;
-      const note = (title: string) => ({ title, content: { type: 'note' as const, text: title } });
-      // Claude answers the thread with a group and two notes, one in the group, passing the thread's id (add_block's thread_id).
-      const group = store.addGroup({ pageId: page.id }, { title: 'References' }, claude);
-      const made = [store.addBlock({ pageId: page.id }, { ...note('Warm'), groupId: group.id }, claude), store.addBlock({ pageId: page.id }, note('Cool'), claude)];
-      for (const block of made) store.addThreadWork(thread.id, { kind: 'block', id: block.id }, claude);
-      store.postToThread(thread.id, 'Two references, warm and cool.', claude);
-      // Codex on the same page for no thread, then on the board context; Sam adds a note and takes it away, and comments on
-      // Codex's summary and resolves it.
-      const loose = [store.addBlock({ pageId: page.id }, note('Grid'), codex), store.addBlock({ pageId: page.id }, note('Type'), codex)];
-      const summary = store.addBlock({ boardId: board.id }, note('Summary'), codex);
-      const gone = store.addBlock({ pageId: page.id }, note('Draft'), sam);
-      store.removeItem(gone.id, sam);
-      const { pin } = store.pinComment(summary.id, { kind: 'text', quote: 'Summary' }, 'Is this current?', sam);
-      store.resolvePin(pin.id, true, sam);
-
-      const now = canvasHoldings(store.getBoard(board.id));
-      const events = store.events(board.id, { since }).reverse();
-      const batches = canvasBatches(now, events);
-      const keysOf = (id: string, from = batches) => [...new Set(events.filter((e) => e.itemId === id).map((e) => from.get(e.seq)?.key))];
-      const changes = (key: string) => events.filter((e) => batches.get(e.seq)?.key === key);
-      // Made for the thread, the group by the block in it: one piece, keyed as the thread's own reply is.
-      assert.deepEqual([...keysOf(group.id), ...keysOf(made[0].id), ...keysOf(made[1].id)], [thread.id, thread.id, thread.id]);
-      assert.equal(batches.get(events.find((e) => e.type === 'thread_replied')!.seq), undefined);
-      assert.equal(batchWords(now, changes(thread.id), { where: true }), 'added 2 notes and a group on Sketchbook page "Mood board"');
-      // A run on the page by one agent is one piece; the board context's is another, and a block gone since is its own.
-      const [run] = keysOf(loose[0].id);
-      assert.deepEqual(keysOf(loose[1].id), [run]);
-      assert.equal(batches.get(changes(run!)[0].seq)?.page?.id, page.id);
-      assert.equal(batchWords(now, changes(run!)), 'added 2 notes');
-      const [context] = keysOf(summary.id);
-      assert.notEqual(context, run);
-      assert.equal(batches.get(changes(context!)[0].seq)?.context, true);
-      assert.deepEqual(keysOf(gone.id), [gone.id]);
-      // Resolving a comment thread is no piece of work: it goes with the thread's comments, by the pin.
-      assert.deepEqual(keysOf(pin.id), [undefined]);
-      // A pause longer than a stretch of work starts another run.
-      const later = (e: BoardEvent) => ({ ...e, at: new Date(Date.parse(e.at) + GAP_MS + 60_000).toISOString() });
-      const paused = canvasBatches(now, events.map((e) => (e.itemId === loose[1].id ? later(e) : e)));
-      assert.notEqual(keysOf(loose[1].id, paused)[0], keysOf(loose[0].id, paused)[0]);
-      // A block made before the change says it changed; a change on a card's canvas is the card's.
-      assert.equal(batchWords(now, changes(run!).slice(0, 1).map(later)), 'changed a note');
-      const onCard = { ...events[0], seq: 10_000, itemId: 'elsewhere', decisionId: 'd7' } as BoardEvent;
-      assert.equal(canvasBatches(now, [onCard]).get(10_000)?.key, 'd7');
     } finally {
       removeScratch(dir);
     }

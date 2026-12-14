@@ -10,7 +10,7 @@
 import { ASSET_ID } from './blocks/image/check';
 import { eventCard, type BoardCard } from './cards';
 import { eventCardComment } from './conversationCards';
-import { clip, samePerson } from './format';
+import { clip, samePerson, sliceTo } from './format';
 import { threadPin } from './pins';
 import type { Actor, Board, BoardEvent, MessageLens, Pin, Reaction, SaidAs, Thread } from './types';
 
@@ -121,7 +121,7 @@ export class Shown {
     return true;
   }
 
-  // A card or thread read in full (get_task, get_decision, get_thread).
+  // A card or thread read in full (the tool that reads a card, get_thread).
   readAll(discussion: Discussion): void {
     for (const said of discussion.items) this.whole.add(said.id);
     if (discussion.heading) this.headings.set(discussion.key, discussion.heading);
@@ -140,8 +140,9 @@ export const QUOTE_LIMIT = 20_000;
 export function whole(text: string, read?: string): string {
   const body = text.trim();
   if (body.length <= QUOTE_LIMIT) return `"${body.replace(/\n(?!\n)/g, '\n  ')}"`;
-  const cut = /[\uDC00-\uDFFF]/.test(body[QUOTE_LIMIT] ?? '') ? QUOTE_LIMIT - 1 : QUOTE_LIMIT; // never between a pair of surrogates
-  const kept = body.slice(0, cut).replace(/\n(?!\n)/g, '\n  ');
+  const head = sliceTo(body, QUOTE_LIMIT); // never between a pair of surrogates
+  const cut = head.length;
+  const kept = head.replace(/\n(?!\n)/g, '\n  ');
   return `"${kept}" (cut here: ${cut.toLocaleString('en-US')} of ${body.length.toLocaleString('en-US')} characters; the text goes on, and is read in full ${read ? `with ${read}` : 'where it was posted'})`;
 }
 

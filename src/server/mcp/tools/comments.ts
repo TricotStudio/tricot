@@ -18,6 +18,13 @@ const COMMENT_ON: Piece[] = [
   ['pin', 'pin_id (exactly one).'],
 ];
 
+// Said when a comment names a thread and a pin: a thread's comment is on a card, which a group adds (and with it the thread_id).
+const THREAD_ON_PIN: Piece[] = [
+  ['pass', 'Pass thread_id with '],
+  ['card', 'a card'],
+  ['stays', ': a comment on a pin stays on its pin.'],
+];
+
 // Where a reaction's comment can be: a thread or a pinned part, and the cards a group adds.
 const REACT_PLACE: Piece[] = [
   ['pass', 'Pass one of '],
@@ -58,7 +65,7 @@ export function commentTools({ store, getActor, words, session: { told } }: Tool
         const [[idName, id]] = named;
         const pin_id = idName === 'pin_id' ? id : undefined;
         const kind = idName.slice(0, -'_id'.length);
-        if (thread_id && pin_id) throw new BoardError('Pass thread_id with decision_id or task_id: a comment on a pin stays on its pin.');
+        if (thread_id && pin_id) throw new BoardError(words.say('comment.thread-pin', THREAD_ON_PIN));
         const card = pin_id ? undefined : store.getCard(kind, id).board;
         const thread = thread_id && card ? store.threadOn(thread_id, card) : undefined;
         const shown = thread ? ` It shows in ${inThread(thread)}.` : '';
@@ -112,11 +119,10 @@ export function commentTools({ store, getActor, words, session: { told } }: Tool
         ],
       },
       schema: tools.react,
-      handler: async ({ task_id, decision_id, thread_id, pin_id, comment_id, emoji, remove }) => {
+      handler: async ({ decision_id, thread_id, pin_id, comment_id, emoji, remove }) => {
         // A card's discussion is named by its kind and `Id`; a Store with no such kind refuses it as a card that is not there.
         const onCard = (kind: string, id: string) => ({ [`${kind}Id`]: id }) as ReactionPlace;
         const places: ReactionPlace[] = [
-          ...(task_id ? [onCard('task', task_id)] : []),
           ...(decision_id ? [onCard('decision', decision_id)] : []),
           ...(thread_id ? [{ threadId: thread_id }] : []),
           ...(pin_id ? [{ pinId: pin_id }] : []),

@@ -84,7 +84,7 @@ export interface SearchResult {
   ref: string; // #12, T5, or Board Context: the card the item is, or is on
   title: string; // that card's question or title; on the board context, the block's
   titleRanges: Range[]; // matches in the title, when the title is the item's own
-  status?: string; // the card's, in the words of its kind (a decision's `open`, a task's `in_progress`)
+  status?: string; // the card's, in the words of its kind (a decision's `open`)
   closed?: string; // how a closed card closed: done, dropped, decided or retired (searchCards.ts)
   replacedBy?: number; // a decision whose answer a later one replaced: that one's number (searchCards.ts)
   snippet?: SearchSnippet;
@@ -474,7 +474,7 @@ export function searchBoards(boards: Iterable<Board>, query: string, options: Se
 
 // ---- for agents ---------------------------------------------------------------
 
-// One line per result, with the ids to follow up with get_decision, get_task
+// One line per result, with the ids to follow up with the tool that reads a card
 // or get_block. A card whose answer was replaced says by which.
 function resultLine(result: SearchResult, allBoards: boolean): string {
   const { kind, target, snippet } = result;

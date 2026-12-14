@@ -33,8 +33,6 @@ export interface ToolDef<Shape extends ZodRawShape = ZodRawShape> {
   catchesUp?: boolean | ((args: Record<string, unknown>) => boolean);
   // It is how the agent listens: it shows as listening for the whole call, and isn't a look at any card.
   listens?: boolean;
-  // It takes a first look at a card: the agent shows on the card only once it is given.
-  takesFirstLook?: boolean;
   handler(args: z.output<z.ZodObject<Shape>> & GroupArgs, extra: Extra): Promise<CallToolResult>;
 }
 
@@ -45,7 +43,6 @@ export interface ToolDef<Shape extends ZodRawShape = ZodRawShape> {
 export type GroupArgs = {
   board_id?: string;
   decision_id?: string;
-  task_id?: string;
   option?: string;
   thread_id?: string;
   include_closed?: boolean;

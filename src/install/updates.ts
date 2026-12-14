@@ -23,6 +23,18 @@
 // is handoff.ts: from GitHub's answer, an npm install takes the release's own
 // file, checked against the checksum GitHub gives for it (releaseFile.ts);
 // from npm's, it installs from npm.
+//
+// A release says which Node.js it runs on (engines.node in its package.json),
+// and one that this Node.js is not in is never installed: the new command
+// would refuse to start, and the update would end in a rollback. npm's answer
+// carries it (the manifest of the version). GitHub's does not, so once it names
+// a release newer than the one running, the check asks npm for that version's
+// manifest too, and goes without when npm can't be reached (the people the
+// release's own file is for). Without it, the file says it itself: its
+// package.json is read before anything is installed (releaseFile.ts). The
+// sentence that says which Node.js to install is in the state a page is shown
+// (needsNode), is the answer to an update asked for, and is what `tricot
+// update` says.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BACKUP_NOTE, type Checked, type CheckedState, type Release, type UpdateFailure, type UpdateHow, type UpdateState } from '../core/update';
@@ -44,7 +56,7 @@ import {
   type ServerPlace,
 } from './handoff';
 import { pidAlive } from '../platform/lock';
-import { INTEGRITY, releaseFileName, SHA256, USER_AGENT, type ReleaseFile } from './releaseFile';
+import { INTEGRITY, releaseFileName, releaseNeedsNode, SHA256, USER_AGENT, type ReleaseFile } from './releaseFile';
 
 export const REGISTRY_URL = 'https://registry.npmjs.org/tricot/latest';
 const REGISTRY = 'https://registry.npmjs.org/tricot';
@@ -54,6 +66,7 @@ export const RETRY_MS = 60 * 60 * 1000;
 const TIMEOUT_MS = 5000;
 const MAX_BYTES = 1 << 20;
 const NOTES_MAX = 280;
+const NODE_RANGE_MAX = 200; // an engines.node longer than this isn't one
 const CACHE_FILE = 'update-check.json';
 
 // GitHub's latest release of "owner/repo".
@@ -109,6 +122,7 @@ export interface Found {
   release: Release;
   source: Source;
   file?: { url: string; sha256?: string };
+  node?: string; // the release's engines.node, the Node.js range it runs on, when it is known
 }
 
 // The release a version manifest from npm describes: its version, its short
@@ -130,6 +144,12 @@ function shortNotes(text: string): string | undefined {
   if (flat.length <= NOTES_MAX) return flat;
   const cut = flat.slice(0, NOTES_MAX);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), NOTES_MAX / 2)).replace(/[\s,;:.]+$/, '')}…`;
+}
+
+// The release's engines.node from a version manifest of npm's, when it has one.
+export function nodeRangeOf(manifest: unknown): string | undefined {
+  const node = (manifest as { engines?: { node?: unknown } } | null)?.engines?.node;
+  return typeof node === 'string' && node.trim() && node.length <= NODE_RANGE_MAX ? node : undefined;
 }
 
 // "owner/repo" from package.json's repository, when it is on GitHub.
@@ -260,10 +280,27 @@ export async function fetchGitHubRelease(url: string, fetchFn: typeof fetch = fe
 }
 
 // npm's latest tricot.
-export async function fetchRelease(url = REGISTRY_URL, fetchFn: typeof fetch = fetch, timeoutMs = TIMEOUT_MS): Promise<Release> {
-  const release = releaseFrom(await getJson(url, fetchFn, timeoutMs, { accept: 'application/json' }, 'the registry'));
+export async function fetchRelease(url = REGISTRY_URL, fetchFn: typeof fetch = fetch, timeoutMs = TIMEOUT_MS): Promise<Found> {
+  const manifest = await getJson(url, fetchFn, timeoutMs, { accept: 'application/json' }, 'the registry');
+  const release = releaseFrom(manifest);
   if (!release) throw new Error("the registry's answer has no version");
-  return release;
+  const node = nodeRangeOf(manifest);
+  return { release, source: 'npm', ...(node && { node }) };
+}
+
+// What GitHub's answer for a release leaves out: its engines.node, from npm's
+// manifest of that version (`registry` is where the check asks npm: its latest,
+// from which the version's address follows, or a stand-in that answers one
+// manifest). Never throws: a registry that can't be reached or doesn't know
+// the version leaves it unknown, which the release's own file settles later.
+async function npmNodeRange(version: string, registry: string | undefined, fetchFn: typeof fetch, timeoutMs: number): Promise<string | undefined> {
+  const url = registry === undefined ? `${REGISTRY}/${version}` : registry.endsWith('/latest') ? `${registry.slice(0, -'/latest'.length)}/${version}` : registry;
+  try {
+    const manifest = await getJson(url, fetchFn, timeoutMs, { accept: 'application/json' }, 'the registry');
+    return (manifest as { version?: unknown } | null)?.version === version ? nodeRangeOf(manifest) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // Where a check asks: GitHub's releases/latest for this Tricot's repository
@@ -287,18 +324,22 @@ export class NoAnswer extends Error {
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 // The latest release: GitHub's, else npm's when GitHub can't say. Throws
-// NoAnswer when neither can, saying why for each.
-export async function fetchLatest(where: Where, fetchFn: typeof fetch = fetch, timeoutMs = TIMEOUT_MS): Promise<Found> {
+// NoAnswer when neither can, saying why for each. `current`, the version
+// running: a release of GitHub's that is newer than it has its engines.node
+// asked of npm, which GitHub's answer lacks.
+export async function fetchLatest(where: Where, fetchFn: typeof fetch = fetch, timeoutMs = TIMEOUT_MS, current?: string): Promise<Found> {
   let github: unknown;
   if (where.releases) {
     try {
-      return await fetchGitHubRelease(where.releases, fetchFn, timeoutMs);
+      const found = await fetchGitHubRelease(where.releases, fetchFn, timeoutMs);
+      const node = current !== undefined && isNewer(found.release.version, current) ? await npmNodeRange(found.release.version, where.registry, fetchFn, timeoutMs) : undefined;
+      return node ? { ...found, node } : found;
     } catch (error) {
       github = error ?? 'no answer';
     }
   }
   try {
-    return { release: await fetchRelease(where.registry ?? REGISTRY_URL, fetchFn, timeoutMs), source: 'npm' };
+    return await fetchRelease(where.registry ?? REGISTRY_URL, fetchFn, timeoutMs);
   } catch (error) {
     throw new NoAnswer(error, github);
   }
@@ -434,7 +475,7 @@ export class UpdateChecker {
   check(): Promise<Found> {
     this.asking ??= (async () => {
       try {
-        const found = await fetchLatest({ releases: this.options.releases, registry: this.options.url }, this.options.fetch ?? fetch, this.options.timeoutMs ?? TIMEOUT_MS);
+        const found = await fetchLatest({ releases: this.options.releases, registry: this.options.url }, this.options.fetch ?? fetch, this.options.timeoutMs ?? TIMEOUT_MS, this.options.current);
         this.found = found;
         this.checkedAt = this.now();
         this.answered = { at: this.checkedAt, found };
@@ -502,15 +543,16 @@ export class UpdateChecker {
 // downloads from. A cache from before GitHub was asked came from npm.
 function readCache(dataDir: string, releases?: string): { checkedAt: number; found: Found } | undefined {
   try {
-    const kept = JSON.parse(readFileSync(path.join(dataDir, CACHE_FILE), 'utf8')) as { checkedAt?: unknown; source?: unknown; release?: Partial<Release>; file?: { url?: unknown; sha256?: unknown } };
+    const kept = JSON.parse(readFileSync(path.join(dataDir, CACHE_FILE), 'utf8')) as { checkedAt?: unknown; source?: unknown; release?: Partial<Release>; file?: { url?: unknown; sha256?: unknown }; node?: unknown };
     const checkedAt = typeof kept.checkedAt === 'string' ? Date.parse(kept.checkedAt) : NaN;
     const { version, notes, link } = kept.release ?? {};
     if (!Number.isFinite(checkedAt) || !isVersion(version)) return undefined;
     const release = { version, ...(typeof notes === 'string' && { notes: notes.slice(0, NOTES_MAX + 1) }), ...(typeof link === 'string' && /^https:\/\//.test(link) && { link }) };
-    if (kept.source === undefined || kept.source === 'npm') return { checkedAt, found: { release, source: 'npm' } };
+    const node = nodeRangeOf({ engines: { node: kept.node } });
+    if (kept.source === undefined || kept.source === 'npm') return { checkedAt, found: { release, source: 'npm', ...(node && { node }) } };
     if (kept.source !== 'github' || !fileUrlOk(kept.file?.url, version, releases)) return undefined;
     const sha256 = typeof kept.file?.sha256 === 'string' && SHA256.test(kept.file.sha256) ? kept.file.sha256 : undefined;
-    return { checkedAt, found: { release, source: 'github', file: { url: kept.file.url, ...(sha256 && { sha256 }) } } };
+    return { checkedAt, found: { release, source: 'github', file: { url: kept.file.url, ...(sha256 && { sha256 }) }, ...(node && { node }) } };
   } catch {
     return undefined;
   }
@@ -518,7 +560,7 @@ function readCache(dataDir: string, releases?: string): { checkedAt: number; fou
 
 function writeCache(dataDir: string, checkedAt: number, found: Found): void {
   try {
-    const kept = { checkedAt: new Date(checkedAt).toISOString(), source: found.source, release: found.release, ...(found.file && { file: found.file }) };
+    const kept = { checkedAt: new Date(checkedAt).toISOString(), source: found.source, release: found.release, ...(found.file && { file: found.file }), ...(found.node && { node: found.node }) };
     writeFileSync(path.join(dataDir, CACHE_FILE), `${JSON.stringify(kept)}\n`, { mode: 0o600 });
   } catch {
     // Kept in memory only: the next start asks again.
@@ -546,6 +588,7 @@ export interface UpdatesOptions {
   npm?: Command; // npm, without a shell; tests stand in for it
   npx?: (version: string) => Command; // what runs `npx -y tricot@<version>`; tests stand in for it
   platform?: NodeJS.Platform;
+  node?: string; // the Node.js running this Tricot (process.versions.node); tests stand in for it
 }
 
 export type HandOffResult = { ok: true } | { ok: false; status: number; error: string; how?: UpdateHow };
@@ -601,15 +644,22 @@ export class Updates {
     return howToUpdate(launch, this.options.place, { platform: this.options.platform, ...(found?.source === 'github' && found.file && { file: found.file.url }) });
   }
 
+  // Which Node.js to install, when the latest release asks for one this Tricot isn't on (UpdateState.needsNode).
+  private needsNode(found = this.checker.latest()): string | undefined {
+    return found && releaseNeedsNode(found.release.version, found.node, this.options.node);
+  }
+
   state(): UpdateState {
     this.noticeEnd();
     const checkedAt = this.checker.lastChecked();
     const how = this.launch && this.howFor(this.launch);
     const available = this.checker.available();
+    const needsNode = this.needsNode();
     return {
       current: this.options.current,
       check: this.options.check,
       ...(available && { available }),
+      ...(needsNode && { needsNode }),
       ...(checkedAt !== undefined && { checkedAt: new Date(checkedAt).toISOString() }),
       ...(how && { how }),
       ...(this.updating && { updating: this.updating.version }),
@@ -693,6 +743,9 @@ export class Updates {
     if (latest?.release.version !== version) {
       return { ok: false, status: 409, error: latest ? `The latest Tricot is ${latest.release.version}, not ${version}.` : `${version} isn't the latest Tricot.` };
     }
+    // Nothing is installed that this Node.js can't run: the new command would refuse, and the update end in a rollback.
+    const needsNode = this.needsNode(latest);
+    if (needsNode) return { ok: false, status: 409, error: needsNode };
     const updater = this.options.updater ?? (this.options.self && { command: this.options.self.command, args: [...this.options.self.args, '_handoff'] });
     if (!updater || !this.options.self) return { ok: false, status: 409, error: "This Tricot wasn't started by the tricot command, so it can't restart itself." };
 

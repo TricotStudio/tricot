@@ -6,7 +6,8 @@ import { answerContext, discussionAt, quote, type Shown } from './answering';
 import { blockLabel, blockPerson } from './canvas';
 import type { Reader } from './cardReading';
 import { BoardCard, boardCardKindNamed, eventCards, findCard, namedCards } from './cards';
-import { clip, peopleOn } from './format';
+import { clip, cutTo, peopleOn } from './format';
+import { LIMITS } from './schemas/limits';
 import { canvasesOf, pinAsk, pinComments, pinLost, pinPart, pinTarget, placePin, threadCanvases } from './pins';
 import { filesPageOf, isFilesPage, pageName, pagesOf } from './scratchPad';
 import { kindOf } from './blocks/registry';
@@ -37,7 +38,7 @@ export function who(actor: Actor): string {
 
 // A comment as agents read it. One made on part of the card's canvas quotes
 // the part, with its pin. `tag` says who it's for, when it @-mentions agents
-// (mentionTag); `withId` gives its id, for get_task and get_decision, which
+// (mentionTag); `withId` gives its id, for the tool that reads a card, which
 // react takes.
 export function commentLine(comment: Comment, tag = '', withId = false): string {
   const asking = comment.ask ? `, ${askingWords(comment.askPart)?.asking}` : ''; // see partAsks
@@ -52,7 +53,7 @@ export function commentLine(comment: Comment, tag = '', withId = false): string 
 export function boardListDigest(boards: BoardSummary[], told?: Told): string {
   if (boards.length === 0) return 'No boards yet. Create one with create_board.';
   const line = (b: BoardSummary) => {
-    const goal = b.goal ? ` — ${b.goal}` : '';
+    const goal = b.goal ? ` — ${cutTo(b.goal, LIMITS.goal)}` : ''; // as long as an earlier Tricot let a goal be, it is named in a list as short
     // The counts are a part's share of the entry (store/storePart.ts `summary`): a board whose entry has none says none.
     const { counts: held, blockingOpen } = b as { counts?: Record<string, number>; blockingOpen?: number };
     const blocking = blockingOpen ? `, ${blockingOpen} blocking` : '';
@@ -82,7 +83,7 @@ export function boardDigest(board: Board, viewer?: string, now = Date.now(), sho
   if (board.archived) {
     lines.push(`Archived by ${who(board.archived.by)} at ${board.archived.at}: read-only. Read it for reference; changes are refused.`);
   }
-  if (board.goal) lines.push(`Goal: ${board.goal}`);
+  if (board.goal) lines.push(`Goal: ${cutTo(board.goal, LIMITS.goal)}`);
   if (board.folder) lines.push(`Project folder: ${board.folder}`);
   lines.push(`Cursor: ${board.seq} (pass as "since" to get_updates / wait_for_updates)`);
   const people = peopleOn(board).map((p) => p.name);

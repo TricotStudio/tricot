@@ -169,7 +169,7 @@ export class Requests {
   }
 
   // Whether an agent can answer a request with a card it is about to make
-  // (post_decision or plan_tasks with request_id), checked before the card is
+  // (a card's tool, with request_id), checked before the card is
   // made: one on this board, open or taken by it, whose page is still there.
   checkAnswer(requestId: string, boardId: string, actor: Actor): void {
     const { board, request } = this.getRequest(requestId);

@@ -19,7 +19,7 @@ import { blockLabel } from './canvas';
 import { deletedCard } from './deletedCards';
 import { deletedLately } from './deletions';
 import { doorNote, doorPlace } from './doors';
-import { clip, listNames, samePerson } from './format';
+import { clip, listNames, samePerson, sliceTo } from './format';
 import { heldWords } from './agentTalk';
 import { addressedTo, agentsIn, asHeard, asksToRun, asksYouToRun, peopleIn, skillCalled, skillInstructionLines, waitingMention, withoutLeadingMentions } from './mentions';
 import type { AgentBrowserHalf } from './agents/agent';
@@ -64,7 +64,7 @@ export function threadTitle(text: string, mentions: string[] = [], agents: strin
   let title = flat.split(/(?<=[.?!])\s/)[0];
   title = title.charAt(0).toUpperCase() + title.slice(1);
   if (title.length <= TITLE_LENGTH) return title;
-  const cut = title.slice(0, TITLE_LENGTH - 1);
+  const cut = sliceTo(title, TITLE_LENGTH - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > TITLE_LENGTH / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:-]+$/, '')}…`;
 }

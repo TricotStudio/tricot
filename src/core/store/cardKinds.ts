@@ -20,7 +20,7 @@ import type { Actor, Block, Board, Comment, Pin, PinAnchor } from '../types';
 // - `pageLink`: the address of the card's own page on its board (core/pages.ts);
 // and to the comment tool and the server's sweeps, which name a card by its kind and id:
 // - `commentOn`: a comment on one of its cards, by id;
-// - `sweep` and `touch`: what runs out of time on its cards (a first look), and what an agent's call about one keeps alive.
+// - `sweep` and `touch`: what lapses on its cards when it runs out of time, and what an agent's call about one keeps alive.
 //
 // The registry is each Store's own, not a list every Store shares: a kind is
 // made of that Store's modules, working over its repository.

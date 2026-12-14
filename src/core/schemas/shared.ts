@@ -18,7 +18,7 @@ export const reactionInput = z.object({
 // Legal…), or a name of one's own with a brief; and optionally an agent.
 export const lensInput = z.object({
   name: fields.lensName,
-  brief: fields.lensBrief.optional(),
+  brief: fields.lensBriefKept.optional(), // its limit is the Store's, which lets the brief a thread's lens already has stand
   agent: z.string().optional(),
 });
 

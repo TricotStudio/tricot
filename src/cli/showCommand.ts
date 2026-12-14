@@ -50,7 +50,7 @@ import { hasSelection, selectionBlocks } from '../core/threadSelection';
 import type { Board, BoardEvent, BoardSummary, ContextRequest, ScratchPage, Thread } from '../core/types';
 import { boardUsedIn, rememberBoardIn } from '../platform/folderBoards';
 import { findRunning } from '../platform/lock';
-import { home } from '../platform/paths';
+import { home, leavesFolder } from '../platform/paths';
 import { authHeaders } from '../platform/token';
 import type { RunningLock } from './agentCommand';
 import { asAgent, Refused, type AgentSession } from './asAgent';
@@ -203,7 +203,7 @@ async function readBlocks(env: Env, names: string[], folder: string): Promise<{ 
       }
       // A file in this folder is named from it, as a project's files are; any other by its full path.
       const relative = path.relative(folder, file);
-      const shown = relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative.split(path.sep).join('/') : file;
+      const shown = relative && !leavesFolder(relative) ? relative.split(path.sep).join('/') : file;
       made = blockOf(kindOfFile(name), { name: shown, bytes });
     }
     if ('problem' in made) return made;
@@ -425,6 +425,7 @@ export function waitingOn(board: Board, pageId: string, agent: string): Waiting[
   }
   for (const request of board.requests ?? []) {
     if (request.pageId !== pageId || !requestFor(request, agent)) continue;
+    if (request.kind && !askedKind(request.kind)) continue; // asked for a kind of card this Tricot has none of: no agent here answers it
     if (request.status !== 'open' && !(request.status === 'working' && request.takenBy && samePerson(request.takenBy.name, agent))) continue;
     waiting.push({ kind: 'request', id: request.id, by: request.by.name, at: request.at, title: blocksOf(board, request), ...(request.kind ? { ask: request.kind } : {}) });
   }

@@ -10,12 +10,16 @@
 //   2. its sha256 must be the checksum GitHub gives for it (the asset's
 //      digest), or, for a release GitHub gives none for, its sha512 must be
 //      npm's for that version (dist.integrity);
-//   3. it must be an npm package of tricot at that very version;
+//   3. it must be an npm package of tricot at that very version, whose
+//      engines.node allows the Node.js running (else nothing is installed,
+//      and the person is told which Node.js to install: a release this Node.js
+//      can't run would be installed, started, refused and put back);
 // and only then does `npm install -g <file>` install it.
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { nodeRangeWords, nodeSatisfies } from '../core/nodeRange';
 import { isVersion } from '../core/version';
 
 export interface ReleaseFile {
@@ -50,9 +54,27 @@ export function removeDownload(dataDir: string): void {
   rmSync(path.join(dataDir, DOWNLOAD_DIR), { recursive: true, force: true });
 }
 
+// What to tell a person when Tricot `version` asks (`range`, its package's
+// engines.node) for a Node.js other than the one running: which to install,
+// as one sentence ending in a full stop. None when `running` is in the range,
+// when the release names none, or when the range is one nodeSatisfies doesn't
+// read: the new version, which checks its own Node.js when it starts, says it.
+export function releaseNeedsNode(version: string, range: unknown, running = process.versions.node): string | undefined {
+  if (typeof range !== 'string' || !range.trim() || range.length > 200) return undefined;
+  if (nodeSatisfies(running, range) !== false) return undefined;
+  const which = range.includes('||') ? 'one of those' : 'that';
+  return `Tricot ${version} needs Node.js ${nodeRangeWords(range)}, and this Tricot runs on Node.js ${running}. Install ${which} (https://nodejs.org, or your version manager), then run tricot update again.`;
+}
+
+// A release that asks for another Node.js than the one running: its message is a whole sentence (releaseNeedsNode).
+export class NeedsOtherNode extends Error {}
+
 // Downloads the release's file and checks it (above); resolves with where it
 // is. Throws why not, in words for the update log, and leaves nothing behind.
-export async function downloadReleaseFile(file: ReleaseFile, dataDir: string, options: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<string> {
+// A package whose engines.node leaves out this Node.js (`node` stands in for it)
+// is refused with NeedsOtherNode, before anything is installed, unless `checkNode`
+// is false.
+export async function downloadReleaseFile(file: ReleaseFile, dataDir: string, options: { fetch?: typeof fetch; timeoutMs?: number; node?: string; checkNode?: boolean } = {}): Promise<string> {
   const name = releaseFileName(file.version);
   if (!(file.sha256 && SHA256.test(file.sha256)) && !(file.integrity && INTEGRITY.test(file.integrity))) {
     throw new Error(`there is no checksum to check ${name} against`);
@@ -73,6 +95,8 @@ export async function downloadReleaseFile(file: ReleaseFile, dataDir: string, op
       const held = typeof pkg.name === 'string' ? `${pkg.name}${typeof pkg.version === 'string' ? ` ${pkg.version}` : ''}` : 'a package with no name';
       throw new Error(`${name} holds ${held}, not tricot ${file.version}`);
     }
+    const needs = options.checkNode === false ? undefined : releaseNeedsNode(file.version, pkg.engines?.node, options.node);
+    if (needs) throw new NeedsOtherNode(needs);
     return target;
   } catch (error) {
     removeDownload(dataDir);
@@ -123,7 +147,7 @@ async function download(url: string, target: string, options: { fetch?: typeof f
 
 // The package.json inside an npm package (a gzipped tar whose files sit
 // under package/), without unpacking anything to disk.
-export function packageOf(tgz: Buffer): { name?: unknown; version?: unknown } {
+export function packageOf(tgz: Buffer): { name?: unknown; version?: unknown; engines?: { node?: unknown } } {
   let tar: Buffer;
   try {
     tar = gunzipSync(tgz, { maxOutputLength: MAX_UNPACKED_BYTES });
@@ -151,7 +175,7 @@ export function packageOf(tgz: Buffer): { name?: unknown; version?: unknown } {
     else if (type === '0' && name.replace(/^\.\//, '') === 'package/package.json') {
       try {
         const pkg = JSON.parse(data.toString('utf8')) as unknown;
-        if (pkg && typeof pkg === 'object') return pkg as { name?: unknown; version?: unknown };
+        if (pkg && typeof pkg === 'object') return pkg as { name?: unknown; version?: unknown; engines?: { node?: unknown } };
       } catch {
         // said below
       }

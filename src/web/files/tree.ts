@@ -118,7 +118,7 @@ export interface FilePlace {
   kind: 'code' | 'diff';
   blockId: string;
   title: string;
-  on: { context: true } | { files: true; pageId: string } | { pageId: string; title: string } | { taskId: string; number: number; title: string } | { decisionId: string; number: number; title: string };
+  on: { context: true } | { files: true; pageId: string } | { pageId: string; title: string } | { decisionId: string; number: number; title: string };
 }
 
 // Every file the board's blocks show, by its path from the project folder: a
@@ -142,7 +142,7 @@ export function placesOnBoard(board: Board, prefix: string): Map<string, FilePla
   };
   scan(board.canvas, { context: true });
   for (const page of board.pages ?? []) scan(page.canvas, page.files ? { files: true, pageId: page.id } : { pageId: page.id, title: page.title });
-  // The cards' canvases, each by its kind's `<kind>Id`, the last kind registered first (a board's tasks were scanned before its decisions).
+  // The cards' canvases, each by its kind's `<kind>Id`, the last kind registered first.
   for (const { kind } of [...boardCardKinds()].reverse()) {
     for (const card of cardsOfKind(board, kind)) scan(card.canvas, { [`${kind}Id`]: card.id, number: card.number, title: card.title } as FilePlace['on']);
   }

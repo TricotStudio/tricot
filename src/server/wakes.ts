@@ -29,7 +29,7 @@ import { HEARD_BEFORE, type CloseList, type HeldAgent, type WakeReply } from '..
 import { eventVisibleTo } from './mcp/backlog';
 import { postedHeld } from './mcp/steers';
 import type { Presence } from './presence';
-import { launchesFor, ownersNow, type CloseReason } from './sessions';
+import { launchesFor, ownersNow, reopenUnreadSteers, type CloseReason } from './sessions';
 import type { DueRead, SleeperView } from './sleepers';
 
 // The list of the reply the terminal hears each reason to close an owner in (sessions.ts CloseRule), as it says each in
@@ -83,6 +83,9 @@ export function heldBy(store: Store, presence: Presence, board: Board, holder: s
   // Those it let go of were closed or ended: their sessions answer no longer (presence.ts ended).
   presence.ended(gone.filter((name) => presence.sleepers.held(key, name)?.holder === holder));
   const { held, refused } = presence.sleepers.report(key, holder, views, gone, board.seq, hears);
+  // A steer to done work that an owner now gone never read sets the work back to working, as this terminal's holds are
+  // in, so the launches below start it.
+  reopenUnreadSteers(store, presence, board);
   const agents = held.map(({ name, asleep, since, at, stuck }): HeldAgent => {
     const record = presence.sleepers.held(key, name);
     // What it reads of the board, as the role its latest session took keeps it (core/roles.ts ROLE_KINDS `reads`), and

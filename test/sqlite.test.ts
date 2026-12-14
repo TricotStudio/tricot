@@ -238,6 +238,29 @@ describe('Boards in SQLite', () => {
       db.close();
     });
 
+    it("tells viewers a change as a reload, not as its parts, once the board's own fields in it are too big to send", async () => {
+      const store = new Store(dir);
+      store.load();
+      const board = store.createBoard({ title: 'Ideas', goal: 'Ship it' }, human);
+      await store.flush();
+      const told: { reload?: boolean; head?: Record<string, unknown> }[] = [];
+      store.subscribeChanges(board.id, (change) => told.push(change));
+      // A goal longer than a goal can be now, as an earlier Tricot let it be, in the head a later change carries with it.
+      store.getBoard(board.id).goal = 'o'.repeat(300_000);
+      store.setArchived(board.id, true, human);
+      await store.flush();
+      // The first change is a reload; whatever is told after it (the board is also written whole once, to check the save) is small.
+      assert.deepEqual([told[0].reload, told[0].head], [true, undefined]);
+      assert.ok(told.every((change) => JSON.stringify(change).length < 10_000), 'the goal is not sent');
+      const smaller = new Store(dir);
+      smaller.load();
+      const small: { reload?: boolean; head?: Record<string, unknown> }[] = [];
+      smaller.subscribeChanges(board.id, (change) => small.push(change));
+      smaller.setArchived(board.id, false, human);
+      await smaller.flush();
+      assert.ok(small.length > 0 && small.every((change) => change.reload === undefined), 'a change of a few fields is told as it is');
+    });
+
     it('holds the database and its side files at 600, in a folder at 700', { skip: WINDOWS && 'checks POSIX file modes' }, async () => {
       const store = new Store(dir);
       store.load();

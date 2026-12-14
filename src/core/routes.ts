@@ -50,8 +50,6 @@ export const routes = {
   projectFileBlock: post('/api/boards/:boardId/files/block'), // its code block on the board's Files canvas, made the first time
   projectFileWrite: post('/api/boards/:boardId/files/write'), // a person's edit, saved over it, unless it changed since they opened it
   search: get('/api/search'),
-  requestSync: post('/api/boards/:boardId/sync'),
-  cancelSync: post('/api/boards/:boardId/sync/cancel'),
   askAgents: post('/api/boards/:boardId/requests'),
   cancelRequest: post('/api/boards/:boardId/requests/:requestId/cancel'),
 

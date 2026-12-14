@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readRef, refScanner } from '../src/core/refText';
 import type { Actor, Board } from '../src/core/types';
 import { Md } from '../src/web/shared/markdown';
+import { foldedAt, MD_FOLD } from '../src/web/shared/markdownFold';
 import { RefKinds, type RefKind, type RefPicker } from '../src/web/shared/refKinds';
 import { RefChip, RefsProvider, RefText } from '../src/web/shared/refs';
 
@@ -117,5 +118,32 @@ describe('With nothing registered', () => {
     assert.equal(nothing.list(), undefined);
     assert.equal(nothing.scanner(), undefined);
     assert.deepEqual(nothing.kinds(), []);
+  });
+});
+
+// A person may paste a document of any length into a note or a message, and a megabyte of Markdown takes seconds to turn into
+// elements on every render: the shared Markdown draws the start of a long text and a button for the rest (markdownFold.ts).
+describe('A long text in Markdown', () => {
+  const paragraphs = Array.from({ length: 3_000 }, (_, n) => `Paragraph ${n} of a pasted document, with **bold** words.`).join('\n\n');
+
+  it('shows its start at the end of a paragraph, with a button for the rest, and a short text as it is', () => {
+    const shown = html(md(paragraphs));
+    const end = foldedAt(paragraphs);
+    assert.ok(end > MD_FOLD / 2 && end <= MD_FOLD && paragraphs.slice(end, end + 2) === '\n\n', 'a whole number of paragraphs');
+    assert.match(shown, /<p>Paragraph 0 of a pasted document, with <strong>bold<\/strong> words\.<\/p>/);
+    assert.ok(!shown.includes('Paragraph 2999 '), 'not the end');
+    assert.match(shown, new RegExp(`<button[^>]*>Show the rest \\(${(paragraphs.length - end).toLocaleString('en-US')} more characters\\)</button>`));
+    assert.ok(shown.length < paragraphs.length * 2, 'drawn in proportion to what is shown');
+    assert.doesNotMatch(html(md('A short note.')), /button/);
+    assert.doesNotMatch(html(md(paragraphs, true)), /button/, 'inline text is a line a person wrote');
+  });
+
+  it('cuts a text with no break at the limit, never between the two halves of an emoji, and leaves one that fits whole', () => {
+    const solid = `${'x'.repeat(MD_FOLD - 1)}😀${'y'.repeat(100)}`;
+    assert.equal(foldedAt(solid), MD_FOLD - 1);
+    assert.equal(foldedAt('x'.repeat(MD_FOLD)), MD_FOLD);
+    assert.equal(foldedAt('x'.repeat(MD_FOLD + 1)), MD_FOLD);
+    assert.equal(foldedAt('a\nb\n\n'.repeat(10), 20), 18, 'a blank line first, else a line, in the later half of what fits');
+    assert.equal(foldedAt(`${'a'.repeat(15)}\n${'b'.repeat(30)}`, 20), 15);
   });
 });

@@ -15,6 +15,9 @@ import { routes, routeUrl } from '../../core/routes';
 // over to it and restarts, while the page says "Updating to 0.2.0…" and asks
 // every second until the new version answers, then reloads into it. Where the
 // server can't update itself, the button copies the command to run instead.
+// A release that asks for a Node.js this Tricot isn't on (the state's
+// needsNode) is offered no Update and no command: the notice says which to
+// install instead, and it can still be skipped.
 // Skipping a version is this browser's, until a newer one is out, or until
 // the person checks by hand and it's still the latest.
 //
@@ -255,7 +258,7 @@ export type Shown =
   | { kind: 'failed'; failure: UpdateFailure; current: string }
   | { kind: 'updated'; release: Release }
   | { kind: 'moved'; version: string } // the server is on another version than this page: updated elsewhere
-  | { kind: 'available'; release: Release; current: string; how?: UpdateHow; error?: string };
+  | { kind: 'available'; release: Release; current: string; how?: UpdateHow; needsNode?: string; error?: string };
 
 // What the notice shows now, if anything: an update under way first, then
 // one that didn't finish, one just done, and last a release not skipped.
@@ -267,7 +270,7 @@ export function shownOf(s: Snapshot): Shown | null {
   if (state.failed && state.failed.at !== s.failureSeen) return { kind: 'failed', failure: state.failed, current: state.current };
   if (s.justUpdated && s.justUpdated.version === state.current) return { kind: 'updated', release: s.justUpdated };
   if (s.loadedAs && state.current !== s.loadedAs) return { kind: 'moved', version: state.current };
-  if (state.available && state.available.version !== s.skipped) return { kind: 'available', release: state.available, current: state.current, how: state.how, error: s.error };
+  if (state.available && state.available.version !== s.skipped) return { kind: 'available', release: state.available, current: state.current, how: state.how, needsNode: state.needsNode, error: s.error };
   return null;
 }
 
@@ -362,7 +365,7 @@ function WhatsNew({ release }: { release: Release }) {
 }
 
 function Available({ shown }: { shown: Extract<Shown, { kind: 'available' }> }) {
-  const { release, current, how, error } = shown;
+  const { release, current, how, needsNode, error } = shown;
   const [busy, setBusy] = useState(false);
   const manual = how && !how.self ? how : undefined;
   const update = () => {
@@ -377,7 +380,9 @@ function Available({ shown }: { shown: Extract<Shown, { kind: 'available' }> }) 
         </p>
         {release.notes && <p className="update-notes">{release.notes}</p>}
         <WhatsNew release={release} />
-        {manual ? (
+        {needsNode ? (
+          <p className="update-fine">{needsNode}</p>
+        ) : manual ? (
           <>
             <p className="update-fine">{manual.why}</p>
             <code className="update-command">{manual.command}</code>
@@ -399,7 +404,7 @@ function Available({ shown }: { shown: Extract<Shown, { kind: 'available' }> }) 
         )}
       </div>
       <div className="update-actions">
-        {manual ? (
+        {needsNode ? null : manual ? (
           <CopyCommand text={manual.command} />
         ) : (
           <button className="btn btn-primary btn-small" disabled={busy} onClick={update}>

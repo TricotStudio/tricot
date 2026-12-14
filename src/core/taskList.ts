@@ -116,7 +116,7 @@ export function withTasks(markdown: string, items: readonly TaskInput[]): string
   const tasks = taskLines(markdown);
   if (tasks.length === 0) {
     if (items.length === 0) return markdown;
-    const before = markdown.replace(/\s+$/, '');
+    const before = markdown.trimEnd();
     return before ? `${before}\n\n${tasksMarkdown(items)}` : tasksMarkdown(items);
   }
   const lines = markdown.split('\n');

@@ -8,16 +8,18 @@ import { type BoardRepository, refOf } from './repository';
 import { LIMITS, commentText, guardArchived, randomId } from './validate';
 import { blockLabel } from '../canvas';
 import { askRefusal, partOf } from '../parts';
-import { clip, listNames } from '../format';
+import { clip, listNames, orNames } from '../format';
 import { type EventCard, namedCards, cardOf, linkOf } from '../cards';
 import { canvasName, partQuote, pinPart, placePin, samePart } from '../pins';
 import type { Actor, Block, Board, Comment, Pin, PinAnchor, PinDiscussion } from '../types';
 
-// The one card a pin's target names (`{ taskId }`), whichever kind it is of: a target names exactly one.
-function targetOf(target: PinTarget): EventCard {
+// The one card a pin's target names (`{ decisionId }`), whichever kind it is of: a target names exactly one. The refusal names
+// the kinds of card this Store keeps (`kinds`), or says it keeps none.
+function targetOf(target: PinTarget, kinds: readonly { id: string }[]): EventCard {
   const links = namedCards(target);
-  if (links.length !== 1) throw new BoardError('Pin it to a task or a decision (exactly one).');
-  return links[0];
+  if (links.length === 1) return links[0];
+  const names = kinds.map(({ id }) => `${/^[aeiou]/.test(id) ? 'an' : 'a'} ${id}`);
+  throw new BoardError(names.length ? `Pin it to ${orNames(names)} (exactly one).` : 'This Tricot has no cards to pin work to.');
 }
 
 // Refuses a card that is not on the board.
@@ -105,7 +107,10 @@ export class Pins {
     const { located, pin, block } = this.findPin(pinId);
     guardArchived(located.board);
     if (!pin.discussion) {
+      // A pin that names no card this Store keeps (made where a kind of card was kept, or by a Tricot that had one) has no
+      // discussion to comment in and no card to comment on: it says so, as it does for work that is gone.
       const [link] = namedCards(pin);
+      if (!link) throw new BoardError(`That pin links ${pinPart(pin, block)} to work this Tricot has no cards for, so there is no discussion to comment in.`);
       const work = `${link.kind}_id ${link.id}`;
       throw new BoardError(`That pin links ${pinPart(pin, block)} to ${pinRef(located.board, pin)}; comment on it with ${work}.`);
     }
@@ -202,7 +207,7 @@ export class Pins {
   // Pinning the same part to the same work again changes nothing, while that
   // pin still finds it (onPart).
   pin(blockId: string, part: PinPart, target: PinTarget, actor: Actor): Pin {
-    const card = targetOf(target);
+    const card = targetOf(target, this.cards.kinds());
     const { located, block, anchor, quote } = this.preparePin(blockId, part);
     guardOnBoard(located.board, card);
     const same = located.canvas.pins.find((p) => linksTo(p, card) && onPart(p, block, anchor));
@@ -213,7 +218,7 @@ export class Pins {
   // or task an agent made about blocks a person selected on a Sketchbook page
   // (store/requests.ts answerWith). A block already pinned whole to it stays as it is.
   pinBlocks(blockIds: string[], target: PinTarget, actor: Actor): Pin[] {
-    const card = targetOf(target);
+    const card = targetOf(target, this.cards.kinds());
     const made: { located: Located; block: Block; pin: Pin }[] = [];
     for (const blockId of blockIds) {
       const { located, block, anchor, quote } = this.preparePin(blockId, { kind: 'block' });
@@ -233,7 +238,7 @@ export class Pins {
   // when a comment thread there needs a person's call. The part is taken as
   // pinned, so a box keeps its number.
   pinAlongside(pinId: string, target: PinTarget, actor: Actor): Pin {
-    const card = targetOf(target);
+    const card = targetOf(target, this.cards.kinds());
     const { located, pin: beside, block } = this.findPin(pinId);
     guardArchived(located.board);
     guardOnBoard(located.board, card);

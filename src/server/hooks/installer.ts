@@ -20,6 +20,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isWindows } from '../../platform/os';
+import { leavesFolder } from '../../platform/paths';
 
 // user: the agent's own folder in the home folder, so it works in every
 // project. project: one project's folder (Claude Code only, for
@@ -312,7 +313,7 @@ export const shellPath = (file: string, os?: NodeJS.Platform) => `"${(isWindows(
 export function displayPath(file: string, target: HookTarget, scope: HookScope): string {
   const base = scope === 'project' && target.project ? target.project : target.home;
   const relative = path.relative(base, file);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return file;
+  if (leavesFolder(relative)) return file;
   const shown = relative.split(path.sep).join('/');
   return scope === 'project' ? shown : `~/${shown}`;
 }

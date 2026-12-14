@@ -90,14 +90,6 @@
   --chart-grid: #e7e3dc;
   --chart-axis: #ccc6bc;
   --chart-faded: 0.38;
-  /* The Activity grid's five steps, fewer moved to more, light to dark: one
-     hue, the charts' green, from the panel through the series colour to past
-     it toward the ink. */
-  --heat-0: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
-  --heat-1: color-mix(in srgb, var(--series-3) 30%, var(--surface));
-  --heat-2: color-mix(in srgb, var(--series-3) 58%, var(--surface));
-  --heat-3: var(--series-3);
-  --heat-4: color-mix(in srgb, var(--series-3) 68%, var(--text));
 
   color-scheme: light;
 }

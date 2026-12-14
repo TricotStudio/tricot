@@ -269,6 +269,24 @@ describe('Updating in place', { skip: WINDOWS && 'runs shell-script stand-ins fo
       assert.ok(pidAlive(old.pid));
       assert.equal(readLock(dataDir)?.pid, old.pid);
     });
+
+    it("keeps the old version running, and installs nothing, when the release's own file asks for a Node.js this one isn't, which only the file says with npm out of reach", async () => {
+      const npm = installedWithNpm(scratch);
+      const file = tricotTarball('0.2.0', 'tricot', '>=999.0.0');
+      github.set({ latest: githubRelease('0.2.0', { base: github.base, digest: `sha256:${sha256(file)}` }), files: { '0.2.0': file } });
+      const old = await startFrom(npm);
+      assert.equal((await fetch(`${old.url}/api/update`).then((res) => res.json()) as { needsNode?: string }).needsNode, undefined, 'npm could not say, so the update is offered');
+      assert.equal((await update(old.url, '0.2.0')).status, 202);
+      const failed = await until(async () => (await state(old.url)).failed, 20_000, () => readUpdateLog());
+      assert.match(failed.message, /^Tricot 0\.2\.0 needs Node\.js 999\.0\.0 or newer, and this Tricot runs on Node\.js \d+\.\d+\.\d+\. Install that \(https:\/\/nodejs\.org, or your version manager\), then run tricot update again\. Tricot 0\.1\.0 is still running\.$/);
+      assert.deepEqual(
+        npm.calls().filter((call) => call[0] === 'install'),
+        [],
+      );
+      assert.equal(existsSync(path.join(dataDir, 'update-download')), false);
+      assert.ok(pidAlive(old.pid));
+      assert.equal(readLock(dataDir)?.pid, old.pid, 'the old server never stopped');
+    });
   });
 });
 

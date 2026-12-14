@@ -56,6 +56,13 @@ export function limited(value: string, max: number, field: string): string {
   return value;
 }
 
+// `limited`, except for the text the field already holds (`kept`, as it is stored: trimmed): a limit that was lowered
+// (schemas/limits.ts) leaves what an earlier Tricot stored as it is, and a call that sends it again beside a change of
+// something else goes through.
+export function limitedOrKept(value: string, max: number, field: string, kept: string | undefined): string {
+  return kept !== undefined && value.trim() === kept ? value : limited(value, max, field);
+}
+
 // A free text that may be left out or blank: none when it is, else trimmed and held to its limit.
 export function optionalLimited(value: string | undefined, max: number, field: string): string | undefined {
   return value === undefined ? undefined : optional(limited(value, max, field));

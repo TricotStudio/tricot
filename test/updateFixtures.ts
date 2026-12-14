@@ -67,8 +67,9 @@ export function tarball(files: Record<string, string | object>): Buffer {
   return gzipSync(Buffer.concat(blocks));
 }
 
-// tricot-<version>.tgz as the release workflow attaches it.
-export const tricotTarball = (version: string, name = 'tricot') => tarball({ 'package/package.json': { name, version }, 'package/dist/cli/tricot.js': '#!/usr/bin/env node\n' });
+// tricot-<version>.tgz as the release workflow attaches it; `node` is the package's engines.node.
+export const tricotTarball = (version: string, name = 'tricot', node?: string) =>
+  tarball({ 'package/package.json': { name, version, ...(node && { engines: { node } }) }, 'package/dist/cli/tricot.js': '#!/usr/bin/env node\n' });
 
 export const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 export const integrity = (data: Buffer) => `sha512-${createHash('sha512').update(data).digest('base64')}`;

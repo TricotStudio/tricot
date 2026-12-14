@@ -22,7 +22,7 @@ import { commentLensNote } from './threads';
 import { answerContext, cardDiscussion, pinDiscussion, quote, type Discussion, type Shown } from './answering';
 import { cardOf, cardsOf, eventCard, type BoardCard } from './cards';
 import { cardsLastKindFirst, eventCardComment } from './conversationCards';
-import { clip, listNames, peopleOn, samePerson } from './format';
+import { clip, listNames, peopleOn, samePerson, trimEndMatching } from './format';
 import { askingWords } from './parts';
 import { pinPlace, threadCanvases, threadPin } from './pins';
 import { answeredBy } from './reactions';
@@ -71,20 +71,42 @@ const AFTER = /[\p{L}\p{N}_]/u;
 // written after it (agentTags.ts); without them, none is read, and a tag
 // reads as text after the name.
 export function findMentions(text: string, names: string[], agents: readonly string[] = []): Mention[] {
-  const known = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
-  if (known.length === 0) return [];
+  const known = knownNames(names);
+  if (!known) return [];
   const found: Mention[] = [];
   for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@', at + 1)) {
     if (at > 0 && BEFORE.test(text[at - 1])) continue;
-    const rest = text.slice(at + 1, at + 1 + 2 * known[0].length).toLowerCase(); // as far as the longest name reaches (its lowercase may be longer), so a long text with many @ stays quick
-    const name = known.find((n) => rest.startsWith(n.toLowerCase()) && !AFTER.test(text[at + 1 + n.length] ?? ''));
-    if (!name) continue;
-    const nameEnd = at + 1 + name.length;
-    const tagged = agents.some((a) => samePerson(a, name)) ? tagAt(text, nameEnd) : undefined;
-    found.push({ name, start: at, end: tagged?.end ?? nameEnd, ...(tagged && { tag: tagged.tag }) });
-    at = (tagged?.end ?? nameEnd) - 1;
+    const mention = mentionAt(text, at, known, agents);
+    if (!mention) continue;
+    found.push(mention);
+    at = mention.end - 1;
   }
   return found;
+}
+
+// The names a mention can take, longest first with their lowercase beside them, and how far the longest reaches in a
+// text (its lowercase may be longer than it), so each @ of a long text reads a short stretch and stays quick.
+interface Known {
+  list: { name: string; lower: string }[];
+  reach: number;
+}
+
+function knownNames(names: string[]): Known | undefined {
+  const list = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length).map((name) => ({ name, lower: name.toLowerCase() }));
+  return list.length ? { list, reach: 2 * list[0].name.length } : undefined;
+}
+
+// The mention whose @ is at `at` in `text`, if it names one of the known names (and, for an agent, the tag after it).
+// It reads no more than the name and its tag, never the rest of the text: the reading of a text that opens with many
+// mentions is one pass (withoutLeadingMentions, leadingMentions).
+function mentionAt(text: string, at: number, known: Known, agents: readonly string[]): Mention | undefined {
+  if (text[at] !== '@') return undefined;
+  const rest = text.slice(at + 1, at + 1 + known.reach).toLowerCase();
+  const name = known.list.find((n) => rest.startsWith(n.lower) && !AFTER.test(text[at + 1 + n.name.length] ?? ''))?.name;
+  if (!name) return undefined;
+  const nameEnd = at + 1 + name.length;
+  const tagged = agents.some((a) => samePerson(a, name)) ? tagAt(text, nameEnd) : undefined;
+  return { name, start: at, end: tagged?.end ?? nameEnd, ...(tagged && { tag: tagged.tag }) };
 }
 
 // The tag a text gives this agent: the first written on a mention of it.
@@ -104,28 +126,30 @@ export function resolveMentions(text: string, names: string[]): string[] {
 // mentions later on, stay. Text that is all mentions stays as it is. A tag
 // on a mention of one of `agents` goes with it ("@Claude:opus:high fix it").
 export function withoutLeadingMentions(text: string, names: string[], agents: readonly string[] = []): string {
-  let rest = text.trimStart();
-  for (;;) {
-    const [first] = findMentions(rest, names, agents);
-    if (!first || first.start !== 0) break;
-    rest = rest.slice(first.end).replace(/^[\s,:;-]+/, '');
-  }
+  const rest = leadingMentions(text, names, agents).rest;
   return rest.trim() ? rest : text;
 }
 
+// What separates the mentions a text opens with, and the text after them.
+const SEPARATORS = /[\s,:;-]+/y;
+
 // The names a text opens with, and the text after them (a suffix of it):
 // "@Codex @Sam /review the diff" opens with Codex and Sam, as
-// "@Claude:opus /review" does with Claude when it is among `agents`.
+// "@Claude:opus /review" does with Claude when it is among `agents`. One pass
+// over the opening, whatever its length: a message that is hundreds of
+// thousands of mentions reads as quickly as one.
 export function leadingMentions(text: string, names: string[], agents: readonly string[] = []): { names: string[]; rest: string } {
   const opening: string[] = [];
-  let rest = text.trimStart();
-  for (;;) {
-    const [first] = findMentions(rest, names, agents);
-    if (!first || first.start !== 0) break;
-    opening.push(first.name);
-    rest = rest.slice(first.end).replace(/^[\s,:;-]+/, '');
+  let at = text.length - text.trimStart().length;
+  const known = knownNames(names);
+  while (known) {
+    const mention = mentionAt(text, at, known, agents);
+    if (!mention) break;
+    opening.push(mention.name);
+    SEPARATORS.lastIndex = mention.end;
+    at = SEPARATORS.test(text) ? SEPARATORS.lastIndex : mention.end;
   }
-  return { names: opening, rest };
+  return { names: opening, rest: text.slice(at) };
 }
 
 // ---- typing @ and / ------------------------------------------------------------------
@@ -198,7 +222,7 @@ export function withMention(value: string, typing: Pick<Typing, 'at' | 'query'>,
 // the front, after the mentions that would only say who it's for (`names`:
 // everyone a mention can name here).
 export function withSkill(value: string, typing: Pick<Typing, 'at' | 'query'>, agent: string, call: string, names: string[]): { text: string; caret: number } {
-  const before = value.slice(0, typing.at).replace(/[ \t]+$/, '');
+  const before = trimEndMatching(value.slice(0, typing.at), /[ \t]/);
   const after = value.slice(typing.at + 1 + typing.query.length).replace(/^[ \t]+/, '');
   const { rest } = leadingMentions(before && after ? `${before} ${after}` : before + after, names);
   const head = `@${agent} /${call} `;
@@ -215,7 +239,7 @@ export function withSkill(value: string, typing: Pick<Typing, 'at' | 'query'>, a
 export function splitQuestion(text: string, names: string[]): { question: string; comment?: string } {
   const mentions = findMentions(text, names);
   if (mentions.length === 0) return { question: text.trim() };
-  const before = text.slice(0, mentions[0].start).replace(/[\s,;:–—-]+$/, '');
+  const before = trimEndMatching(text.slice(0, mentions[0].start), /[\s,;:–—-]/);
   let question = before.trim();
   if (!question) {
     let rest = '';
@@ -228,7 +252,7 @@ export function splitQuestion(text: string, names: string[]): { question: string
     // Tidy the gaps the mentions leave: "@Codex, @Claude: retry, @Sam?" reads "retry?".
     question = rest
       .replace(/\s+/g, ' ')
-      .replace(/[\s,;:–—-]+([.?!]|$)/g, '$1')
+      .replace(/[\s,;:–—-]+/g, (gap, at: number, all: string) => (at + gap.length === all.length || '.?!'.includes(all[at + gap.length]) ? '' : gap)) // a gap before . ? ! or the end goes: one pass, as a gap before a letter stays
       .replace(/ ([,;:])/g, '$1')
       .replace(/^[\s,.;:–—-]+/, '');
   }
@@ -355,7 +379,7 @@ export function asksToRun(skill: SkillRequest, viewer: string | undefined, place
   return `asks you to run ${skillCalled(skill, viewer)} ${place}${skillArgs(skill)}.${instructionsIn(skill, viewer, whole)} ${follow}, then reply with ${reply}; your reply shows "via /${skill.name}".`;
 }
 
-// A request's instructions in full, as get_task, get_decision and get_thread
+// A request's instructions in full, as the tool that reads a card and get_thread
 // show them under its comment: indented lines, none for another agent's
 // request or for an agent that has the skill itself.
 export function skillInstructionLines(skill: SkillRequest | undefined, viewer: string | undefined): string[] {
@@ -366,10 +390,10 @@ export function skillInstructionLines(skill: SkillRequest | undefined, viewer: s
 
 // Where a comment is, for an agent: the card and how to answer there.
 export interface Where {
-  on: string; // T57, #12, the board context about "…"
+  on: string; // #12, a pin's page about "…"
   id: string; // [task id: …]
-  reply: string; // comment(task_id: …)
-  read?: string; // where a request's whole text is read: get_task
+  reply: string; // comment(pin_id: …)
+  read?: string; // where a request's whole text is read: the tool that reads that card
   discussion: Discussion; // the comments around it (answering.ts)
 }
 
@@ -388,13 +412,13 @@ export const onThread = (board: Board, pin: Pin): Where => ({
 });
 
 // Comments asking this agent something it hasn't answered yet, for get_board
-// and its updates: "Sam asked you on T57: "…". Reply with comment(…)."
+// and its updates: "Sam asked you on #12: "…". Reply with comment(…)."
 // Requests to edit a doc or change a website are named on their own (partAsks), as are
 // requests on the board context (requestsDigest). With the agent's session
 // (`shown`), one it has read says so instead of saying it again, and one an
 // update above gave is left out. `kind`: which agent it is, for what a tag
 // asks of it (taggedAsk).
-// A comment on a decision or a task is named only where a group offers cards (`told`, core/words.ts).
+// A comment on a card is named only where a group offers cards (`told`, core/words.ts).
 export function mentionsDigest(board: Board, viewer: string | undefined, shown?: Shown, kind?: AgentBrowserHalf, told?: Told): string | undefined {
   if (!viewer) return undefined;
   const lines = mentionsWaitingOn(board, viewer, told?.offers('cards') ?? false).flatMap(({ comment, where }) => {
@@ -479,7 +503,7 @@ function commentOf(event: BoardEvent, board: Board): { comment: Comment; where: 
   return pin && comment ? { comment, where: onThread(board, pin) } : undefined;
 }
 
-// A comment's tag in get_task and get_decision, for the agent reading it.
+// A comment's tag where a card is read, for the agent reading it.
 export function mentionTag(board: Board, comment: Comment, viewer: string | undefined): string {
   const address = addressedTo(agentsIn(board, comment.mentions), viewer);
   if (address.to === 'you' && comment.held) return ` (mentions you; ${heldWords(comment.held)})`;

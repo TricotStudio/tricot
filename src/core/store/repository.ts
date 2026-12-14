@@ -14,6 +14,7 @@ import { CanvasOwners, ownedCard, type BoardTable, type CanvasCard, type CanvasO
 import { randomId, slugify } from './validate';
 import { MAX_VERSIONS } from '../canvas';
 import { deletedCard, deletedCardLine } from '../deletedCards';
+import { orNames } from '../format';
 import { canvasesOf } from '../pins';
 import { boardKey, type Actor, type Block, type BlockVersion, type Board, type BoardActivity, type BoardEvent, type Canvas, type EventType, type Pin, type ScratchPage, type Thread } from '../types';
 
@@ -262,13 +263,16 @@ export class BoardRepository {
       return { board, page, canvas: page.canvas };
     }
     this.refuseUnregistered(ref);
-    if (!ref.boardId) throw new BoardError('Pass a board id, a decision id, a task id or a Sketchbook page id.');
+    if (!ref.boardId) {
+      const cards = this.cardKinds().map((kind) => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind} id`);
+      throw new BoardError(`Pass ${orNames(['a board id', ...cards, 'a Sketchbook page id'])}.`);
+    }
     const board = this.getBoard(ref.boardId);
     return { board, canvas: board.canvas };
   }
 
   // A ref that names a card of an owner no list here registers, as a store without a part's lists has none of
-  // decisions or tasks: the card is not found, as any card not on a board is.
+  // a part's cards (or a card of a kind an earlier Tricot had): the card is not found, as any card not on a board is.
   private refuseUnregistered(ref: CanvasRef): void {
     for (const [key, id] of Object.entries(ref)) {
       if (key === 'boardId' || key === 'pageId' || !id || !key.endsWith('Id')) continue;

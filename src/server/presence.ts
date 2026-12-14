@@ -31,6 +31,7 @@ import { coordinatorsOf } from '../core/whoAnswers';
 import { Leads } from './leads';
 import { Listeners } from './listeners';
 import { Sleepers } from './sleepers';
+import { UnreadSteers } from './unreadSteers';
 
 const PRESENT_MS = 5 * 60_000;
 const WORKING_MS = 2 * 60_000;
@@ -106,6 +107,8 @@ export class Presence {
   readonly sleepers: Sleepers;
   // The MCP sessions that sleep by `tricot listen`, and their listeners.
   readonly listeners = new Listeners();
+  // The steers to the owners of done work that their sessions haven't read (unreadSteers.ts).
+  readonly unreadSteers: UnreadSteers;
 
   // `onSweep` runs with each sweep too, for other checks that are due lazily
   // (what runs out of time), so nothing needs a timer of its own.
@@ -120,6 +123,7 @@ export class Presence {
   ) {
     this.startedAt = now();
     this.sleepers = new Sleepers(now, (boardId) => this.announce(boardId));
+    this.unreadSteers = new UnreadSteers(now);
     this.timer = setInterval(() => this.sweep(), SWEEP_MS);
     this.timer.unref();
   }

@@ -1,6 +1,5 @@
 // Running git in a repository on this computer, for the kinds that read one
-// (a diff from its changes, a code block from its file), and for the files
-// an area's done tasks changed (server/commitFiles.ts). Server only: the
+// (a diff from its changes, a code block from its file). Server only: the
 // kinds' server.ts and the server import it, and the web build leaves those out.
 //
 // git is started as a program, never through a shell, so nothing an agent

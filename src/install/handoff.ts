@@ -57,7 +57,7 @@ import { isWindows } from '../platform/os';
 import { dataDirIn, osHome } from '../platform/paths';
 import { execProgram, runProgram } from '../platform/run';
 import { stopProcess } from '../platform/stop';
-import { downloadPath, downloadReleaseFile, INTEGRITY, releaseFileName, removeDownload, SHA256, type ReleaseFile } from './releaseFile';
+import { downloadPath, downloadReleaseFile, INTEGRITY, NeedsOtherNode, releaseFileName, removeDownload, SHA256, type ReleaseFile } from './releaseFile';
 
 export type LaunchKind = 'npm-global' | 'brew' | 'npx' | 'global' | 'local' | 'source' | 'unknown';
 
@@ -455,6 +455,8 @@ export interface UpdaterDeps {
 const said = (c: Command) => shellCommand([c.command, ...c.args]);
 
 // The updater itself. True when the new version answers on the data folder.
+// A release's file that asks for a Node.js other than this one is refused
+// before anything is installed (releaseFile.ts): the old version runs on.
 export async function runUpdater(plan: HandoffPlan, deps: UpdaterDeps = {}): Promise<boolean> {
   const running = deps.findRunning ?? findRunning;
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -467,7 +469,8 @@ export async function runUpdater(plan: HandoffPlan, deps: UpdaterDeps = {}): Pro
   const installed = await installOne(plan, plan, plan.to, installMs, env, deps.fetch);
   if (!installed.ok) {
     // Nothing changed: the old version is still installed, and still running.
-    const why = installed.download ? `Tricot ${plan.to} wasn't installed: ${installed.why}.` : `Installing Tricot ${plan.to} didn't work: ${installed.why}.`;
+    // A release that asks for another Node.js is already a whole sentence, which says which to install.
+    const why = installed.node ? installed.why : installed.download ? `Tricot ${plan.to} wasn't installed: ${installed.why}.` : `Installing Tricot ${plan.to} didn't work: ${installed.why}.`;
     fail(plan, `${why} Tricot ${plan.from} is still running.`);
     return false;
   }
@@ -514,7 +517,7 @@ export async function runUpdater(plan: HandoffPlan, deps: UpdaterDeps = {}): Pro
   // said first too, as that start reads it.
   const data = await putDataBack(plan, to, before, outcome.running === true, running, log);
   fail(plan, `${message} ${data}Tricot ${plan.from} was started again.`);
-  const putBack = await installOne(plan, plan.back, plan.from, installMs, env, deps.fetch);
+  const putBack = await installOne(plan, plan.back, plan.from, installMs, env, deps.fetch, false);
   const back = putBack.ok ? await startAndWait(plan, plan.back.start, waitMs, running, sleep, env, stopMs) : putBack;
   if (back.ok) log(`Tricot ${back.lock.version ?? plan.from} is running again on ${back.lock.url} (process ${back.lock.pid}).`);
   else fail(plan, `${message} Starting ${plan.from} again didn't work either: ${back.why}. Start Tricot with: tricot`);
@@ -560,7 +563,9 @@ async function putDataBack(
 
 // Installs one version, when the plan says to: its release's file first, when
 // there is one, downloaded and checked (releaseFile.ts), then the install
-// command; the file is removed after, whatever npm made of it.
+// command; the file is removed after, whatever npm made of it. `checkNode`: the
+// file's engines.node must allow this Node.js, as for the version going in, not
+// for the one put back, which ran here.
 async function installOne(
   plan: HandoffPlan,
   step: Install,
@@ -568,14 +573,15 @@ async function installOne(
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
   fetchFn?: typeof fetch,
-): Promise<{ ok: true } | { ok: false; why: string; download?: boolean }> {
+  checkNode = true,
+): Promise<{ ok: true } | { ok: false; why: string; download?: boolean; node?: boolean }> {
   if (!step.install) return { ok: true };
   if (step.download) {
     logUpdate(plan.dataDir, `Downloading ${step.download.url}`);
     try {
-      await downloadReleaseFile(step.download, plan.dataDir, { fetch: fetchFn });
+      await downloadReleaseFile(step.download, plan.dataDir, { fetch: fetchFn, checkNode });
     } catch (error) {
-      return { ok: false, why: error instanceof Error ? error.message : String(error), download: true };
+      return { ok: false, why: error instanceof Error ? error.message : String(error), download: true, ...(error instanceof NeedsOtherNode && { node: true }) };
     }
     const sum = step.download.sha256 ? `its sha256 is the one GitHub gives for it (${step.download.sha256})` : "its sha512 is npm's for that version";
     logUpdate(plan.dataDir, `Checked ${releaseFileName(version)}: ${sum}, and it is tricot ${version}.`);

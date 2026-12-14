@@ -367,6 +367,12 @@ describe('tricot <agent>', { skip: WINDOWS && 'starts shell-script stand-ins for
       assert.equal(board.title, 'app');
       assert.equal(board.folder, undefined);
     });
+
+    it('is made without the folder when it is in one an agent keeps its sign-ins in, as its own variable moves it', async () => {
+      const board = await madeIn('.codex-work/app', ['package.json']);
+      assert.equal(board.title, 'app');
+      assert.equal(board.folder, undefined);
+    });
   });
 
   describe('with a token, beyond this machine', () => {

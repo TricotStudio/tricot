@@ -96,6 +96,13 @@ export function keepVersions(block: Block, versions: readonly BlockVersion[]): P
   };
 }
 
+// The kind of card whose canvas a deletion was on, by the `<kind>Id` its `on` names (`decision`): none when it was on the board's
+// own canvas, a Sketchbook page's, or was a thread. A Tricot that keeps no such kind of card can't put it back.
+export function deletedOn(deletion: Pick<Deletion, 'on'>): string | undefined {
+  for (const [key, id] of Object.entries(deletion.on)) if (id && key !== 'pageId' && key.endsWith('Id')) return key.slice(0, -'Id'.length);
+  return undefined;
+}
+
 export function isRestorable(deletion: DeletionSummary, now = Date.now()): boolean {
   return !deletion.restored && now - Date.parse(deletion.at) < KEEP_MS;
 }

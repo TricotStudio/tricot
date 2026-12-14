@@ -251,9 +251,6 @@ export const api = {
     post(archived ? routes.archiveBoard : routes.unarchiveBoard)<Board>({ actor }, { boardId: id }),
   // For good, once the board's title is typed; only an archived board.
   deleteBoard: (id: string, actor: string, confirm: string) => post(routes.deleteBoard)<{ ok: true }>({ actor, confirm }, { boardId: id }),
-  // No block ids: sync all.
-  requestSync: (id: string, actor: string, blockIds?: string[]) => post(routes.requestSync)<Board>({ actor, blockIds }, { boardId: id }),
-  cancelSync: (id: string, actor: string) => post(routes.cancelSync)<Board>({ actor }, { boardId: id }),
   // Asks agents for something on the board context, e.g. an architecture view; or cancels that.
   askAgents: (id: string, actor: string, text: string) => post(routes.askAgents)<Board>({ actor, text }, { boardId: id }),
   cancelRequest: (id: string, requestId: string, actor: string) => post(routes.cancelRequest)<Board>({ actor }, { boardId: id, requestId }),

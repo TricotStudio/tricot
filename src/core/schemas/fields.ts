@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { LIMITS } from './limits';
 import { sized, text } from './text';
 
@@ -7,8 +8,8 @@ import { sized, text } from './text';
 export const fields = {
   boardTitle: text({ empty: 'title', name: 'A board title', max: LIMITS.boardTitle }),
   goal: text({ name: 'A goal', max: LIMITS.goal }),
+  goalKept: z.string(), // a goal sent again with a change of the title: the Store holds its limit, and lets one as long as an earlier Tricot allowed stand (store/validate.ts)
   folder: text({ empty: 'folder', name: 'A project folder', max: LIMITS.url, trim: true }),
-  standing: text({ empty: 'The status', name: 'The status', max: LIMITS.standing }),
 
   question: text({ empty: 'question' }),
   area: text({ name: 'An area', max: LIMITS.area, tidy: true }), // '' clears it
@@ -33,14 +34,9 @@ export const fields = {
   lensName: text({ empty: 'A lens name', name: 'A lens name', max: LIMITS.lensName, tidy: true }),
   lensNameOrNone: text({ name: 'A lens name', max: LIMITS.lensName, tidy: true }), // '' is no lens
   lensBrief: text({ name: 'A lens brief', max: LIMITS.lensBrief, tidy: true }),
+  lensBriefKept: z.string(), // the same, for a lens a person sends again with a change of its agent: the Store holds the limit
 
   personName: text({ empty: 'name', name: 'A name', max: LIMITS.name }),
-  assignee: text({ name: 'An assignee', max: LIMITS.name, trim: true }), // '' is any agent
-  taskTitle: text({ empty: 'task title', name: 'A task title', max: LIMITS.taskTitle }),
-  taskDetail: text({ name: 'Task detail', max: LIMITS.taskDetail }),
-  taskLink: text({ empty: 'link', name: 'A link', max: LIMITS.taskLink }),
-  noCommit: text({ empty: 'reason', name: 'A reason', max: LIMITS.noCommit }),
-  taskNote: text({ empty: 'note', name: 'A note', max: LIMITS.note }),
 
   groupTitle: text({ empty: 'group title', name: 'A group title', max: LIMITS.title }),
   pageTitle: text({ empty: 'page title', name: 'A page title', max: LIMITS.title }),

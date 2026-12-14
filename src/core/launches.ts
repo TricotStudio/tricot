@@ -80,9 +80,10 @@ export interface Launch {
 // tell or ask; the thread's opening, the work itself, which it came to, never does. A coordinator's steer it has seen, at
 // the top of a call's result, waits for it no longer (talkKinds.ts mayWait). New work its owner never came to waits its
 // turn instead, as does a pairing session's first request. Done work waits for no one: a person's word, a follow-up
-// sent on to it, or a coordinator's steer to an owner that isn't running sets it back to work (store/threads.ts
-// postToThread), so what is left after its owner there is the summary it was closed with; a steer to one that runs is
-// read at the top of its next call and leaves the work done.
+// sent on to it, or a coordinator's own steer (steer_thread) to an owner that isn't running, where Tricot starts it,
+// sets it back to work (store/threads.ts postToThread), so what is left after its owner there is the summary it was
+// closed with; a steer to one that runs is read at the top of its next call and leaves the work done, unless its session
+// ends before it reads it, which sets the work back to work then (server/sessions.ts reopenUnreadSteers).
 export function askedOwner(thread: Pick<Thread, 'owner' | 'status' | 'messages'>): boolean {
   const owner = thread.owner;
   if (!owner || !thread.status || thread.status === 'done') return false;

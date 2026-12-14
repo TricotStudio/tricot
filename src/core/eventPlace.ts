@@ -10,7 +10,6 @@
 // names several is the kinds' rank (cards.ts `BoardCardKind.rank`): a task's event leads to the task, not its decision.
 
 import { cardOf, eventCardsLeading } from './cards';
-import type { CanvasBatch } from './canvasBatches';
 import type { BoardViewName } from './pages';
 import { threadPin, type CardKindName } from './pins';
 import { pageWith } from './scratchPad';
@@ -59,16 +58,4 @@ function blockOn(canvas: Canvas, itemId: string | undefined): { block?: string }
 function threadPlace(board: Board, thread: Thread, at?: string): NeedTarget {
   if (inConversation(thread)) return { kind: 'conversation', ...(at && { at }) };
   return { kind: 'thread', id: thread.id, ...threadOpensOn(board, thread), ...(at && { at }) };
-}
-
-// Where a piece of work on the canvases leads (canvasBatches.ts): the thread it was made for, the card whose canvas it
-// is on, the Sketchbook page or the board context, at the block its latest change (`latest`) is about while it is there.
-// A card or thread deleted since, or a block gone, leads nowhere.
-export function batchPlace(board: Board, batch: CanvasBatch, latest?: BoardEvent): NeedTarget | undefined {
-  const thread = batch.thread && board.threads?.find((t) => t.id === batch.thread!.id);
-  if (thread) return threadPlace(board, thread);
-  if (batch.card) return cardOf(board, batch.card.kind, batch.card.id) ? (batch.card as NeedTarget) : undefined;
-  const page = batch.page && board.pages?.find((p) => p.id === batch.page!.id);
-  if (batch.page) return page ? { kind: 'page', id: page.id, ...blockOn(page.canvas, latest?.itemId) } : undefined;
-  return batch.context ? { kind: 'board', view: 'canvas', ...blockOn(board.canvas, latest?.itemId) } : undefined;
 }

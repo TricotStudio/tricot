@@ -89,7 +89,7 @@ export class Store {
   // The Store's own modules a part builds its modules from (`StorePart.modules`): what a subclass's methods work over too.
   protected readonly core: CoreModules;
   protected readonly pins: Pins;
-  // The kinds of card, which first looks follow: they are a task's, so a Store with no kind of task leaves them as they are.
+  // The kinds of card a part registers: a Store with none has no card of its own to sweep, comment on or touch.
   protected readonly cards: CardKinds;
   private readonly assets: Assets;
   private readonly people: People;
@@ -294,6 +294,10 @@ export class Store {
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, images?: string[]): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens, { images }); }
   // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer, close or restart to its owner (core/agentTalk.ts).
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked, as?: { reopens?: boolean }): Thread { return this.threads.postMarked(threadId, body, actor, marked, as); }
+  // Done work set back to work for a steer its owner never read, as its session ended first (server/sessions.ts reopenUnreadSteers).
+  reopenForSteer(threadId: string, actor: Actor): boolean { return this.threads.reopenForSteer(threadId, actor); }
+  // Calls the listener each time a thread's work is set back to working, until the function it returns is called.
+  onReopened(listener: (thread: Thread) => void): () => void { return this.threads.onReopened(listener); }
   // The owner a coordinator's plain reply speaks to when it is a steer in all but name, to keep it as one (reply_in_thread).
   steeredOwner(threadId: string, body: string, actor: Actor, maySteer: (board: Board, thread: Thread) => boolean): string | undefined { return this.threads.steeredOwner(threadId, body, actor, maySteer); }
   threadOn(threadId: string, board: Board): Thread { return this.threads.threadOn(threadId, board); }
@@ -308,11 +312,13 @@ export class Store {
   closesAsked(): { thread: Thread; close: ThreadMessage }[] { return this.threads.closesAsked(); }
   closeWaiting(threadId: string): ThreadMessage | undefined { return this.threads.closeWaiting(threadId); }
   reviewThread(threadId: string, verdict: ReviewVerdict, actor: Actor, note?: string): Thread { return this.threads.reviewThread(threadId, verdict, actor, note); }
-  // What server code asks of a Store about a card, by the name of its kind: a comment on it, what its kind sweeps for lapsed
-  // (first looks), and what an agent's call about it keeps. A Store with no such kind refuses the comment and leaves the rest.
+  // What server code asks of a Store about a card, by the name of its kind: a comment on it, what its kind lets lapse
+  // (`sweep`), and what an agent's call about it keeps (`touch`). Both of the last two do nothing for a kind that has none,
+  // and so for a Store with no kind. A tool finds the card first (`getCard`, which refuses a kind the Store doesn't keep), so
+  // the refusal here is only for a kind that keeps no comments of its own.
   commentOnKind(kind: string, id: string, body: string, actor: Actor, about?: CommentAbout): CardCommented {
     const comment = this.cards.find(kind)?.commentOn;
-    if (!comment) throw new BoardError(`Can't comment on a ${kind} here, as this Tricot has no ${kind}s.`);
+    if (!comment) throw new BoardError(`A ${kind} keeps no comments of its own.`);
     return comment(id, body, actor, about);
   }
   sweepKinds(board?: Board): number { return this.cards.sweep(board); }

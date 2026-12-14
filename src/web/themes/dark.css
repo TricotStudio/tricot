@@ -69,14 +69,6 @@
   --chart-grid: #2a2a28;
   --chart-axis: #42423e;
   --chart-faded: 0.45; /* receding marks keep a little more of their hue */
-  /* The Activity grid's five steps, fewer moved to more, light to dark as in
-     the light theme: a pale grey-green for a quiet day down through the series
-     colour to a deep green that still stands off the surface. */
-  --heat-0: color-mix(in srgb, var(--series-3) 12%, color-mix(in srgb, var(--text) 62%, var(--surface)));
-  --heat-1: color-mix(in srgb, var(--series-3) 42%, color-mix(in srgb, var(--text) 48%, var(--surface)));
-  --heat-2: color-mix(in srgb, var(--series-3) 78%, color-mix(in srgb, var(--text) 16%, var(--surface)));
-  --heat-3: color-mix(in srgb, var(--series-3) 62%, var(--surface));
-  --heat-4: color-mix(in srgb, var(--series-3) 38%, var(--surface));
 
   color-scheme: dark;
 }

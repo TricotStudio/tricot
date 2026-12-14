@@ -2,9 +2,32 @@
 
 import type { Board } from './types';
 
+// The first `end` code units of `text`, never ending between the two halves of a character that takes two (an emoji),
+// which a plain slice leaves as half a character.
+export function sliceTo(text: string, end: number): string {
+  const high = text.charCodeAt(end - 1);
+  const low = text.charCodeAt(end);
+  return text.slice(0, high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? end - 1 : end);
+}
+
+// `text` as it is when it fits `max`, else its start with an ellipsis, `max` long: the cut `clip` makes, without flattening the
+// text's line breaks and spaces to one run (a text that is read as it was written, a goal).
+export function cutTo(text: string, max: number): string {
+  return text.length > max ? `${sliceTo(text, max - 1)}…` : text;
+}
+
+// `text` without the characters at its end that `strip` (one character, no g flag) matches: what
+// `text.replace(/[...]+$/, '')` gives, in one pass over the end. The regular expression starts again at every character
+// of a long run that isn't at the end, so a message with a hundred thousand commas in it takes minutes to read.
+export function trimEndMatching(text: string, strip: RegExp): string {
+  let end = text.length;
+  while (end > 0 && strip.test(text[end - 1])) end--;
+  return end === text.length ? text : text.slice(0, end);
+}
+
 export function clip(text: string, max = 80): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return flat.length > max ? `${sliceTo(flat, max - 1)}…` : flat;
 }
 
 export function samePerson(a: string, b: string): boolean {

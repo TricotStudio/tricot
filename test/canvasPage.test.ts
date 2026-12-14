@@ -65,9 +65,7 @@ const WORK: BoardWork = {
     { square: 'todo', label: 'T1 to do: Wire up Stripe' },
   ],
   decisions: 1,
-  tasks: 1,
   decided: 0,
-  done: 0,
 };
 
 function withCards(said: Said, by: Actor): Said {

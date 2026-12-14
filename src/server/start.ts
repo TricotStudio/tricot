@@ -25,7 +25,6 @@ import { startFolder } from '../platform/startFolder';
 import { AgentRulesStore } from './agentRules';
 import { Seats } from './seats';
 import { SiteServer } from './sites/siteServer';
-import { CommitFiles } from './commitFiles';
 import { Updates, type UpdatesOptions } from '../install/updates';
 
 export interface StartOptions {
@@ -160,9 +159,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     const leases = new Leases({ stopWhenUnused: options.stopWhenUnused, goneMs: options.leaseGoneMs });
     // The boards agents connected on their own coordinate (leads.ts), carried over a restart through the data folder.
     const leads = new Leads({ dataDir });
-    // An area's files, from the repository the board's agents were started in (commitFiles.ts).
-    const commitFiles = new CommitFiles(dataDir);
-    const app = createApp(store, { host, mcpUrl, connectors, version: options.version, source: options.source, token, liveSteps, pagePolicy, folder, updates, sites, seats, leases, leads, agentRules, commitFiles, chooseFolder: () => chooseFolder(osHome()), ...(options.cli && { cli: options.cli }), ...(options.parts && { parts: options.parts }), ...(options.toolGroups && { toolGroups: options.toolGroups }) });
+    const app = createApp(store, { host, mcpUrl, connectors, version: options.version, source: options.source, token, liveSteps, pagePolicy, folder, updates, sites, seats, leases, leads, agentRules, chooseFolder: () => chooseFolder(osHome()), ...(options.cli && { cli: options.cli }), ...(options.parts && { parts: options.parts }), ...(options.toolGroups && { toolGroups: options.toolGroups }) });
     const httpServer = createServer(app);
     if (options.setupWeb) {
       await options.setupWeb(app, httpServer);

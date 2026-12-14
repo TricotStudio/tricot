@@ -75,7 +75,7 @@
 // thread whose owner Tricot's terminal starts, is launches.ts, which reads this table and who a thread's coordinator is
 // (lineage.ts, whoAnswers.ts), as both of those read this table: this imports neither, nor launches.ts but its types.
 import type { RuleRole } from './agentRules';
-import { samePerson } from './format';
+import { samePerson, sliceTo } from './format';
 import type { Launch } from './launches';
 import { LIMITS } from './schemas/limits';
 import type { Actor, Board, Thread, ThreadMessage, ThreadStatus } from './types';
@@ -124,6 +124,11 @@ export interface RoleKind {
   // (`page`: its Sketchbook page, Files, or the board context with none, threadList.ts threadOpensOn), as a pairing
   // session serves a person's whole page. With none, on the tab its door names (threadView).
   opensOn?: 'page';
+  // Whether a coordinator's steer sets its thread's done work back to working when its owner isn't running, for Tricot's
+  // terminal to start the owner again to read it (steerReopens, #40): never where the work ends when its person leaves
+  // the page (`false`, a pairing session's), which a session started so, with no one there, would never see end: its
+  // person's next request on the page starts it again, and it reads the steer then. Any other role's does.
+  steerReopens?: false;
 }
 
 export const ROLE_KINDS = {
@@ -156,6 +161,7 @@ export const ROLE_KINDS = {
     brief: (launch: Launch, resumed: boolean) => (resumed ? resumedMessage(launch) : pairingMessage({ ...launch, pairing: launch.pairing! })),
     isThread: (thread: ThreadShape) => pairingThread(thread),
     opensOn: 'page',
+    steerReopens: false,
   },
   // An agent connected on its own, the coordinator of each board it listens on (server/leads.ts): it routes the chat
   // bar's work as a coordinator does, and owns each thread it sends work on to, as it has no terminal to start owners in.
@@ -256,6 +262,10 @@ type ThreadShape = Pick<Thread, 'owner' | 'status' | 'startedBy' | 'blockIds' | 
 // older data that came to have both (a quick question its coordinator marked, before that was refused) has no `launch`.
 export const pairingThread = (thread: ThreadShape): boolean =>
   Boolean(thread.owner?.includes(PAIRING_MARK) && thread.launch && thread.status && thread.startedBy.kind === 'human' && !thread.blockIds?.length);
+
+// Whether a coordinator's steer may set this thread's done work back to working (ROLE_KINDS `steerReopens`), read from the
+// thread's shape as its role says: a pairing session's never, which its person's next request on its page does.
+export const steerReopens = (thread: ThreadShape): boolean => threadRoleOf(thread)?.steerReopens !== false;
 
 // A person's pairing sessions on a page (`pageId`: a Sketchbook page's, the Files canvas's, or none for the board
 // context), the latest first: the threads of their own they paired there with before.
@@ -387,7 +397,7 @@ export function closeSummaryOf(close: Pick<ThreadMessage, 'body' | 'summary'>): 
   if (close.summary !== undefined) return close.summary;
   const gap = close.body.indexOf('\n\n');
   const text = (close.body.startsWith(CLOSE_OPENING) && gap >= 0 ? close.body.slice(gap + 2) : close.body).trim();
-  return text.length > CLOSE_SUMMARY_LIMIT ? `${text.slice(0, CLOSE_SUMMARY_LIMIT - 1)}…` : text;
+  return text.length > CLOSE_SUMMARY_LIMIT ? `${sliceTo(text, CLOSE_SUMMARY_LIMIT - 1)}…` : text;
 }
 
 // The close a thread's work waits on while it stands (talkKinds.ts `ends: 'work'`, #29): its latest, until a word said

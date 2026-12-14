@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pageMode } from './pageMode';
 import { savedRegistries } from './savedRegistries';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -322,7 +323,7 @@ async function check(): Promise<void> {
     console.log('  web bundle...');
     const out = mkdtempSync(path.join(os.tmpdir(), 'check-agent-web-'));
     try {
-      run('npx', ['vite', 'build', '--outDir', out, '--emptyOutDir']);
+      run('npx', ['vite', 'build', ...pageMode(root), '--outDir', out, '--emptyOutDir']);
       for (const text of ['Acme Code then has the board in every session', 'winget install Acme.Code']) {
         assert.ok(run('grep', ['-rl', text, path.join(out, 'assets')]).trim(), `the web bundle carries ${text}`);
       }

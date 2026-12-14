@@ -67,7 +67,7 @@ export const people = {
   createBoard: z.object({ ...by, title: fields.boardTitle, goal: fields.goal.optional(), folder: fields.folder.optional() }),
   // The board's title, typed out, as the person's go-ahead to delete it for good.
   deleteBoard: z.object({ ...by, confirm: z.string() }),
-  updateBoard: z.object({ ...by, title: fields.boardTitle.optional(), goal: fields.goal.optional(), folder: fields.folder.nullable().optional() }),
+  updateBoard: z.object({ ...by, title: fields.boardTitle.optional(), goal: fields.goalKept.optional(), folder: fields.folder.nullable().optional() }),
   // A project file to edit or pair on in Files: its path from the project folder.
   fileBlock: z.object({ ...by, path: z.string().min(1).max(1024) }),
   // An edit to a project file: its text, and the version it changes (its hash as it was read).
@@ -76,11 +76,6 @@ export const people = {
   addPage: z.object({ ...by, title: fields.pageTitle }),
   updatePage: z.object({ ...by, title: fields.pageTitle.optional(), after: z.string().nullable().optional() }),
   actorOnly: z.object(by),
-  sync: z.object({
-    ...by,
-    // none: sync all
-    blockIds: sized(z.string(), { max: [LIMITS.syncBlocks, `Sync at most ${LIMITS.syncBlocks} blocks at once.`] }).optional(),
-  }),
   askAgents: z.object({ ...by, text: fields.request }),
   // About blocks a person selected on a Sketchbook page: asking agents (in their
   // words, which a decision or tasks may leave to agents).

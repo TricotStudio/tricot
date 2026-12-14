@@ -7,6 +7,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { clip } from '../../format';
+import { leavesFolder } from '../../../platform/paths';
 import { BoardError } from '../../store/errors';
 import { GitError, git, repoTop } from '../git';
 import { fromHome, homePath, isHidden, outsideKeys, outsideSecrets, realPath, type HomePath } from '../homeFolder';
@@ -50,7 +51,7 @@ async function inRepository(real: string): Promise<{ path: string; ignored: bool
     const top = await repoTop(path.dirname(real));
     if (!top) return undefined;
     const inside = path.relative(realOf(top), real);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return undefined;
+    if (!inside || leavesFolder(inside)) return undefined;
     const name = inside.split(path.sep).join('/');
     // Empty when git tracks it and it is as committed; "??" when git doesn't track it, "!!" when it ignores it.
     const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored', '--no-renames', '--', name], { cwd: top, maxBytes: 64 * 1024 });
@@ -75,7 +76,7 @@ export async function fileCode(file: string, lines: string | undefined, project?
   const checked = homePath(file, FILE);
   if (project) {
     const inside = path.relative(project.real, checked.real);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new BoardError(`${FILE.what} leads outside the project folder.`);
+    if (!inside || leavesFolder(inside)) throw new BoardError(`${FILE.what} leads outside the project folder.`);
     outsideSecrets(checked, FILE.what);
   } else {
     outsideKeys(checked, FILE.what);

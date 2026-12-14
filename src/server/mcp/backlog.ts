@@ -23,7 +23,7 @@ const linksHidden = (board: Board, link: object, agent: string): boolean =>
   });
 
 // Whether an agent reads an event in its updates: one about a card that can wait in the backlog only
-// while it may read the card, and one about a card since deleted only when
+// while it may read the card, and one about such a card since deleted only when
 // it knew the card (`known`: the cards its session was shown, which it adds
 // to). The session's updates (mcp/session.ts) and what Tricot's terminal
 // wakes it for (server/wakes.ts) read by this one rule.

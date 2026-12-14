@@ -7,6 +7,7 @@
 // stops at what it may hold (a message's, core/threads.ts THREAD_TEXT_LIMIT,
 // unless a line is made with a smaller limit), the rest of a paste cut off. The cursor is an offset into the text, always
 // between two characters (never inside a pair that makes one).
+import { sliceTo } from '../../core/format';
 import { THREAD_TEXT_LIMIT } from '../../core/threads';
 import type { TabKey } from './tabKeys';
 
@@ -61,7 +62,7 @@ export class Line {
 
   // Replaces the text, the cursor at its end (or at `cursor`).
   set(text: string, cursor = text.length): void {
-    this.text = text.slice(0, this.limit);
+    this.text = sliceTo(text, this.limit);
     this.cursor = Math.min(cursor, this.text.length);
   }
 

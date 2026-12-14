@@ -1,9 +1,9 @@
 import { BoardError } from './errors';
-import { homePath, outsideSecrets } from '../blocks/homeFolder';
+import { homePath, outsideKeys, outsideSecrets } from '../blocks/homeFolder';
 import type { Assets } from './assets';
 import type { BoardRepository } from './repository';
 import { composeParts, type ComposedParts } from './storePart';
-import { LIMITS, guardArchived, limited, optionalLimited, required, slugify } from './validate';
+import { LIMITS, guardArchived, limited, limitedOrKept, optional, optionalLimited, required, slugify } from './validate';
 import { emptyCanvas } from '../canvas';
 import { clip, namesBoard } from '../format';
 import type { Actor, Board, BoardSummary } from '../types';
@@ -33,7 +33,7 @@ export class Boards {
 
   createBoard(input: { title: string; goal?: string; folder?: string }, actor: Actor): Board {
     const title = limited(required(input.title, 'title'), LIMITS.boardTitle, 'A board title');
-    const folder = input.folder === undefined ? undefined : this.checkFolder(input.folder);
+    const folder = input.folder === undefined ? undefined : this.checkFolder(input.folder, actor);
     const id = this.repo.newBoardId(title);
     const now = new Date().toISOString();
     const header = this.parts().header;
@@ -67,7 +67,7 @@ export class Boards {
     }
     const board = this.repo.getBoard(boardId);
     if (patch.folder !== undefined) guardArchived(board);
-    const folder = patch.folder == null ? undefined : this.checkFolder(patch.folder);
+    const folder = patch.folder == null ? undefined : this.checkFolder(patch.folder, actor);
     const changes: string[] = [];
     if (patch.title !== undefined) {
       const title = limited(required(patch.title, 'title'), LIMITS.boardTitle, 'A board title');
@@ -80,7 +80,8 @@ export class Boards {
       }
     }
     if (patch.goal !== undefined) {
-      const goal = optionalLimited(patch.goal, LIMITS.goal, 'A goal');
+      // A goal as long as an earlier Tricot let it be stays as it is, beside a change of the title.
+      const goal = optional(limitedOrKept(patch.goal, LIMITS.goal, 'A goal', board.goal));
       if (goal !== board.goal) changes.push(goal ? `changed the goal to "${clip(goal, 160)}"` : 'cleared the goal');
       board.goal = goal;
     }
@@ -94,12 +95,15 @@ export class Boards {
     return board;
   }
 
-  private checkFolder(value: string): string {
+  // A person may choose a hidden folder of the home folder (~/.notes) unless it holds secrets (outsideSecrets). An
+  // agent may choose none: any hidden folder of home can hold a sign-in no list knows of, and its Files read them.
+  private checkFolder(value: string, actor: Actor): string {
     if (!this.repo.localFiles) throw new BoardError('This server is reachable from other machines, so setting a project folder is disabled.');
     const what = 'A project folder';
     if (value.trim().split(/[\\/]/).includes('..')) throw new BoardError('A project folder is a full path without .. in it.');
     const checked = homePath(value, { what, noun: 'folder', example: 'code/my-app' });
-    outsideSecrets(checked, what);
+    if (actor.kind === 'agent') outsideKeys(checked, what, 'A person can choose a hidden folder that holds no keys or sign-ins as the project folder, in the Files view.');
+    else outsideSecrets(checked, what);
     return value.trim();
   }
 

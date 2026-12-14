@@ -20,7 +20,7 @@ const result = await build({
   // The libraries' licences are in THIRD_PARTY_NOTICES.md, in full.
   legalComments: 'none',
   metafile: true,
-  // Built into Node (22.13 and newer), so it is looked up when the command runs, and not bundled.
+  // Built into every Node.js Tricot runs on (22.24.0 or a later 22.x, 24.24.0 or a later 24.x, or 26.15.0 or newer: src/core/nodeFloors.ts), so it is looked up when the command runs, and not bundled.
   external: ['node:sqlite'],
   // Some bundled libraries are CommonJS and call require() at run time.
   banner: {

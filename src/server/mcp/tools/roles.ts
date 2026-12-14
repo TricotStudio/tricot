@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { agentKinds, findAgent } from '../../../core/agents/registry';
 import { clip, listNames, samePerson } from '../../../core/format';
 import { boardAgents } from '../../../core/mentions';
-import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, launchedOf, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
+import { CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeRequest, handsOut, launchedOf, orchestratorName, ownedThreadOf, policyOf, STATUS_WORDS, steerReopens, VERDICT_WORDS, type RoleKind, type ROLE_KINDS, type RoleName, type SessionRole } from '../../../core/roles';
 import { parentOf, peersOf } from '../../../core/lineage';
 import { BoardError, type Store } from '../../../core/store';
 import { CLOSING, closingRefusal, RESTARTING, speakingRefusal, STEERING, type SpeakingWords } from '../../../core/store/threads';
@@ -64,9 +64,9 @@ function sentWords(routed: { from: Thread; to: Thread; moved: boolean }, whose: 
 // Where the owner of a thread stands as the board stores it now (sessions.ts ownerStanding), asked again after a word is kept,
 // as that may be the one that makes a launch: a steer or a person's follow-up waits on its owner, and a follow-up sets done
 // work back to working. None with no presence to ask, or for a thread with no owner.
-export function standingOf(store: Store, presence: Presence | undefined, threadId: string): OwnerStanding | undefined {
+export function standingOf(store: Store, presence: Presence | undefined, threadId: string, atWork = false): OwnerStanding | undefined {
   const { board, thread } = store.getThread(threadId);
-  return presence && thread.owner ? ownerStanding(presence, board, thread as Thread & { owner: string }) : undefined;
+  return presence && thread.owner ? ownerStanding(presence, board, thread as Thread & { owner: string }, atWork) : undefined;
 }
 
 // Why nothing starts an owner that isn't running, and what would, said of a word kept for it (`it`: "your steer", "this"):
@@ -76,6 +76,16 @@ function staysWords(thread: Pick<Thread, 'launch'>, why: 'by-hand' | 'no-termina
   if (why === 'by-hand') return `Tricot doesn't start it, as it isn't an agent Tricot starts: it reads ${it} once the person who runs it starts it`;
   const agent = thread.launch ? (findAgent(thread.launch)?.name ?? thread.launch) : 'its agent';
   return `nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts ${agent}: it starts, and reads ${it} first, once Tricot's terminal runs one here`;
+}
+
+// The same of a steer kept for the owner of done work, which a steer sets back to working only where Tricot starts its owner
+// again (`standing`, asked as it would stand once the work is at work: sessions.ts ownerStanding `atWork`), so the work stays
+// done where nothing does, and no word here says Tricot starts it for this one: how a person's word, a follow-up or a steer
+// of its own (steer_thread) goes on with it instead.
+function staysDoneWords(thread: Pick<Thread, 'launch'>, why: 'by-hand' | 'no-terminal'): string {
+  if (why === 'by-hand') return `Tricot doesn't start it, as it isn't an agent Tricot starts: it reads your steer once the person who runs it starts it`;
+  const agent = thread.launch ? (findAgent(thread.launch)?.name ?? thread.launch) : 'its agent';
+  return `nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts ${agent}: its work stays done until a steer of yours, once Tricot's terminal runs one here, sets it back to working and starts it, and it reads both steers first`;
 }
 
 // What a word kept in a thread says of whether its owner reads it, said of a person's follow-up sent on: from where the
@@ -497,7 +507,7 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
         "Steer a thread's owner when you know something its work needs and it can't see: what another thread settled or is changing, a change of plan, files another owner is in. Answer what an owner asks you (ask_coordinator) the same way, never with reply_in_thread. A person's follow-up is theirs to say: send it on with route_to_thread.",
         "Keep a steer to a few sentences: what to do, and why. Its owner reads it at the top of its next Tricot call while it works, and is woken for it only if its turn ends first. What people said in the thread outweighs it: where the two disagree, the owner follows them and asks them.",
         "A person's pairing session you started is yours to steer, close or restart too, though you sent it nothing: Open work says whose pairing it is and on which page. Its person leads it, and their word wins over yours; it sets its thread done itself once they leave the page.",
-        "The answer says whether its owner is running, and when it isn't, whether Tricot starts it again or nothing does. A steer to done work whose owner isn't running sets the work back to working, and Tricot starts the owner again to read it.",
+        "The answer says whether its owner is running, and when it isn't, whether Tricot starts it again or nothing does. A steer to done work whose owner isn't running, and that Tricot starts again, sets the work back to working, and the owner reads it first; where nothing would start it (no Tricot terminal on the board holds a coordinator of its agent, or it isn't an agent Tricot starts) the steer is kept and the work stays done. A steer to done work whose owner runs leaves it done, and if its session ends before it reads it, Tricot sets the work back to working then and starts it. A pairing session's done work a steer never sets back, as its pairing ends when its person leaves the page: its person's next request there starts it again, and it reads the steer then. Only steer_thread does any of this, never a reply you make that is kept as a steer.",
       ].join('\n'),
     ),
     schema: {
@@ -506,37 +516,64 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
     },
     handler: async ({ thread_id, body }) => {
       const { thread } = ownerToSpeakTo(context, thread_id, TALK_KINDS.steer, STEERING);
-      return text(steerOwner(store, options.presence, getActor(), thread_id, body, thread.owner).answer);
+      return text(steerOwner(store, options.presence, getActor(), thread_id, body, thread.owner, true).answer);
     },
   });
 }
 
-// Keeps a coordinator's steer for the owner of a thread (steer_thread, and a plain reply kept as one, reply_in_thread),
-// and says what became of it (steeredWords). A steer to done work whose owner isn't running sets the work back to
-// working with it, in the store, as a person's follow-up sent on does (store/threads.ts postToThread `reopens`): nothing
-// starts an owner for done work, so it would never read it, and its work is no longer done. Where its owner runs, the
-// steer is kept as it always was and the work stays as it is, and with no presence to ask, nothing is reopened.
-export function steerOwner(store: Store, presence: Presence | undefined, actor: Actor, threadId: string, body: string, owner: string): { steered: Thread; answer: string } {
-  const { board, thread } = store.getThread(threadId);
+// Keeps a coordinator's steer for the owner of a thread (steer_thread, `explicit`, and a plain reply kept as one,
+// reply_in_thread), and says what became of it (steeredWords). A steer to done work whose owner isn't running sets the work
+// back to working with it, in the store, as a person's follow-up sent on does (store/threads.ts postToThread `reopens`):
+// nothing starts an owner for done work, so it would never read it. It does only on a coordinator's own steer, never a
+// plain reply that happens to be kept as one ("@Owner thanks"); only where Tricot starts the owner again (`starts`, asked as
+// it would stand with the work at work: sessions.ts ownerStanding), as work at work with no one to start it is no work done;
+// and never for a role whose work ends when its person leaves its page, a pairing session's (core/roles.ts steerReopens),
+// which its person's next request there starts again. Where its owner runs, the steer is kept as it always was and the work
+// stays as it is, but for one a coordinator's own steer left unread: if its session ends before it reads it, the board
+// sets the work back to working then (sessions.ts reopenUnreadSteers, kept in presence.unreadSteers). With no presence to
+// ask, nothing is reopened.
+export function steerOwner(store: Store, presence: Presence | undefined, actor: Actor, threadId: string, body: string, owner: string, explicit = false): { steered: Thread; answer: string } {
+  const { thread } = store.getThread(threadId);
   const done = thread.status === 'done';
-  const steered = store.postMarked(threadId, body, actor, { said: TALK_KINDS.steer.key, for: owner }, { reopens: done && presence !== undefined && !ownerRunning(presence, board, owner) });
-  const reopened = done && steered.status === 'working';
-  return { steered, answer: steeredWords(steered, owner, standingOf(store, presence, threadId), reopened) };
+  const mayReopen = done && presence !== undefined && steerReopens(thread);
+  // Where its owner would stand with the work at work, which done work doesn't launch as it stands.
+  const standing = presence && done ? standingOf(store, presence, threadId, true) : undefined;
+  const reopens = Boolean(explicit && mayReopen && standing?.is === 'starts');
+  const steered = store.postMarked(threadId, body, actor, { said: TALK_KINDS.steer.key, for: owner }, { reopens });
+  const reopened = reopens && steered.status === 'working';
+  const kept = steered.messages.at(-1)!;
+  // A steer left for an owner that runs: if its session ends before it reads it, the work is set back to working then.
+  if (explicit && mayReopen && standing?.is === 'running' && thread.launch && !kept.held) presence!.unreadSteers.add({ thread: threadId, message: kept.id, owner, by: actor });
+  const how: SteerKept = done ? { done: true, reopened, explicit, pairing: !steerReopens(thread) } : { done: false };
+  return { steered, answer: steeredWords(steered, owner, done ? standing : standingOf(store, presence, threadId), how) };
 }
+
+// How a steer was kept: for work not done, as it always was; for done work, whether it set the work back to working
+// (`reopened`), whether it was the coordinator's own steer (`explicit`, steer_thread) and whether the thread is a pairing
+// session's (`pairing`), whose done work a steer never sets back.
+type SteerKept = { done: false } | { done: true; reopened: boolean; explicit: boolean; pairing: boolean };
 
 // What a coordinator is told once it steered a thread's owner (steer_thread, and a plain reply kept as a steer,
 // reply_in_thread): who reads it and when, or that the loop guard held it; and, from where the owner stands once it is
 // kept (`standing`, sessions.ts ownerStanding), that it isn't running and whether Tricot starts it (its first call then
-// reads the steer) or nothing does, and what would; and that the steer set its work back to working (`reopened`, which
-// steerOwner says when it was done). With no `standing` to say, what it always said.
-export function steeredWords(posted: Thread, owner: string, standing?: OwnerStanding, reopened = false): string {
+// reads the steer) or nothing does, and what would. For done work (`how`), that the steer set its work back to working, or
+// why it didn't: nothing would start the owner, the steer wasn't the coordinator's own (steer_thread), or its pairing's
+// end is its person's, so only their next request on its page starts it again; the `standing` of done work is as it would
+// stand with the work at work, and a running owner reads it as ever. With no `standing` to say, what it always said.
+export function steeredWords(posted: Thread, owner: string, standing?: OwnerStanding, how: SteerKept = { done: false }): string {
   const where = `thread "${clip(posted.title, 80)}"`;
   const held = posted.messages.at(-1)?.held;
   if (held) return `Kept in ${where}, but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`;
-  if (reopened && standing?.is === 'starts') return `Steered ${owner} in ${where} and set its work back to working: ${owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
-  if (reopened && standing?.is === 'stays') return `Kept your steer in ${where} and set its work back to working, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your steer')}.`;
-  if (standing?.is === 'starts') return `Steered ${owner} in ${where}, though it isn't running: Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
-  if (standing?.is === 'stays') return `Kept your steer in ${where}, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your steer')}.`;
+  if (how.done && how.reopened) return `Steered ${owner} in ${where} and set its work back to working: ${owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
+  if (how.done && standing && standing.is !== 'running') {
+    if (how.pairing) {
+      return `Kept your steer in ${where}, and its work stays done: ${owner} isn't running, and a steer doesn't set a pairing session's work back to working, as its pairing ends when its person leaves the page. Its person's next request on the page starts it again, and it reads your steer first.`;
+    }
+    if (!how.explicit) return `Kept it in ${where} for ${owner}, which isn't running: its work is done, so nothing starts it to read it. Steer it with steer_thread to set the work back to working where Tricot starts it again.`;
+    if (standing.is === 'stays') return `Kept your steer in ${where} and left its work done, but ${owner} isn't running, and ${staysDoneWords(posted, standing.why)}.`;
+  }
+  if (!how.done && standing?.is === 'starts') return `Steered ${owner} in ${where}, though it isn't running: Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
+  if (!how.done && standing?.is === 'stays') return `Kept your steer in ${where}, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your steer')}.`;
   return `Steered ${owner} in ${where}: it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`;
 }
 
@@ -649,7 +686,7 @@ function restartThread(context: ToolContext, words: RoleWords): Tool {
       words,
       [
         "Restart a thread's owner when its session is stuck or gone and its work should go on. Tricot closes its session if one is still running and starts it again on the same thread, carrying on the session it had where its agent can, else a fresh one that reads the thread back; it reads your note at the top of its first Tricot call. Write the note as a steer: what to do first, and why, in a few sentences.",
-        "Where its work stands stays as it is, in review included. Done work isn't restarted: a follow-up of it goes on with route_to_thread. Work that should end instead is closed with close_thread.",
+        "Where its work stands stays as it is, in review included. Done work isn't restarted: it goes on with a follow-up sent on with route_to_thread, or with your own steer_thread when its owner isn't running and Tricot starts it again (never a pairing session's: its person's next request on the page starts it). Work that should end instead is closed with close_thread.",
       ].join('\n'),
     ),
     schema: {

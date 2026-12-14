@@ -10,7 +10,7 @@
 // database, and nothing is told about them but the pages showing the board.
 //
 // A step names its card when the hook saw the agent call Tricot about one (a
-// task_id or decision_id in a mcp__tricot__ call): that session is then on
+// card's id, as decision_id, in a mcp__tricot__ call): that session is then on
 // that card until it calls about another. A thread_id puts it on that thread
 // the same way, which is what a person waiting for a reply there sees
 // (web/delivery.tsx). A session that hasn't named one yet is put on the card

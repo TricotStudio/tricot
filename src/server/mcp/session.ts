@@ -23,7 +23,6 @@ import { boardKey, type Actor, type Board, type BoardEvent } from '../../core/ty
 import { compareVersions } from '../../core/version';
 import { describe as hookStep, type StepLabels } from '../../../hooks/tricot-describe.mjs';
 import { CODEX_WAIT_WORDS, type CodexWakes } from '../codexWake';
-import type { CommitFiles } from '../commitFiles';
 import type { ConnectorTool } from '../connectors/connector';
 import { DROP_GRACE_MS, REST_MS, STUCK_MS, STUCK_SHOWN_MS, WRONG_SLEEPS, type ListenSession } from '../listeners';
 import type { PairingSessions } from '../pairing';
@@ -199,9 +198,6 @@ export interface McpOptions {
   version?: string;
   // What each tool call costs the agent, in sizes only (toolCosts.ts): every call is measured when given.
   costs?: ToolCosts;
-  // Where an area lives, from its done tasks' commits (commitFiles.ts), for
-  // get_board(area) and brief_task. None beyond this computer, and in tests.
-  commitFiles?: CommitFiles;
   // Wakes a Codex connected on its own in its own session (codexWake.ts). None: it listens.
   codexWakes?: CodexWakes;
   // The board's own address, as `tricot` prints it (app.ts): the links agents give people start with it.
@@ -256,12 +252,12 @@ function boardOf(store: Store, args: Record<string, unknown>): Board | undefined
 }
 
 // The card a tool call reads or changes, so people see the agent taking a
-// look at it: a card of a kind the Store keeps (a task or decision) by id, else the card whose canvas holds the
+// look at it: a card of a kind the Store keeps by id, else the card whose canvas holds the
 // block, pin or item named. The board context and the board as a whole are no card.
 function focusOf(store: Store, args: Record<string, unknown>): AgentFocus | undefined {
   const id = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : undefined);
   try {
-    // The kind registered last first: a task, which serves a decision, is the card a call that names both is about.
+    // The kind registered last first: a call that names two is about the later one.
     for (const kind of [...store.cardKinds()].reverse()) if (id(`${kind}_id`)) return { kind: kind as AgentFocus['kind'], id: store.getCard(kind, id(`${kind}_id`)!).card.id };
     const item = id('block_id') ?? id('from_block_id') ?? id('pin_id') ?? id('id');
     if (!item) return undefined;
@@ -362,27 +358,25 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
   };
   // How far a wait that ended its turn has read: where its page ended, and never short of what it read before.
   const readTo = (key: string, board: Board): number => Math.max(pageEnd.get(key) ?? board.seq, furthest.get(key) ?? 0);
-  // How far its updates have reminded it to refresh the status, by board key.
-  const standingReminded = new Map<string, number>();
   const told = new Shown();
   const steered = steersFirst(store, getActor, connection.owns, told, connection.startedAt);
   const sessionView = (board: Board): Board => heldBack(board, getActor().name, connection.startedAt);
   const agent = () => agentOfMcpClient(connection.clientName());
   // A Codex connected on its own is woken in its own session: its waits end its turn while Tricot holds it.
   const queued = options.codexWakes?.session(connection, getActor);
-  // A deleted task is reported only to sessions that could see it. This
-  // prevents a hidden backlog card's deletion from exposing its title.
-  const knownTasks = new Set<string>();
-  const taskKey = (board: Board, id: string) => `${boardKey(board)}:${id}`;
-  const rememberTasks = (board: Board) => {
-    for (const card of cardsOf(board)) if (card.kind.backlog && cardVisible(board, card, getActor().name)) knownTasks.add(taskKey(board, card.id));
+  // A deleted card of a kind that can wait in the backlog is reported only to sessions that could see it. This prevents a
+  // hidden backlog card's deletion from exposing its title. It is any such kind's, whichever part registers it.
+  const knownCards = new Set<string>();
+  const cardKey = (board: Board, id: string) => `${boardKey(board)}:${id}`;
+  const rememberCards = (board: Board) => {
+    for (const card of cardsOf(board)) if (card.kind.backlog && cardVisible(board, card, getActor().name)) knownCards.add(cardKey(board, card.id));
   };
   // An event the board logged is told only where the server tells its kind (core/eventsTold.ts): a board kept by a part holds
   // events of cards and the board context that a server with neither says nothing of, and its log stays as it is.
   const eventVisible = (board: Board, event: BoardEvent): boolean =>
     said.tells(event, board) &&
     !postedHeld(event, board, getActor().name, connection.startedAt) &&
-    eventVisibleTo(board, event, getActor().name, { has: (id) => knownTasks.has(taskKey(board, id)), add: (id) => knownTasks.add(taskKey(board, id)) });
+    eventVisibleTo(board, event, getActor().name, { has: (id) => knownCards.has(cardKey(board, id)), add: (id) => knownCards.add(cardKey(board, id)) });
   const visibleEvents = (board: Board, since: number) => {
     try {
       return store.eventsSince(board.id, since, getActor()).filter((event) => eventVisible(board, event));
@@ -417,23 +411,13 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     const left = read.left.filter((event) => event.seq <= cursor).length;
     const listed = events.length || !left ? eventsDigest(events, cursor, { board: view, viewer, shown: told, kind, pictureAt }, more, said) : `No new activity for you. Cursor: ${cursor}`;
     const digest = left ? `${listed}\n${leftOutLine(left)}` : listed;
-    // A decision settled or a task finished: refresh the status, said once
-    // for each, however often its event is read again (a part of the group that has the status).
-    const reminded = standingReminded.get(boardKey(board)) ?? 0;
-    const standing = said.part('standing-reminder', view, viewer, { events: events.filter((e) => e.seq > reminded) });
-    if (events.length) standingReminded.set(boardKey(board), Math.max(reminded, events.at(-1)!.seq));
     const pending = [
-      standing, // about the events above
       ...(options.pairing?.lines(boardKey(board), viewer) ?? []),
-      said.part('sync', view, viewer),
       requestsDigest(view, viewer, kind, said, reader),
       threadsDigest(view, viewer, told, kind, said, reader, pictureAt),
       mentionsDigest(view, viewer, told, kind, said),
-      said.part('first-looks', view, viewer, { now: store.now() }),
       said.part('refresh', view, viewer),
-      said.part('commits', view, viewer),
       partAsks(view, viewer),
-      waited === undefined ? undefined : said.part('ready', view, viewer),
     ].filter(Boolean);
     const asleep = waited?.words === 'asleep' || waited?.words === 'act' || (waited?.said !== undefined && waited.seconds === 0);
     const quiet = !waited || waited.heard || asleep ? '' : `\nNothing ${events.length || left ? 'new for you' : 'yet'} after ${waited.seconds}s; call again to keep waiting.`;
@@ -665,7 +649,7 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     try {
       const concerns = (event: BoardEvent) => eventVisible(board, event) && concernsAgent(event, board, getActor().name, reader);
       const heard = await store.waitForEvents(board.id, since, { timeoutMs: seconds * 1000, signal: extra.signal, exclude: getActor(), limit: 1, accept: concerns });
-      store.sweepKinds(board); // one may have run out while it waited
+      store.sweepKinds(board); // one may have lapsed while it waited
       // A session that sleeps by `tricot listen` and spun is told so in its own words.
       const said = mode === 'spun' && !connection.woken ? LISTEN_WORDS.spun : undefined;
       return updates(board, since, { seconds, heard: heard.length > 0, ...((mode === 'spun' || mode === 'unheld') && { words: mode }), ...(said && { said }) });
@@ -701,19 +685,19 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
     if (hiddenBacklogTarget(store, args, agent)) return { content: [{ type: 'text', text: 'This backlog card is not addressed to you. A person must assign you, or someone must @-mention you, before you read or change it.' }], isError: true };
     options.presence?.connect(agent);
     if (key) {
-      rememberTasks(board);
-      // First looks that ran out of time open again before anything reads the board.
+      rememberCards(board);
+      // What a kind of card lets lapse (`sweep`) lapses before anything reads the board.
       store.sweepKinds(board);
       if (!caughtUp.has(key)) catchUp(key, board.seq);
       const focus = tool.listens ? undefined : focusOf(store, args);
       if (waits && !sleeps) options.presence?.startWaiting(key, agent);
-      if (!tool.listens) options.presence?.seen(key, agent, tool.takesFirstLook ? undefined : focus);
+      if (!tool.listens) options.presence?.seen(key, agent, focus);
       else if (sleeps) options.presence?.seen(key, agent); // seen as its turn ends, on no card
       if (focus) store.touchOnKind(focus.kind, focus.id, getActor());
     }
     try {
       const result = await tool.handler(args, extra);
-      if (board) rememberTasks(board);
+      if (board) rememberCards(board);
       if (writes && !result.isError) {
         // What it wrote is on the board: the step its hook sent for this
         // call ("Writing a comment") is over, as no end comes for it.
@@ -721,8 +705,6 @@ export function createSession(store: Store, getActor: () => Actor, options: McpO
         if (step) options.steps?.wrote(key, agent, step);
       }
       if (!key || result.isError) return result;
-      // Only the agent that gets a first look shows on its card: one refused isn't looking.
-      if (tool.takesFirstLook) options.presence?.seen(key, agent, focusOf(store, args));
       if (thenWait !== undefined) {
         // From where this session last caught up: what came while it wrote comes at once.
         const heard = await listen(board, caughtUp.get(key)!, thenWait, extra);

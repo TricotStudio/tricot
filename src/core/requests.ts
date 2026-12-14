@@ -1,5 +1,5 @@
 // People asking agents on the board context: "Get me an architecture view of
-// the project". Like a sync, it is a light request, not a task. A person asks;
+// the project". It is a light request, not a card of work. A person asks;
 // an agent takes it, which makes a group on the board context titled from the
 // request; the agent builds its answer there as blocks and finishes it with a
 // note. A person can cancel it until it's done. These are the rules for that,
@@ -7,22 +7,24 @@
 //
 // On a Sketchbook page a person asks about blocks they selected there:
 // the blocks are the context of what they type in the page's chat bar,
-// and the agent makes what fits: a decision, tasks, blocks or an
-// answer, and says why in its note. Its group is made beside the blocks as it
-// is asked, so the answer lands by what it is about. A decision or tasks made
-// for it (post_decision or plan_tasks with request_id) are pinned to its
-// blocks and show in its group. Requests asked before the page chat bar did may name what they
-// want (`kind`: a decision, or tasks), and the card they ask for finishes them.
+// and the agent makes what fits: a card, blocks or an answer, and says why in
+// its note. Its group is made beside the blocks as it is asked, so the answer
+// lands by what it is about. A card made for it (with its request_id) is
+// pinned to its blocks and shows in its group. Requests asked before the page
+// chat bar did may name what they want (`kind`, a kind of card a part
+// registers: askedCards.ts), and the card they ask for finishes them. One that
+// names a kind no part registers (an older Tricot's) is read by no agent: it
+// stays as stored, and a person can cancel it (`askable`).
 //
 // A message sent with blocks selected starts a thread about
 // them instead (core/threadSelection.ts): agents talk it through there and
-// make a decision, tasks or blocks only once the person asks or agrees. What
+// make a card or blocks only once the person asks or agrees. What
 // is below is how a request already asked on a page is still answered.
 
 import { askedKind, requestCardIds } from './askedCards';
 import { boardCardKinds, cardOf } from './cards';
 import { blockName, GROUP_HEADER, GROUP_PADDING } from './canvas';
-import { clip, listNames, samePerson } from './format';
+import { clip, listNames, samePerson, sliceTo, trimEndMatching } from './format';
 import type { AgentBrowserHalf } from './agents/agent';
 import type { Reader } from './cardReading';
 import { asHeard, withoutLeadingMentions } from './mentions';
@@ -61,7 +63,21 @@ const VERB =
 const ARTICLE = /^(?:a|an|the|some)\b\s+/i;
 // What every request is about anyway: "of the project", "for this board".
 const ABOUT_THE_PROJECT = /\s+(?:of|for|on|about|in) (?:the|this|our) (?:project|board|app|codebase|repo|work)(?=$|[\s,.;:!?])/gi;
-const TRAILING = /(?:[\s,.;:!?]+|\s+(?:please|for (?:me|us)|thanks|thank you))+$/i;
+const TRAILING_WORDS = ['please', 'for me', 'for us', 'thanks', 'thank you'];
+
+// A request's title without what it ends with that says nothing: punctuation, and "please", "for me", "thanks" after a space,
+// in any order ("Diagram it, please!"). Read from the end, a character at a time: a pattern of repeats within repeats
+// (what this was) takes forever on a request with a run of commas in it.
+function withoutTrailing(title: string): string {
+  let text = title;
+  for (;;) {
+    text = trimEndMatching(text, /[\s,.;:!?]/);
+    const lower = text.slice(-'thank you'.length - 1).toLowerCase();
+    const word = TRAILING_WORDS.find((w) => lower.endsWith(w) && text.length > w.length && /\s/.test(text[text.length - w.length - 1]));
+    if (!word) return text;
+    text = text.slice(0, -word.length);
+  }
+}
 
 // A short title for a request's group, from its text: its first sentence,
 // without the asking, e.g. "Get me an architecture view of the project" reads
@@ -76,11 +92,12 @@ export function requestTitle(text: string, mentions: string[] = []): string {
     before = title;
     for (const opener of POLITE) title = title.replace(opener, '');
   }
-  title = title.replace(VERB, '').replace(ARTICLE, '').replace(ABOUT_THE_PROJECT, '').replace(TRAILING, '').trim();
-  if (!title) title = first.replace(/[\s.?!]+$/, '') || flat;
+  title = title.replace(VERB, '').replace(ARTICLE, '').replace(ABOUT_THE_PROJECT, '');
+  title = withoutTrailing(title).trim();
+  if (!title) title = trimEndMatching(first, /[\s.?!]/) || flat;
   title = title.charAt(0).toUpperCase() + title.slice(1);
   if (title.length <= TITLE_LENGTH) return title;
-  const cut = title.slice(0, TITLE_LENGTH - 1);
+  const cut = sliceTo(title, TITLE_LENGTH - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > TITLE_LENGTH / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:-]+$/, '')}…`;
 }
@@ -280,10 +297,18 @@ export function requestsDigest(board: Board, viewer?: string, kind?: AgentBrowse
   return lines.length ? lines.join('\n') : undefined;
 }
 
+// Whether a request's kind of card is one this server can answer: none asked for, or one a group offers cards for and a part
+// registered as one that can be asked for (`askedKind`). A request an earlier Tricot saved for a kind of card this one has
+// none of stays as it was stored, and no agent here can answer it.
+export function askable(request: Pick<ContextRequest, 'kind'>, told?: Told): boolean {
+  return !request.kind || Boolean(told?.offers('cards') && askedKind(request.kind));
+}
+
 // Whether an agent can answer a request on a server that says what `told` does: one on a page, one on the board context
-// where a group offers it, and not one that asks for a card (a decision or tasks) where none offers cards.
+// where a group offers it, and not one that asks for a card (a decision) where none offers cards, or for a kind of card
+// this Tricot has none of (`askable`).
 export function answerable(request: ContextRequest, told?: Told): boolean {
-  if (request.kind && !told?.offers('cards')) return false;
+  if (!askable(request, told)) return false;
   return Boolean(request.pageId) || (told?.offers('board-context') ?? false);
 }
 
@@ -321,7 +346,7 @@ export function pageAnswerHow(boardId: string, requestId: string, pageId: string
 // request, the blocks it is about on a page, and the cards made for it.
 export function requestHeading(board: Board, groupId: string, told?: Told): string {
   const request = requestOfGroup(board, groupId);
-  if (!request || (request.kind && !told?.offers('cards'))) return '';
+  if (!request || !askable(request, told)) return '';
   const asked = `${request.by.name}'s request [request id: ${request.id}] "${clip(request.text, 120)}"`;
   const blocks = requestBlocks(board, request);
   const about = blocks.length ? ` about ${listNames(blocks.map((b) => blockName(b, 40)))}` : '';

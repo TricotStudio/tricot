@@ -1108,7 +1108,6 @@ function placeLink(cards: CardKinds, board: Board, place: FilePlace, file: strin
   const on = place.on;
   if ('files' in on) return linkTo.files(board.id, file);
   if ('pageId' in on) return linkTo.page(board.id, on.pageId);
-  if ('taskId' in on) return cards.byId('task', board.id, on.taskId)?.href;
   if ('decisionId' in on) return cards.byId('decision', board.id, on.decisionId)?.href;
   return linkTo.context(board.id);
 }
@@ -1118,7 +1117,6 @@ function placeWhere(place: FilePlace, context: string): string {
   const what = place.kind === 'code' ? 'Code block' : 'Diff';
   if ('files' in on) return 'What was asked about its lines, here';
   if ('pageId' in on) return `${what} on “${on.title}”`;
-  if ('taskId' in on) return `${what} on T${on.number} ${on.title}`;
   if ('decisionId' in on) return `${what} on #${on.number} ${on.title}`;
   return `${what} on the ${context}`;
 }

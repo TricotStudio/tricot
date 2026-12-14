@@ -229,8 +229,9 @@ export const TRICOT_TAB = -1;
 export const MAX_AGENTS = 9; // as many as the switch key's digits pick
 const RELAUNCH_MS = 2 * 60_000; // a thread's owner that ended is started again after this, at the soonest
 // What sets an owner's done thread back to work, and so starts it again (store/threads.ts): a person's word there, a
-// follow-up a coordinator sends on to it, or a coordinator's steer to an owner that isn't running, as one this terminal
-// closed isn't; and on a pairing's page a person's request. The strip says it plainly.
+// follow-up a coordinator sends on to it, or a coordinator's own steer to an owner that isn't running, as one this
+// terminal closed isn't (never a pairing session's: core/roles.ts steerReopens); and on a pairing's page a person's
+// request. The strip says it plainly.
 const REOPENS = 'a word there starts it again';
 // How this terminal closes an owner the board names in each close list of its reply (core/wakeWire.ts), and what it
 // says: whether it closes one while its tab shows, and whether it starts it again at once (`again`) rather than
@@ -300,6 +301,7 @@ export function startHost(options: HostOptions): Host {
   const ownerStatus = new Map<string, ThreadStatus>(); // where each orchestrator's thread stands, as the board last said, by name lower-cased
   const launched = new Map<string, number>(); // when each thread's owner was last started here, by thread id
   const taking = new Map<string, Agent>(); // owners being made to start in the tab of their own session that ended: thread id -> that tab
+  const roomFor = new Map<string, Agent>(); // owners being made to start that need a place: thread id -> the tab each would give up, once it is made
   const roles = new Map<string, RoleName>(); // the role each thread's owner is started as, an orchestrator or a pairing session of its own (core/roles.ts), by thread id
   const wakes = new Wakes({
     ...options.wakeTiming,
@@ -882,7 +884,10 @@ export function startHost(options: HostOptions): Host {
   // offered again meanwhile.
   function addAgent(id: string): string | undefined | Promise<string | undefined> {
     if (quitting || finished) return undefined;
-    if (agents.length + adding.size >= MAX_AGENTS && !reclaimEnded()) return `${MAX_AGENTS} agents is as many as ${key.label} and a digit can pick.`;
+    // Full tabs are room only while a tab whose session ended can be given up; it is given up once the new agent is made and
+    // is about to open (below), never before: an agent that can't be made leaves that tab as it was.
+    const full = `${MAX_AGENTS} agents is as many as ${key.label} and a digit can pick.`;
+    if (agents.length + adding.size >= MAX_AGENTS && !spareEnded()) return full;
     const made = setup?.make?.(id);
     if (!made) return "Agents can't be added here.";
     const begin = (ready: HostedAgent | { problem: string }): string | undefined => {
@@ -890,6 +895,10 @@ export function startHost(options: HostOptions): Host {
       if (quitting || finished) {
         ready.cleanup?.(); // quit while it was being made: it never starts
         return undefined;
+      }
+      if (agents.length >= MAX_AGENTS && !reclaimEnded()) {
+        ready.cleanup?.(); // the tab it was to have, given up meanwhile or taken: the tabs are full
+        return full;
       }
       const agent = startAgent(ready);
       switchTo(agent.index);
@@ -912,7 +921,9 @@ export function startHost(options: HostOptions): Host {
   // nothing. A tab whose owner ended holds a place for no start but its own:
   // when the tabs are full, the one that ended longest ago is given up first
   // (reclaimEnded), then the owner whose thread is done and that has been quiet
-  // longest closes to make room; one done also closes once it
+  // longest closes to make room, each only once the owner that needs the place
+  // is made and will open, so a start that fails loses no tab (the tab it would
+  // give up is reserved meanwhile, roomFor); one done also closes once it
   // has slept an hour, room or not (tendOwners); a person's word in its thread
   // or a follow-up sent on to it later starts it again, on the session it had
   // where its agent can (setup.launch).
@@ -951,13 +962,19 @@ export function startHost(options: HostOptions): Host {
       if (now() - (launched.get(wanted.thread) ?? -Infinity) < RELAUNCH_MS) continue;
       // An owner whose session ended has its tab still: its new session takes that one, so it needs no place of its own.
       const own = endedTabOf(wanted.thread);
-      if (!own && agents.length + adding.size + launching.size - taking.size >= MAX_AGENTS && !makeRoom(list)) {
+      // One that needs a place when the tabs are full reserves the tab it would give up, and gives it up once its agent is made and
+      // will open (below), never before: a start that fails loses no tab. A tab reserved goes with that start, so it counts as
+      // gone for the next one, and is none for it to give up too.
+      const full = !own && agents.length + adding.size + launching.size - taking.size - roomFor.size >= MAX_AGENTS;
+      const room = full ? roomTab(list) : undefined;
+      if (full && !room) {
         held.push(...order.slice(at).filter((l) => waitedFor(l) && !running(l.thread)).map((l): HeldLaunch => ({ thread: l.thread, why: 'full' })));
         break;
       }
       launched.set(wanted.thread, now());
       launching.set(wanted.thread, wanted.agent);
       if (own) taking.set(wanted.thread, own);
+      if (room) roomFor.set(wanted.thread, room);
       void Promise.resolve(setup.launch(wanted))
         .then(
           (ready) => {
@@ -965,7 +982,17 @@ export function startHost(options: HostOptions): Host {
             if (quitting || finished) return ready.cleanup?.();
             const place = taking.get(wanted.thread);
             const took = place && agents.includes(place) && place.state === 'ended' ? place : undefined;
+            // Its new tab is the place it was to have: give up the tab reserved for it now, or if that is gone or has changed,
+            // whichever makeRoom picks. With none to give up and the tabs full, it doesn't start, and nothing was lost for it.
+            roomFor.delete(wanted.thread);
+            if (!took && agents.length + adding.size >= MAX_AGENTS && !makeRoom(list)) {
+              ready.cleanup?.();
+              return say(`${wanted.name} didn't start: ${MAX_AGENTS} agents is as many as ${key.label} and a digit can pick.`, ANSWER_HINT_MS);
+            }
             startAgent(ready, took).thread = wanted.thread;
+            // Where its thread stood when its session before ended is what the board said then: the new session is at work
+            // on it, and until the board's next view says so, it is none to close for room as a done owner (makeRoom).
+            ownerStatus.delete(wanted.name.toLowerCase());
             // The tab it ended in is gone with what it showed, so say how it ended.
             const ended = took ? ` ended${took.exitCode ? ` (${took.exitCode})` : ''}, and` : '';
             say(ready.resumed ? `${ready.name}${ended} is back where it left off, owning "${wanted.title}".` : `${ready.name}${ended} started${took ? ' again' : ''}, to own "${wanted.title}".`, ANSWER_HINT_MS);
@@ -975,6 +1002,7 @@ export function startHost(options: HostOptions): Host {
         .finally(() => {
           launching.delete(wanted.thread);
           taking.delete(wanted.thread);
+          roomFor.delete(wanted.thread);
         });
     }
     wakes.holdBack(held);
@@ -982,20 +1010,17 @@ export function startHost(options: HostOptions): Host {
 
   // The ended tab of the owner of `thread`, the latest, that no start is taking already: its new session opens there.
   function endedTabOf(thread: string): Agent | undefined {
-    const taken = new Set(taking.values());
+    const taken = new Set([...taking.values(), ...roomFor.values()]);
     return agents.filter((a) => a.thread === thread && a.state === 'ended' && !a.closing && !taken.has(a)).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
   }
 
   // The tab of an owner whose session ended, given up for a start that needs a place: whether there was one. What the
   // ended tab showed goes with it, so it is the one that ended longest ago that goes first, and one of an owner the
   // board still asks for (`list`: its own session takes its tab) last. Never the one showing, which the person may be
-  // reading, nor one a start is taking (`taking`), nor a coordinator's or an agent added from the Tricot tab (no thread).
+  // reading, nor one a start is taking (`taking`) or has reserved (`roomFor`), nor a coordinator's or an agent added from the
+  // Tricot tab (no thread).
   function reclaimEnded(list: Launch[] = []): boolean {
-    const taken = new Set(taking.values());
-    const asked = (a: Agent) => list.some((l) => l.thread === a.thread);
-    const spare = agents
-      .filter((a) => a.thread !== undefined && a.state === 'ended' && !a.closing && !taken.has(a) && a.index !== visible)
-      .sort((a, b) => Number(asked(a)) - Number(asked(b)) || (a.endedAt ?? 0) - (b.endedAt ?? 0))[0];
+    const spare = spareEnded(list);
     if (!spare) return false;
     say(`${spare.name} ended${spare.exitCode ? ` (${spare.exitCode})` : ''}: its tab closed to make room.`, ANSWER_HINT_MS);
     leave(spare);
@@ -1003,13 +1028,37 @@ export function startHost(options: HostOptions): Host {
     return true;
   }
 
-  // Room for a new tab: first a tab whose session ended (reclaimEnded), else the tab of the owner whose thread is done and
-  // that has been quiet longest, closed: whether there was one. An owner at work, waiting on people or in review is kept.
-  // One done that slept an hour is closed without this, as the board says (tendOwners).
+  // The tab of an owner whose session ended that reclaimEnded would give up, if any, as it would pick it: nothing changes.
+  function spareEnded(list: Launch[] = []): Agent | undefined {
+    const taken = new Set([...taking.values(), ...roomFor.values()]);
+    const asked = (a: Agent) => list.some((l) => l.thread === a.thread);
+    return agents
+      .filter((a) => a.thread !== undefined && a.state === 'ended' && !a.closing && !taken.has(a) && a.index !== visible)
+      .sort((a, b) => Number(asked(a)) - Number(asked(b)) || (a.endedAt ?? 0) - (b.endedAt ?? 0))[0];
+  }
+
+  // The tab a start that needs a place would give up, as makeRoom would pick it, nothing changed: a tab whose session ended
+  // (spareEnded), else the tab of the owner whose thread is done and that has been quiet longest (quietestDone).
+  function roomTab(list: Launch[] = []): Agent | undefined {
+    return spareEnded(list) ?? quietestDone();
+  }
+
+  // The owner whose thread is done and that has been quiet longest, never one a start has reserved. An owner at work, waiting
+  // on people or in review is none.
+  function quietestDone(): Agent | undefined {
+    const reserved = new Set(roomFor.values());
+    return agents
+      .filter((a) => a.thread !== undefined && a.state !== 'ended' && !a.closing && !reserved.has(a) && ownerStatus.get(a.name.toLowerCase()) === 'done')
+      .sort((a, b) => (a.lastOutput ?? 0) - (b.lastOutput ?? 0))[0];
+  }
+
+  // Room for a new tab, once the agent that is to have it is made and will open: first a tab whose session ended
+  // (reclaimEnded), else the tab of the owner whose thread is done and that has been quiet longest, closed: whether there
+  // was one. An owner at work, waiting on people or in review is kept. One done that slept an hour is closed without this,
+  // as the board says (tendOwners).
   function makeRoom(list: Launch[] = []): boolean {
     if (reclaimEnded(list)) return true;
-    const done = agents.filter((a) => a.thread !== undefined && a.state !== 'ended' && !a.closing && ownerStatus.get(a.name.toLowerCase()) === 'done');
-    const quietest = done.sort((a, b) => (a.lastOutput ?? 0) - (b.lastOutput ?? 0))[0];
+    const quietest = quietestDone();
     if (!quietest) return false;
     say(`${quietest.name} closed to make room: its thread is done, and ${REOPENS}.`, ANSWER_HINT_MS);
     stopAgent(quietest.index);

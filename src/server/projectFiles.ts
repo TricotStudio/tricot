@@ -5,15 +5,17 @@
 // path inside the home folder, not the home folder itself, and not Tricot's
 // own data folder. It may be a hidden folder of home (~/.notes) unless that
 // holds secrets (~/.ssh, ~/.config: outsideSecrets), though a block's folder
-// may not. In git, the list is git's: the files it tracks and the new ones
-// it doesn't ignore, each with how it differs from the last commit and the
-// last of the recent commits that changed it. Outside git, the folder is
-// walked on disk, without hidden files and folders and without node_modules,
-// which nothing would mark as generated there.
+// may not, and an agent can't set one (store/boards.ts). In git, the list is
+// git's: the files it tracks and the new ones it doesn't ignore, each with how
+// it differs from the last commit and the last of the recent commits that
+// changed it. Outside git, the folder is walked on disk, without hidden files
+// and folders and without node_modules, which nothing would mark as generated
+// there.
 //
 // A file is read as a code block reads one (fileCode: text only, at most
 // 1 MB, or the lines asked for), once its path is checked to stay inside the
-// folder, links followed, and to be one the list would show.
+// folder, links followed, and to be one the list would show: as typed, and as
+// it really is, so a link that isn't hidden shows nothing that is.
 //
 // Only a person reads these (api.ts, asPerson): an agent has the folder itself.
 
@@ -23,9 +25,10 @@ import path from 'node:path';
 import { fileCode } from '../core/blocks/code/file';
 import { MAX_CODE, byteLength } from '../core/blocks/code/code';
 import { GitError, git, repoTop } from '../core/blocks/git';
-import { fromHome, homePath, outsideSecrets, realPath, type HomePath } from '../core/blocks/homeFolder';
+import { fromHome, homePath, isTricotData, outsideSecrets, realPath, type HomePath } from '../core/blocks/homeFolder';
 import { MAX_PROJECT_FILES, WEEK_MS, imageTypeOf, keptOut, projectPath, type FileChange, type FileStatus, type ProjectFile, type ProjectFileText, type ProjectFiles, type ProjectGit } from '../core/projectFiles';
 import { BoardError } from '../core/store/errors';
+import { leavesFolder } from '../platform/paths';
 
 const FOLDER = { what: "The board's project folder", noun: 'folder' as const, example: 'code/my-app' };
 const LIST_BYTES = 64 * 1024 * 1024; // what git may print listing a project's files
@@ -49,9 +52,26 @@ export async function listProjectFiles(folder: string, now: number = Date.now())
   const shown = fromHome(checked.parts);
   const inGit = await gitListing(checked.real, now);
   const listed = inGit ?? { files: diskListing(checked.real, now) };
+  listed.files = withoutData(checked.real, listed.files);
   listed.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const truncated = listed.files.length > MAX_PROJECT_FILES;
   return { folder: shown, ...(inGit && { git: inGit.git }), files: truncated ? listed.files.slice(0, MAX_PROJECT_FILES) : listed.files, ...(truncated && { truncated }) };
+}
+
+// The files without those in a Tricot data folder below the project folder, wherever it came from: its keys and
+// boards are no project's files, and a project folder isn't searched for one when it is chosen. Reading one is
+// refused as well (homePath), and a search reads what is listed.
+function withoutData(root: string, files: ProjectFile[]): ProjectFile[] {
+  const inData = new Map<string, boolean>(); // by folder, from the project folder
+  const check = (folder: string): boolean => {
+    let found = inData.get(folder);
+    if (found === undefined) {
+      found = isTricotData(path.join(root, ...folder.split('/').filter(Boolean))) || (folder !== '' && check(folder.slice(0, Math.max(0, folder.lastIndexOf('/')))));
+      inData.set(folder, found);
+    }
+    return found;
+  };
+  return files.filter((file) => !check(file.path.slice(0, Math.max(0, file.path.lastIndexOf('/')))));
 }
 
 // The listing git gives, or undefined when the folder isn't in a repository
@@ -217,8 +237,11 @@ async function projectFile(folder: string, file: string): Promise<{ name: string
     throw new BoardError(`There's no file ${name} in ${fromHome(checked.parts)}.`, 'not_found');
   }
   const inside = path.relative(checked.real, real);
-  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new BoardError(`${name} leads outside the project folder.`);
-  const why = keptOut(name, await isTracked(checked.real, name));
+  if (!inside || leavesFolder(inside)) throw new BoardError(`${name} leads outside the project folder.`);
+  // The path as typed is judged, and the path it really is, from the folder: a link that isn't hidden can lead to
+  // a file that is (envlink -> .env), or into a hidden folder (pub -> .priv), and git tracks the link, not what it leads to.
+  const there = inside.split(path.sep).join('/');
+  const why = keptOut(name, await isTracked(checked.real, name)) ?? (there === name ? undefined : keptOut(there, await isTracked(checked.real, there)));
   if (why) throw new BoardError(`${name} isn't shown: ${why}.`);
   if (!statSync(real).isFile()) throw new BoardError(`${name} isn't a file.`);
   return { name, real, checked };

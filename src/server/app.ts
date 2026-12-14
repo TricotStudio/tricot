@@ -18,7 +18,6 @@ import { AnswerHosts } from './answerHosts';
 import { APPROVAL_BODY_LIMIT, Approvals } from './approvals';
 import { createApprovalsRouter, type ApprovalsRoutesOptions } from './approvalsRoutes';
 import { CodexWakes, type CodexWakeOptions } from './codexWake';
-import type { CommitFiles } from './commitFiles';
 import type { Connectors } from './connectors';
 import { createConnectorsRouter } from './connectors/routes';
 import { securityHeaders } from './headers';
@@ -47,6 +46,7 @@ import type { Command } from '../install/handoff';
 import { Usage, USAGE_BODY_LIMIT } from './usage';
 import { createUsageRouter } from './usageRoutes';
 import { routes } from '../core/routes';
+import { refuseAtTheEdge, rpcError } from './refusals';
 import { routesOn } from './routing';
 
 export function createApp(
@@ -92,10 +92,6 @@ export function createApp(
     // The model and thinking level each agent starts on (agentRules.ts), kept
     // in the data folder: startServer gives them. None: kept in memory (tests).
     agentRules?: AgentRulesStore;
-    // The files each area's done tasks changed, read from their commits
-    // (commitFiles.ts): startServer gives it. None: an area's index says
-    // where it lives is not known.
-    commitFiles?: CommitFiles;
     // How a Codex connected on its own is woken (codexWake.ts): tests stand in for Codex's command.
     codexWakes?: CodexWakeOptions;
     // How to run this board's own `tricot` (start.ts): what the `tricot
@@ -142,7 +138,7 @@ export function createApp(
       try {
         store.sweepKinds();
       } catch (error) {
-        console.error('Checking first looks failed:', error);
+        console.error('Sweeping the cards failed:', error);
       }
     },
     options.leads,
@@ -213,13 +209,13 @@ export function createApp(
   // The routes of the parts of Tricot, which the core's router mounts as it is built (api.ts): the edition's, or none.
   const parts = options.parts ?? new ApiParts();
   app.use('/api', createApiRouter(store, { mcpUrl: options.mcpUrl, version: options.version, ...(options.source && { source: options.source }), ...(options.folder && { folder: options.folder }), ...(options.chooseFolder && { chooseFolder: options.chooseFolder }) }, presence, steps, pairing, approvals, person, seats, parts, options.connectors));
-  // Beyond this computer, no repository on it is read for an area's files.
-  const commitFiles = loopback ? options.commitFiles : undefined;
   // A Codex connected on its own is woken through Codex itself, which runs on this computer (codexWake.ts).
   const codexWakes = loopback ? new CodexWakes(store, presence, options.codexWakes) : undefined;
   // On the network, each session takes the address its agent reached the board at, which is the one its person reaches it at too.
   const address = loopback ? ownAddress(options.mcpUrl) : undefined;
-  mountMcp(app, store, { allowFilePaths: loopback, offerListen: loopback, presence, steps, pairing, wrapUps, connectors: options.connectors, groups: options.toolGroups ?? new ToolGroups(), version: options.version, costs, commitFiles, codexWakes, ...(address && { address }), ...(options.cli && { cli: options.cli }) });
+  mountMcp(app, store, { allowFilePaths: loopback, offerListen: loopback, presence, steps, pairing, wrapUps, connectors: options.connectors, groups: options.toolGroups ?? new ToolGroups(), version: options.version, costs, codexWakes, ...(address && { address }), ...(options.cli && { cli: options.cli }) });
+  // Last: what the body parsers above refuse before a route reads it (refusals.ts).
+  app.use(refuseAtTheEdge);
   return app;
 }
 
@@ -246,10 +242,6 @@ function announceSeats(store: Store, news: SeatNews): void {
         ? `removed ${news.seat.label} from the browsers and terminals that act for them`
         : `said no to ${news.label} acting for them`;
   store.announceSeats(summary, { kind: 'human', name });
-}
-
-function rpcError(message: string) {
-  return { jsonrpc: '2.0', error: { code: -32000, message }, id: null };
 }
 
 // One MCP session per connected agent. The agent's display name comes from

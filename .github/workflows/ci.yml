@@ -1,8 +1,8 @@
 # The typecheck and the tests, on every pull request and push to main, on
-# Linux and Windows, each on the lowest and the newest Node.js line Tricot
-# supports, and the build on Linux. The clean-machine check (npm run
-# smoke:release) is left to the release workflow, which runs it on each version
-# tag, to keep this quick.
+# Linux and Windows, each on every Node.js line Tricot supports (at the first
+# release it lists, src/core/nodeFloors.ts), and the build on Linux. The
+# clean-machine check (npm run smoke:release) is left to the release workflow,
+# which runs it on each version tag, to keep this quick.
 #
 # macOS isn't in CI: GitHub's Mac runners were too often not there in time, and
 # a dropped job turned CI red with nothing wrong. Code still has to work on
@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ['22', '26']
+        node: ['22', '24', '26']
         include:
           # Each runner's own Chrome, for the diagram and page tests.
           - os: ubuntu-latest
@@ -52,6 +52,8 @@ jobs:
           # older release of the line already, which "22" would take and the command would refuse.
           - node: '22'
             node-version: ^22.24.0
+          - node: '24'
+            node-version: ^24.24.0
           - node: '26'
             node-version: ^26.15.0
     env:

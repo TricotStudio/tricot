@@ -11,12 +11,13 @@ import { agentsWithSkills } from '../core/skills';
 import { boardAgents } from '../core/mentions';
 import { canvasBody, cardIdsOf, projectFileParams, projectSearchParams, agentStep, agentStepCards, agentStepName, agentsParams, canvas as canvasBodies, describeIssues, eventsParams, listen as listenBody, needsParams, people as bodies, searchParams, seenCursors, wakes as wakesBody } from '../core/schemas';
 import { asPerson, fromThisComputer, peopleChange, personOnly, readerOf, type PersonGate, type PersonVerdict } from './access';
-import { osHome } from '../platform/paths';
+import { leavesFolder, osHome } from '../platform/paths';
 import type { Approvals } from './approvals';
 import type { Connectors } from './connectors';
 import { openStepsStream, openStream, type FolderWatch, type Reader } from './live';
 import type { PairingSessions } from './pairing';
 import type { Presence } from './presence';
+import { clientRefusal } from './refusals';
 import type { Seats } from './seats';
 import type { Steps } from './steps';
 import { boardKey, type Actor, type Block, type Board } from '../core/types';
@@ -227,7 +228,7 @@ export function createApiRouter(
   // An earlier id answers too; the board's id field says where it lives now.
   on(routes.board, (req, res) => {
     const board = store.getBoard(param(req, 'boardId'));
-    store.sweepKinds(board); // a first look that ran out of time reads as open again
+    store.sweepKinds(board); // what a kind of card lets lapse lapses before the board is read
     res.json({ ...board, presence: presence?.list(boardKey(board)) ?? [], ver: store.changeVersion(board.id) });
   });
 
@@ -268,7 +269,7 @@ export function createApiRouter(
     }
     const home = osHome();
     const inside = path.relative(home, chosen);
-    const shown = inside && !inside.startsWith('..') && !path.isAbsolute(inside) ? `~/${inside.split(path.sep).join('/')}` : chosen;
+    const shown = inside && !leavesFolder(inside) ? `~/${inside.split(path.sep).join('/')}` : chosen;
     res.json({ folder: shown });
   });
 
@@ -360,18 +361,6 @@ export function createApiRouter(
     steps?.forget(boardKey(board));
     pairing?.forget(boardKey(board));
     res.json({ ok: true });
-  });
-
-  // Asks agents to bring the board context up to date, all of it or the blocks
-  // a person selected, or cancels that.
-  on(routes.requestSync, (req, res) => {
-    const body = bodies.sync.parse(req.body);
-    res.json(store.requestSync(param(req, 'boardId'), body.blockIds, human(body.actor)));
-  });
-
-  on(routes.cancelSync, (req, res) => {
-    const body = bodies.actorOnly.parse(req.body);
-    res.json(store.cancelSync(param(req, 'boardId'), human(body.actor)));
   });
 
   // Asks agents for something on the board context ("Get me an architecture
@@ -771,8 +760,9 @@ export function createApiRouter(
       res.status(status).json({ error: error.message });
     } else if (error instanceof ZodError) {
       res.status(400).json({ error: describeIssues(error) });
-    } else if (typeof error?.status === 'number' && error.status < 500) {
-      res.status(error.status).json({ error: error.status === 413 ? 'That is too large.' : error.message });
+    } else if (clientRefusal(error)) {
+      const { status, message } = clientRefusal(error)!;
+      res.status(status).json({ error: message });
     } else {
       console.error(error);
       res.status(500).json({ error: 'Internal error' });

@@ -32,6 +32,10 @@ export interface UpdateState {
   how?: UpdateHow; // none until the server has found out how it was installed
   updating?: string; // handing over to this version now
   failed?: UpdateFailure; // the last update didn't finish: this Tricot came back instead
+  // The release in `available` asks for a Node.js (its `engines.node`) that this Tricot doesn't run on: a
+  // sentence that says which to install, to show instead of any way to update, as updating would only
+  // install a Tricot that refuses to start here. None when it will run, or when the release doesn't say.
+  needsNode?: string;
 }
 
 // What a check a person asked for found (POST /api/update/check), beside the

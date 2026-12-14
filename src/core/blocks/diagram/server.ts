@@ -17,7 +17,8 @@ import { clip, listNames } from '../../format';
 import { LIMITS, limited, required } from '../../store/validate';
 import type { PinAnchor } from '../../types';
 
-const diagramSource = (source: string | undefined) => limited(required(source, 'diagram source'), LIMITS.text, 'Diagram source');
+// Its own limit, apart from a note's text: what the page can draw (LIMITS.diagram), and every pin check reads all of it.
+const diagramSource = (source: string | undefined) => limited(required(source, 'diagram source'), LIMITS.diagram, 'Diagram source');
 
 // A diagram's words without its Mermaid syntax: a flowchart's node and arrow
 // text, or for other kinds the text in quotes and brackets and after colons.

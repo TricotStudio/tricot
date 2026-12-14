@@ -28,6 +28,10 @@ export const home = (env: { HOME?: string; USERPROFILE?: string }, platform: Nod
 
 export const tmpDir = (): string => os.tmpdir();
 
+// Whether a path that path.relative made leaves the folder it is from: it climbs out of it ("..", "../x"), or is
+// on another drive. A name that only starts with two dots ("..x") is inside.
+export const leavesFolder = (relative: string): boolean => path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`);
+
 // Tricot's data folder under a home folder.
 export const dataDirIn = (homeFolder: string): string => path.join(homeFolder, DATA_DIR_NAME);
 

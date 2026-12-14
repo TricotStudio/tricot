@@ -1,6 +1,5 @@
 // Linear's MCP tools: read an issue by its link or identifier, and search issues
-// by words. Read-only: there is no tool that writes to Linear. Where work is
-// planned from issues, a tool group says how (a part's plan_tasks).
+// by words. Read-only: there is no tool that writes to Linear.
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';

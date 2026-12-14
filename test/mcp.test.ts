@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { placePin } from '../src/core/pins';
+import { LIMITS } from '../src/core/schemas/limits';
 import { Store } from '../src/core/store';
 import { createApp } from '../src/server/app';
 import { letIn, type TestSeat } from './seatHelper';
@@ -131,6 +132,71 @@ describe('MCP + REST end to end', () => {
     assert.match(await callText('start_thread', { board_id: boardId, body: 'One more?' }), /^Started/);
     const events = (await (await fetch(`${base}/api/boards/${boardId}/events?since=0&limit=500`)).json()).events.map((e: { summary: string }) => e.summary);
     assert.deepEqual(events.slice(1, 3), ['archived the board', 'unarchived the board']);
+  });
+
+  // What agents read again and again is short, and what a person pastes is not cut: a goal and a lens brief are named in every list of
+  // boards, every board and every first update of a thread; a diagram's source is read by every pin check and drawn by Mermaid up to
+  // 50,000 characters. A longer one an earlier Tricot stored stays, and does not hold up a change of what is beside it.
+  it('holds a goal, a lens brief and a diagram to what is read again and again, lets a longer one already stored stand, and quotes a long request as a message', async () => {
+    const idOf = (text: string) => text.match(/\[(?:page |thread )?id: ([^\]]+)\]/)![1];
+    const goalWords = `A goal is too long (max ${LIMITS.goal} characters).`;
+    const tooLong = 'g'.repeat(LIMITS.goal + 1);
+    const viaRest = await post('/boards', { actor: 'Sam', title: 'Long goal', goal: tooLong });
+    assert.deepEqual([viaRest.status, viaRest.json.error], [400, goalWords]);
+    const viaMcp = await call('create_board', { title: 'Long goal', goal: tooLong });
+    assert.ok(viaMcp.isError && viaMcp.content[0].text.includes(goalWords), viaMcp.content[0].text);
+    assert.equal((await post('/boards', { actor: 'Sam', title: 'Long goal', goal: 'g'.repeat(LIMITS.goal) })).status, 201);
+
+    // A board whose goal is longer than a goal can be, as an earlier Tricot let it be.
+    const legacy = 'o'.repeat(300_000);
+    const boardId = idOf(await callText('create_board', { title: 'Old goal', goal: 'Short' }));
+    store.getBoard(boardId).goal = legacy;
+    // It is named in a list and in the board as long as a goal can be, and sent again beside a rename it is not refused for its length;
+    // a different one that long is.
+    const clipped = `${'o'.repeat(LIMITS.goal - 1)}…`;
+    assert.ok((await callText('list_boards')).includes(`— ${clipped}`));
+    assert.ok((await callText('get_board', { board_id: boardId })).includes(`Goal: ${clipped}\n`));
+    // A goal that fits is named as it was written, its line breaks too; a cut one is cut where it is, not flattened to one line.
+    const lines = 'Ship the pricing page:\n\n- the Pro plan\n- the Team plan';
+    const written = idOf(await callText('create_board', { title: 'Two lines', goal: lines }));
+    assert.ok((await callText('get_board', { board_id: written })).includes(`Goal: ${lines}\n`));
+    assert.ok((await callText('list_boards')).includes(`— ${lines}`));
+    store.getBoard(written).goal = `${lines}\n${'p'.repeat(LIMITS.goal)}`;
+    assert.ok((await callText('get_board', { board_id: written })).includes(`Goal: ${lines}\n${'p'.repeat(LIMITS.goal - lines.length - 2)}…\n`));
+    assert.equal((await post(`/boards/${boardId}`, { actor: 'Sam', goal: legacy })).status, 200);
+    assert.deepEqual([(await post(`/boards/${boardId}`, { actor: 'Sam', goal: `${legacy}!` })).json.error], [goalWords]);
+    const renamed = await post(`/boards/${boardId}`, { actor: 'Sam', title: 'Old goal, renamed', goal: legacy });
+    assert.deepEqual([renamed.status, renamed.json.goal.length], [200, legacy.length]);
+
+    // A lens's brief, the same: refused as it is made, and as long as it was when it stays with the lens a person renames.
+    const asked = (brief: string) => ({ actor: 'Sam', body: 'What does it cost?', lens: { name: 'Pricing', brief } });
+    const briefWords = `A lens brief is too long (max ${LIMITS.lensBrief} characters).`;
+    assert.deepEqual([(await post(`/boards/${renamed.json.id}/threads`, asked('b'.repeat(LIMITS.lensBrief + 1)))).json.error], [briefWords]);
+    const started = await post(`/boards/${renamed.json.id}/threads`, asked('b'.repeat(LIMITS.lensBrief)));
+    assert.equal(started.status, 201);
+    const longBrief = 'b'.repeat(5_000);
+    store.getThread(started.json.id).thread.lens!.brief = longBrief;
+    assert.equal((await post(`/threads/${started.json.id}/lens`, { actor: 'Sam', lens: { name: 'Costs', brief: longBrief } })).status, 200);
+    assert.deepEqual([(await post(`/threads/${started.json.id}/lens`, { actor: 'Sam', lens: { name: 'Costs', brief: `${longBrief}!` } })).json.error], [briefWords]);
+
+    // A diagram's source has a limit of its own, apart from a note's text, which holds a document: what Mermaid draws.
+    const pageId = idOf(await callText('add_page', { board_id: renamed.json.id, title: 'Flows' }));
+    const diagramWords = `Diagram source is too long (max ${LIMITS.diagram} characters).`;
+    const huge = `flowchart LR\n${'A-->B;'.repeat(LIMITS.diagram / 6)}`;
+    const viaTool = await call('add_block', { page_id: pageId, type: 'diagram', source: huge });
+    assert.ok(viaTool.isError && viaTool.content[0].text.includes(diagramWords), viaTool.content[0].text);
+    const viaPost = await post('/canvas/blocks', { actor: 'Sam', pageId, content: { type: 'diagram', source: huge } });
+    assert.deepEqual([viaPost.status, viaPost.json.error], [400, diagramWords]);
+    assert.ok((await callText('add_block', { page_id: pageId, type: 'diagram', source: huge.slice(0, LIMITS.diagram) })).startsWith('Added'));
+    assert.equal((await post('/canvas/blocks', { actor: 'Sam', pageId, content: { type: 'note', text: 'n'.repeat(LIMITS.diagram + 1) } })).status, 201, 'a note holds a document');
+
+    // A request a person pastes a document into is quoted to the agent that takes it as a message is: the first 20,000 characters,
+    // with where the rest is (core/answering.ts whole), not all of it.
+    const note = idOf(await callText('add_block', { page_id: pageId, type: 'note', text: 'The flow' }));
+    const ask = store.askOnPage(pageId, { text: `Make a view of this. ${'x'.repeat(30_000)} THE END`, blockIds: [note] }, { kind: 'human', name: 'Sam' });
+    const taken = await callText('take_request', { request_id: ask.id });
+    assert.match(taken, /^Took Sam's request: "Make a view of this\. x+" \(cut here: 20,000 of 30,0\d\d characters; the text goes on, and is read in full where it was posted\)\./);
+    assert.ok(!taken.includes('THE END'));
   });
 
   it('replaces an image in place, and points agents at their earlier version of a block', async () => {
@@ -523,6 +589,21 @@ describe('MCP + REST end to end', () => {
     assert.equal(rest.status, 404);
     const invalid = await post('/boards', { actor: '', title: 'x' });
     assert.equal(invalid.status, 400);
+  });
+
+  it('answers a body past the limit, or one that is not JSON, in a sentence in JSON: REST, and an agent’s call, with no page of stack and file paths', async () => {
+    const send = (route: string, body: string) => fetch(`${base}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body });
+    const big = JSON.stringify({ title: 'x'.repeat(16 * 1024 * 1024) });
+    for (const route of ['/api/boards', '/mcp']) {
+      const refused = await send(route, big);
+      const body = await refused.text();
+      assert.deepEqual([refused.status, refused.headers.get('content-type')?.startsWith('application/json')], [413, true], route);
+      assert.ok(!/\n\s+at |node_modules|\/Users\/|<html/i.test(body), body);
+      const said = JSON.parse(body);
+      assert.equal(route === '/mcp' ? said.error.message : said.error, 'That is too large: Tricot takes at most 15 MB in one request.');
+      const broken = await send(route, '{"title": ');
+      assert.deepEqual([broken.status, JSON.parse(await broken.text())], [400, route === '/mcp' ? { jsonrpc: '2.0', error: { code: -32000, message: 'That is not valid JSON.' }, id: null } : { error: 'That is not valid JSON.' }], route);
+    }
   });
 
   it('rejects requests with a foreign Host header', async () => {

@@ -27,6 +27,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pageMode } from './pageMode';
 import { savedRegistries } from './savedRegistries';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -207,11 +208,6 @@ function run(command: string, args: string[]): string {
   }
 }
 
-// The page this tree builds: a page with parts where its entry is here, otherwise Canvas's.
-function pageMode(): string[] {
-  return existsSync(path.join(root, 'src/web/main.tsx')) ? [] : ['--mode', 'canvas'];
-}
-
 // What a tree with cards adds to the end-to-end check (scripts/check-new-kind-cards.mjs): none where the file is not.
 type CardsCheck = Record<'whole' | 'parts' | 'reworded', (context: Record<string, unknown>) => Promise<any>>;
 async function cardsCheck(): Promise<CardsCheck | undefined> {
@@ -338,7 +334,7 @@ async function check(): Promise<void> {
     process.stdout.write(run('npx', ['tsx', 'scripts/check-new-kind.ts', 'e2e']));
     console.log('  web bundle...');
     const out = mkdtempSync(path.join(os.tmpdir(), 'check-kind-web-'));
-    run('npx', ['vite', 'build', ...pageMode(), '--outDir', out, '--emptyOutDir']);
+    run('npx', ['vite', 'build', ...pageMode(root), '--outDir', out, '--emptyOutDir']);
     const bundles = run('grep', ['-l', 'Say something worth quoting', '-r', path.join(out, 'assets')]);
     assert.ok(bundles.trim(), 'the web bundle carries the kind');
     assert.ok(run('grep', ['-l', 'quote reworded', '-r', path.join(out, 'assets')]).trim(), 'the web bundle carries its part\'s pin hooks');

@@ -57,13 +57,11 @@ export interface WorkSquare {
 }
 
 // A board's work at a glance: one square per item still in play, and how much
-// is settled. Dropped tasks are no longer work, so they count for neither.
+// is settled.
 export interface BoardWork {
   squares: WorkSquare[];
   decisions: number;
-  tasks: number;
   decided: number;
-  done: number;
 }
 
 // What the part that keeps cards on its boards says of their work: a board's work at

@@ -4,7 +4,7 @@
 import { BoardError } from '../store/errors';
 import { LIMITS, limited, required } from '../store/validate';
 import { blockLabel } from '../canvas';
-import { clip } from '../format';
+import { clip, sliceTo } from '../format';
 import { cleanQuote, findWords, quoteAt } from '../pins';
 import type { PinPart } from '../store/inputs';
 import type { Block, PinAnchor } from '../types';
@@ -14,7 +14,7 @@ export const MAX_ROWS = 40;
 
 // A long text cut where agents read the canvas, with the way to get the rest.
 export function more(text: string): string {
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (truncated; get_block for the rest)` : text;
+  return text.length > MAX_TEXT ? `${sliceTo(text, MAX_TEXT)}\n… (truncated; get_block for the rest)` : text;
 }
 
 // A table cell, on one line and without the character that ends it.

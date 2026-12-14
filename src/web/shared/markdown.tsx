@@ -11,11 +11,12 @@
 // (#12, T5) link to them, as far as the kinds of card registered link them
 // (refKinds.ts): with none, they stay text.
 
-import { createContext, useContext, type ComponentProps, type MouseEvent } from 'react';
+import { createContext, useContext, useMemo, useState, type ComponentProps, type MouseEvent } from 'react';
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Element, Root } from 'hast';
 import { readRef } from '../../core/refText';
+import { foldedAt } from './markdownFold';
 import { RefChip, useRefs } from './refs';
 import { routes, routeUrl } from '../../core/routes';
 
@@ -168,24 +169,36 @@ export type MdProps = { children: string; inline?: boolean; onTick?: Tick; besid
 // text, e.g. the canvas drawing pins on a note; they run after the cards a
 // text names are linked. `onTick` makes a task list's boxes tickable.
 // `beside`: the text is a project's file, its relative pictures and links its project's.
+// A text past MD_FOLD (markdownFold.ts) shows its start and a button for the rest, rendered when it is pressed. What is
+// rendered is made once for the same text and the same plugins, not again by every render of what holds it.
 export function Md({ children, inline = false, onTick, beside, rehypePlugins, components }: MdProps) {
   const refs = useRefs();
-  const plugins: Plugins = inline ? [rehypePictureLinks] : [rehypeTaskLines, [rehypePictureLinks, { shows: isOwnPicture }]];
-  if (beside) plugins.unshift([rehypeBeside, beside]);
-  if (refs?.scanner) plugins.push([refs.scanner.rehype, { known: refs.known }]);
-  const markdown = (
-    <Markdown
-      remarkPlugins={inline ? INLINE : FULL}
-      rehypePlugins={[...plugins, ...(rehypePlugins ?? [])]}
-      components={{ a: Link, ...(inline ? INLINE_COMPONENTS : { input: TaskBox }), ...components }}
-    >
-      {children}
-    </Markdown>
-  );
+  const [open, setOpen] = useState(false);
+  const end = inline || open ? children.length : foldedAt(children);
+  const shown = end < children.length ? children.slice(0, end) : children;
+  const markdown = useMemo(() => {
+    const plugins: Plugins = inline ? [rehypePictureLinks] : [rehypeTaskLines, [rehypePictureLinks, { shows: isOwnPicture }]];
+    if (beside) plugins.unshift([rehypeBeside, beside]);
+    if (refs?.scanner) plugins.push([refs.scanner.rehype, { known: refs.known }]);
+    return (
+      <Markdown
+        remarkPlugins={inline ? INLINE : FULL}
+        rehypePlugins={[...plugins, ...(rehypePlugins ?? [])]}
+        components={{ a: Link, ...(inline ? INLINE_COMPONENTS : { input: TaskBox }), ...components }}
+      >
+        {shown}
+      </Markdown>
+    );
+  }, [shown, inline, beside, refs?.scanner, refs?.known, rehypePlugins, components]);
   if (inline) return <span className="md-inline">{markdown}</span>;
   return (
     <div className="md">
       <TickContext.Provider value={onTick}>{markdown}</TickContext.Provider>
+      {end < children.length && (
+        <button type="button" className="btn btn-small md-rest nodrag nopan" onClick={() => setOpen(true)} onDoubleClick={(e) => e.stopPropagation()}>
+          Show the rest ({(children.length - end).toLocaleString('en-US')} more characters)
+        </button>
+      )}
     </div>
   );
 }

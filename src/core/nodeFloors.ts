@@ -7,7 +7,9 @@
 // check, and what stores boards when node:sqlite is missing), and package.json's
 // and the lock's `engines` are kept equal to NODE_RANGE by a test. The
 // workflows' setup-node ranges (.github/workflows) repeat it by hand, as YAML
-// can't import it.
+// can't import it: the same test holds each to the range, and CI to one job for
+// each line. Whether a version is in the range, as npm reads it, is
+// core/nodeRange.ts; an update asks it of the range a release carries.
 //
 // It imports nothing and uses nothing newer than Node 14: bin.ts, which says
 // what to do on an old Node instead of a stack trace, is built with it.

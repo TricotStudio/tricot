@@ -2,9 +2,7 @@
 // share: kept in the data folder (folder-boards.json, by the folder's
 // absolute path), never in the project. The command remembers the board it
 // starts agents on in a folder, and highlights it there next time
-// (cli/chooseBoard.ts); the server reads the folders a board's agents were
-// started in, for the repository its tasks were committed to
-// (server/commitFiles.ts).
+// (cli/chooseBoard.ts).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -40,13 +38,4 @@ export function rememberBoardIn(dataDir: string, folder: string, board: string):
   } catch {
     // Not remembered.
   }
-}
-
-// The folders a board was used in, the latest first. `isBoard` says whether
-// the id kept for a folder is the board's: one it had before a rename is.
-export function foldersOfBoard(dataDir: string, isBoard: (id: string) => boolean): string[] {
-  return Object.entries(readFolderBoards(dataDir))
-    .filter(([folder, kept]) => path.isAbsolute(folder) && typeof kept?.board === 'string' && isBoard(kept.board))
-    .sort(([, a], [, b]) => String(b.at).localeCompare(String(a.at)))
-    .map(([folder]) => folder);
 }

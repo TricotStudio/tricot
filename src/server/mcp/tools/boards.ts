@@ -1,3 +1,4 @@
+import { whole } from '../../../core/answering';
 import { blockName } from '../../../core/canvas';
 import { answerable, pageAnswerHow, requestBlocks, requestCanvas, requestGroup } from '../../../core/requests';
 import { pageName } from '../../../core/scratchPad';
@@ -141,7 +142,7 @@ export function boardTools({ store, getActor, options, session, words }: ToolCon
         if (!answerable(store.getRequest(request_id).request, words)) throw new BoardError(`No request "${request_id}".`, 'not_found');
         const { request, group } = store.takeRequest(request_id, getActor(), title);
         const { board } = store.getRequest(request_id);
-        const asked = `${request.by.name}'s request: "${request.text}"`;
+        const asked = `${request.by.name}'s request: ${whole(request.text)}`; // a pasted doc is quoted as a message is, cut with where the rest is
         const place = requestCanvas(board, request)?.page;
         const on = place ? `page_id: ${place.id}` : `board_id: ${board.id}`;
         if (!group) return text(`You took ${asked}, but its group is gone: add a group with add_group(${on}) for your answer, then finish_request.`);

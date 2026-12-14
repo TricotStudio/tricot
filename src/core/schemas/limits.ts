@@ -9,7 +9,8 @@ const PROSE = 1_000_000;
 
 export const LIMITS = {
   blocks: 300,
-  text: PROSE, // a note block's, and a diagram's source
+  text: PROSE, // a note block's
+  diagram: 50_000, // a diagram's source: what the page can draw (Mermaid's own maxTextSize), and every pin check reads it
   columns: 20,
   rows: 300,
   cell: 2_000,
@@ -26,7 +27,7 @@ export const LIMITS = {
   area: 60,
   focus: 50, // files in a diff's focus
   boardTitle: 200,
-  goal: PROSE,
+  goal: 2_000, // named whole in every list of boards and every board an agent reads: a board's framing, never prose
   standing: 1_500, // the status: short enough to read at a glance, long enough to stand in for the decisions
   comment: PROSE,
   message: PROSE, // in a thread
@@ -38,7 +39,7 @@ export const LIMITS = {
   threadTopics: 10, // a thread keeps
   request: PROSE, // an ask on the board context, or on a page
   lensName: 24,
-  lensBrief: PROSE,
+  lensBrief: 2_000, // repeated in a thread's first update and in get_thread: a sentence or two on how to answer
   note: PROSE,
   longNote: PROSE, // what a person says when they defer, explore or answer
   rationale: 4_000,
@@ -50,19 +51,12 @@ export const LIMITS = {
   criteria: 12,
   askNames: 10,
   name: 60, // of a person or an agent
-  taskTitle: 200,
-  taskDetail: PROSE,
-  taskLink: 500,
-  noCommit: 300, // why a task's work has nothing to commit
-  tasks: 50, // planned at once
-  backlogCards: 5, // one agent opens on a board in an hour
   revision: 200,
   affects: 12, // decisions one names as ones it could affect
   affectWhy: 200, // why it could affect one
   revisit: 50, // decisions a person asks to be checked at once, after deciding one
   pinContext: 200, // the words around pinned text
   moves: 500,
-  syncBlocks: 1_000,
   skills: 300, // an agent reports at most this many
   skillName: 60,
   skillDescription: 200, // longer ones are clipped

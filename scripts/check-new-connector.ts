@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pageMode } from './pageMode';
 import { savedRegistries } from './savedRegistries';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -297,11 +298,6 @@ function run(command: string, args: string[]): string {
   }
 }
 
-// The page this tree builds: a page with parts where its entry is here, otherwise Canvas's.
-function pageMode(): string[] {
-  return existsSync(path.join(root, 'src/web/main.tsx')) ? [] : ['--mode', 'canvas'];
-}
-
 async function endToEnd(): Promise<void> {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -421,7 +417,7 @@ async function check(): Promise<void> {
     process.stdout.write(run('npx', ['tsx', 'scripts/check-new-connector.ts', 'e2e']));
     console.log('  web bundle...');
     const out = mkdtempSync(path.join(os.tmpdir(), 'check-connector-web-'));
-    run('npx', ['vite', 'build', ...pageMode(), '--outDir', out, '--emptyOutDir']);
+    run('npx', ['vite', 'build', ...pageMode(root), '--outDir', out, '--emptyOutDir']);
     for (const text of ['Acme projects panel', '#a1c3e0', '#b2d4f6', 'https://acme.example/embed/', 'https://pinboard.example/embed/', '/api/connectors/acme/projects/:id']) {
       assert.ok(run('grep', ['-rl', text, path.join(out, 'assets')]).trim(), `the web bundle carries ${text}`);
     }

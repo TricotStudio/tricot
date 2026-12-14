@@ -12,12 +12,12 @@ export interface CardAsk {
   asked: string; // the words that stand for what a person left to agents, and title the request's group: "Plan tasks from these"
   left: string; // what agents are told when the person left it to them: "They left what to plan to you."
   said(text: string): string; // what agents are told of the words the person typed: `They said: "…".`
-  about(blocks: string, on: string): string; // what a request asks, after "asked agents": ` to plan tasks from 2 blocks on …`
+  about(blocks: string, on: string): string; // what a request asks, after "asked agents": ` for a decision about 2 blocks on …`
   answerHow(boardId: string, requestId: string): string; // how an agent answers it, after taking it
   unmet(by: string, boardId: string, requestId: string): string; // why it cannot be finished before the card is made
-  made: string; // what the agent did, in the note that finishes it with the cards: "Planned"
-  noun: string; // what the person asked for, as a command says it: "tasks"
-  tool: string; // the agent tool that makes the cards for a request, which a command that cannot make them names: `plan_tasks`
+  made: string; // what the agent did, in the note that finishes it with the cards: "Posted"
+  noun: string; // what the person asked for, as a command says it: "a decision"
+  tool: string; // the agent tool that makes the cards for a request, which a command that cannot make them names: `post_decision`
 }
 
 // The kind of card a request of this name asks for, if a kind registered says it can be asked for.

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { SiteTypes } from './index';
 import type { AgentHalf, BlockOf, PartWords, PeopleHalf, ServerHalf } from '../kind';
 import { clip } from '../../format';
+import { leavesFolder } from '../../../platform/paths';
 import { homePath, isHidden, outsideDataFolders } from '../homeFolder';
 import { BoardError } from '../../store/errors';
 import { LIMITS, limited, required } from '../../store/validate';
@@ -28,7 +29,8 @@ const MAX_TITLE = 80; // a page's title, as the block keeps it
 // not in a hidden folder (~/.ssh, ~/.config, whatever else a project folder
 // may be): those hold keys and settings, not sites, and Tricot never serves
 // them. Kept as given, resolved; the site server checks it again, as the disk
-// has it, each time it serves it.
+// has it, each time it serves it, and refuses a file in a data folder below it
+// (sites/files.ts).
 export function siteFolder(value: string | undefined): string {
   const checked = homePath(value, { what: "A website's folder", noun: 'folder', example: 'my-site' });
   const { path: folder, parts } = checked;
@@ -79,7 +81,7 @@ function pageFile(folder: string, value: string): string {
     const root = realpathSync(folder);
     const real = realpathSync(path.join(root, ...parts));
     const inside = path.relative(root, real);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside) || !statSync(real).isFile()) throw refused;
+    if (!inside || leavesFolder(inside) || !statSync(real).isFile()) throw refused;
   } catch {
     throw refused;
   }

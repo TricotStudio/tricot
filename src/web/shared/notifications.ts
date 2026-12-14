@@ -35,7 +35,7 @@ function chime(): void {
   });
 }
 
-export function notificationsWanted(): boolean {
+function notificationsWanted(): boolean {
   try {
     return localStorage.getItem(KEY) === '1';
   } catch {

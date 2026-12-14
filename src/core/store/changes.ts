@@ -72,6 +72,7 @@ export function changeFrom(
   for (const op of ops) {
     if (op.type === 'header') {
       header = headDifference(saved.headBefore, op.body);
+      if (header.head) bytes += JSON.stringify(header.head).length; // the board's own fields count as a row's do
     } else if (op.type === 'delete') {
       del.push(refOf(op.row));
     } else if (!op.shifted) {

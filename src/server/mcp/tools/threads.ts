@@ -106,7 +106,7 @@ export function threadTools({ store, getActor, words, options, session: { told, 
         const maySteer = (board: Board, thread: Thread) => maySay(TALK_KINDS.steer, board, thread, actor.name, options.presence?.list(boardKey(board)) ?? []);
         const owner = refs?.length ? undefined : store.steeredOwner(thread_id, body, actor, maySteer);
         if (owner) {
-          // As steer_thread does it: done work whose owner isn't running is set back to working, and what is said of whether its owner reads it.
+          // Kept as a steer, and what is said of whether its owner reads it as steer_thread says it; but never a coordinator's own steer: done work stays done.
           const { steered, answer } = steerOwner(store, options.presence, actor, thread_id, body, owner);
           told.read(steered.messages.at(-1)!.id);
           return text(`${answer} It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`);

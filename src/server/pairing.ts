@@ -32,8 +32,14 @@
 // at work, which no page says are there, and ends them so once they have been
 // idle as long. Both are wrap-ups, which the server's sessions module sets
 // done on its one clock (sessions.ts WrapUps): pairing arms them, takes one
-// back as a request comes or the person pairs there again, and finds them
-// again after a restart by its rule (leftAtWork). A close of its coordinator's
+// back as a request comes or the person pairs there again, or as the thread's
+// work is set back to working by anything else (a person's word in it, a
+// follow-up sent on, their verdict: a wrap-up of an end that came before that
+// would set the work done again under it, within DONE_WAIT_MS of the end), and
+// finds them again after a restart by its rule (leftAtWork). A coordinator's
+// steer sets no pairing session's done work back to working (core/roles.ts
+// steerReopens): started so with no one on its page, nothing would end it; its
+// person's next request on the page starts it again. A close of its coordinator's
 // (#31) is a wrap-up of its own beside pairing's, which neither replaces nor
 // takes back: the first due sets the thread done. What runs the views and
 // pages stays here.
@@ -80,6 +86,7 @@ export class PairingSessions {
   // (sessions.ts): the server's wrap-ups, else ones of its own (`own`), which it sweeps too, as a test does.
   private readonly wrapUps: WrapUps;
   private readonly own: boolean;
+  private readonly unlisten: () => void;
 
   constructor(
     private readonly store: Store,
@@ -91,6 +98,9 @@ export class PairingSessions {
     this.timer = setInterval(() => this.sweep(), SWEEP_MS);
     this.timer.unref();
     this.wrapUps.adopt(leftAtWork);
+    // Work set back to working is not the end that was waited on: its wrap-up goes (a request on the page or the person
+    // pairing there again take it back below, as they always did).
+    this.unlisten = store.onReopened((thread) => this.wrapUps.takeBack(thread.id, PAIRING));
   }
 
   // A person starts pairing with an agent on a block's parts of a kind: one of
@@ -278,6 +288,7 @@ export class PairingSessions {
 
   stop(): void {
     clearInterval(this.timer);
+    this.unlisten();
     if (this.own) this.wrapUps.stop();
   }
 

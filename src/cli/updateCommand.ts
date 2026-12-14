@@ -10,7 +10,7 @@ import { authHeaders } from '../platform/token';
 import { BREW_FORMULA, brewUpgrade, detectLaunch, howToUpdate, launchKind, npmBeside, npmInstall, npmInstallFile, restartCommand, type Command, type Launch, type ServerPlace } from '../install/handoff';
 import { findRunning, type ServerLock } from '../platform/lock';
 import { runProgram } from '../platform/run';
-import { downloadReleaseFile, releaseFileName, removeDownload } from '../install/releaseFile';
+import { downloadReleaseFile, NeedsOtherNode, releaseFileName, releaseNeedsNode, removeDownload } from '../install/releaseFile';
 import { askedWhom, checkOff, fetchLatest, neverChecks, releaseFileFor, releasesFromEnv, releasesUrl, type Found, type UpdatesOptions, type Where } from '../install/updates';
 import { shellQuote } from '../core/connect';
 import { sleep, thisTricot, type Env } from './commandEnv';
@@ -68,7 +68,9 @@ const UPDATE_WAIT_MS = 360_000; // npm may take a while to install it
 
 // Asks GitHub (else npm) what's out, and when it is newer: hands the running
 // board over to it, or installs it when nothing is running, or says the
-// command to run.
+// command to run. A release that asks for a Node.js other than the one the
+// board (or, with none running, this command) runs on is not installed: it
+// says which to install (releaseNeedsNode).
 export async function update(env: Env): Promise<CliResult> {
   const { ctx, dataDir } = env;
   const running = await findRunning(dataDir);
@@ -80,7 +82,7 @@ export async function update(env: Env): Promise<CliResult> {
   const where = whereToAsk(env);
   let found: Found;
   try {
-    found = await fetchLatest(where);
+    found = await fetchLatest(where, fetch, undefined, current);
   } catch (error) {
     ctx.err(`Tricot couldn't ask ${askedWhom(where)} what's out: ${error instanceof Error ? error.message : error}.`);
     return { exitCode: 1 };
@@ -106,6 +108,11 @@ async function updateRunning(env: Env, running: ServerLock, version: string): Pr
   const url = running.url!;
   // A board that can't update itself says how to: nothing to let in for that.
   const before = await updateState(running, dataDir);
+  // The board's own Node.js is the one that matters: it starts the new version.
+  if (before?.needsNode && before.available?.version === version) {
+    ctx.err(before.needsNode);
+    return { exitCode: 1 };
+  }
   if (before?.how && !before.how.self) {
     printHow(env, before.how);
     return { exitCode: 1 };
@@ -180,6 +187,11 @@ async function updateState(lock: ServerLock, dataDir: string): Promise<UpdateSta
 async function installHere(env: Env, found: Found): Promise<CliResult> {
   const { ctx, dataDir } = env;
   const { version } = found.release;
+  const needsNode = releaseNeedsNode(version, found.node);
+  if (needsNode) {
+    ctx.err(needsNode);
+    return { exitCode: 1 };
+  }
   const launch = await detectLaunch(ctx.root, { ...(ctx.npm && { npm: ctx.npm }) });
   const place = placeOf(env);
   const how = howToUpdate(launch, place, { platform: ctx.platform, ...(found.source === 'github' && found.file && { file: found.file.url }) });
@@ -206,7 +218,7 @@ async function installHere(env: Env, found: Found): Promise<CliResult> {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     await downloadReleaseFile(file, dataDir);
   } catch (error) {
-    ctx.err(`Tricot ${version} wasn't installed: ${error instanceof Error ? error.message : error}.`);
+    ctx.err(error instanceof NeedsOtherNode ? error.message : `Tricot ${version} wasn't installed: ${error instanceof Error ? error.message : error}.`);
     return { exitCode: 1 };
   }
   ctx.out(file.sha256 ? `Its checksum is the one GitHub gives for it, and it is tricot ${version}.` : `Its checksum is the one npm has for tricot ${version}, and it is tricot ${version}.`);

@@ -18,7 +18,6 @@ export const UPDATE_SPECIALS = ['code', 'chart', 'image'];
 export const ADD_FIELDS = [
   'board_id',
   'decision_id',
-  'task_id',
   'type',
   'title',
   'text',
@@ -91,7 +90,6 @@ export const UPDATE_FIELDS = [
 export const PIN_FIELDS = [
   'block_id',
   'pin_id',
-  'task_id',
   'decision_id',
   'text',
   'occurrence',

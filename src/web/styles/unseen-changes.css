@@ -9,14 +9,6 @@
   border-radius: 50%;
   background: var(--focus);
 }
-/* Just made from your conversation (justMade.ts): lit until seen, then it fades. */
-@keyframes card-made-fade {
-  0% {
-    border-color: var(--focus);
-    background: color-mix(in srgb, var(--focus) 6%, var(--surface));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 14%, transparent), var(--shadow-sm);
-  }
-}
 /* Amber tags would melt into the wash; a step deeper keeps their edges. */
 .block-new {
   flex: none;

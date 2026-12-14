@@ -13,6 +13,9 @@
 //   at work, or with a word waiting, whose owner no one answers for, and, for
 //   the tools that say a word to an owner, whether it runs or Tricot starts it
 //   now or nothing does (ownerStanding).
+//   And, for a steer to done work its owner's session ended before it read,
+//   that the work is set back to working once the board hears it is gone, so
+//   a terminal starts it (reopenUnreadSteers).
 // - Closing: where the work of the owners a terminal holds stands, and which of
 //   them it closes and why (ownersNow), each reason one rule of CLOSE_RULES:
 //   its thread deleted, its session restarted by its coordinator, its thread
@@ -43,8 +46,9 @@ import { samePerson } from '../core/format';
 import type { Deletion } from '../core/deletions';
 import { pairingAskedAt } from '../core/homePairing';
 import { launchesOn, type Launch } from '../core/launches';
-import { CLOSE_AFTER_DELETE_MS, CLOSE_WAIT_MS, closeStands, closeSummaryOf, handsOut, ownedThreadOf, policyOf, QUIET_CLOSE_MS, restartAsked, type OwnerNow } from '../core/roles';
+import { CLOSE_AFTER_DELETE_MS, CLOSE_WAIT_MS, closeStands, closeSummaryOf, handsOut, ownedThreadOf, policyOf, QUIET_CLOSE_MS, restartAsked, steerReopens, type OwnerNow } from '../core/roles';
 import type { Store } from '../core/store';
+import { seenBy } from '../core/talkKinds';
 import { boardKey, type Board, type Thread, type ThreadMessage } from '../core/types';
 import type { Presence } from './presence';
 
@@ -76,17 +80,48 @@ export function launchesFor(presence: Presence, board: Board, held: readonly str
 // its rule is kept; or it doesn't and nothing starts it, because it isn't an agent Tricot starts (`by-hand`: its thread
 // has no launch, as a session connected by hand), or no terminal on the board holds a coordinator that starts its agent
 // kind (`no-terminal`). Read from the thread as the board stores it: ask it again after a word is kept, which may be
-// the one that makes a launch (a steer waits on its owner, and a person's follow-up or a coordinator's steer to an owner
-// that isn't running sets done work back to working, store/threads.ts postToThread), so done work is never asked.
+// the one that makes a launch (a steer waits on its owner, and a person's follow-up sets done work back to working,
+// store/threads.ts postToThread). Done work launches no owner as it stands, so it is asked as it would stand once set back
+// to working (`atWork`), which is what a coordinator's steer to it does where Tricot can start the owner: `starts` then is
+// the one standing that does (steerOwner, reopenUnreadSteers).
 export type OwnerStanding = { is: 'running' } | { is: 'starts' } | { is: 'stays'; why: 'by-hand' | 'no-terminal' };
 
-export function ownerStanding(presence: Presence, board: Board, thread: Thread & { owner: string }): OwnerStanding {
+export function ownerStanding(presence: Presence, board: Board, thread: Thread & { owner: string }, atWork = false): OwnerStanding {
   const key = boardKey(board);
   if (presence.answers(key, thread.owner)) return { is: 'running' };
+  const asked = atWork && thread.status === 'done' ? { ...board, threads: board.threads?.map((t) => (t.id === thread.id ? { ...t, status: 'working' as const } : t)) } : board;
   const held = new Map<string, string[]>();
   for (const { holder, name } of presence.sleepers.heldOn(key)) held.set(holder, [...(held.get(holder) ?? []), name]);
-  if ([...held.values()].some((names) => launchesFor(presence, board, names).some((launch) => launch.thread === thread.id))) return { is: 'starts' };
+  if ([...held.values()].some((names) => launchesFor(presence, asked, names).some((launch) => launch.thread === thread.id))) return { is: 'starts' };
   return { is: 'stays', why: thread.launch ? 'no-terminal' : 'by-hand' };
+}
+
+// A coordinator's steer to done work whose owner's session still answered, which that session never read: its terminal
+// reports it gone (wakes.ts heldBy, from its view's `gone`, or no hold of its is left to report), and with the work done
+// nothing would start the owner to read the steer. So once the board hears the owner isn't running, and Tricot starts it
+// as it would for work at work (`starts`), the work is set back to working then, which starts it to read the steer first,
+// as a steer to an owner that wasn't running did as it was kept (steerOwner). Asked with each report of a terminal: a steer
+// the owner read meanwhile (its 👀 on it), work that moved on, an owner of another name, or a role whose work a steer
+// never sets back (core/roles.ts steerReopens) is waited on no more; one whose owner still runs is waited on, and one
+// whose owner isn't started by a terminal on the board now stays waited on, for as long as UNREAD_STEER_MS lets it.
+export function reopenUnreadSteers(store: Store, presence: Presence, board: Board): void {
+  const key = boardKey(board);
+  for (const steer of presence.unreadSteers.all()) {
+    const thread = board.threads?.find((t) => t.id === steer.thread);
+    if (!thread) continue; // another board's
+    const message = thread.messages.find((m) => m.id === steer.message);
+    if (!message || thread.status !== 'done' || !thread.owner || !samePerson(thread.owner, steer.owner) || seenBy(message, steer.owner) || !steerReopens(thread)) {
+      presence.unreadSteers.drop(steer.message);
+      continue;
+    }
+    if (presence.answers(key, steer.owner) || ownerStanding(presence, board, thread as Thread & { owner: string }, true).is !== 'starts') continue;
+    presence.unreadSteers.drop(steer.message);
+    try {
+      store.reopenForSteer(thread.id, steer.by);
+    } catch {
+      // Its board was archived: nothing to start.
+    }
+  }
 }
 
 // ---- which owners close, and why ------------------------------------------------
@@ -139,11 +174,12 @@ export const CLOSE_RULES: readonly CloseRule[] = [
   // quiet hour.
   { why: 'closed', closes: (owner) => owner.thread?.status === 'done' && closeStands(owner.thread, owner.asked) !== undefined },
   // Its thread done, and it asleep for QUIET_CLOSE_MS with nothing due for it, as its record says: a coordinator's steer
-  // in a done thread whose owner runs doesn't set it back to work (one to an owner that isn't running does, and starts it
-  // again, store/threads.ts postToThread `reopens`), so an owner whose wake for it failed is kept, or the steer would be
-  // lost with no fresh owner to read it; one closed here isn't running, so a person's word, a follow-up sent on to it or
-  // a coordinator's steer in its thread then sets its work back to working and starts it again. One at work, waiting on
-  // people or in review is never closed so.
+  // in a done thread whose owner runs doesn't set it back to work (one to an owner that isn't running does, where Tricot
+  // starts it again, store/threads.ts postToThread `reopens`, and so does one a session that ends never read,
+  // reopenUnreadSteers), so an owner whose wake for it failed is kept, or the steer would be lost with no fresh owner to
+  // read it; one closed here isn't running, so a person's word, a follow-up sent on to it or a coordinator's own steer in
+  // its thread then sets its work back to working and starts it again. One at work, waiting on people or in review is
+  // never closed so.
   { why: 'quiet', closes: (owner, now) => owner.thread?.status === 'done' && owner.asleep && owner.due === undefined && now - owner.at >= QUIET_CLOSE_MS },
 ];
 

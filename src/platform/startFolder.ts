@@ -9,6 +9,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { StartFolder } from '../core/firstRun';
+import { leavesFolder } from './paths';
 
 // A project's own files: any one of them in the folder makes it a project's.
 const PROJECT_FILES = ['package.json', 'deno.json', 'pyproject.toml', 'setup.py', 'requirements.txt', 'Cargo.toml', 'go.mod', 'Gemfile', 'composer.json', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'mix.exs', 'Package.swift'];
@@ -17,7 +18,7 @@ const PROJECT_FILES = ['package.json', 'deno.json', 'pyproject.toml', 'setup.py'
 export function shownFrom(folder: string, home: string): string {
   const relative = path.relative(path.resolve(home), path.resolve(folder));
   if (!relative) return '~';
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return path.resolve(folder);
+  if (leavesFolder(relative)) return path.resolve(folder);
   return `~/${relative.split(path.sep).join('/')}`;
 }
 

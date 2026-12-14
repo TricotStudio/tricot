@@ -12,7 +12,10 @@
 // Outside git, nothing tracks anything, so no hidden file is in, as code
 // blocks read files outside a repository (blocks/code/file.ts). Hidden means
 // below the project folder: the folder itself may be a hidden folder of the
-// home folder (~/.notes), which blocks/homeFolder.ts allows unless it holds secrets.
+// home folder (~/.notes), which blocks/homeFolder.ts allows a person to choose
+// unless it holds secrets. A file reached by a link in the folder is judged by
+// the path it leads to as well as the one it was asked for (server/projectFiles.ts),
+// so a link that isn't hidden shows nothing that is.
 
 // One file, from the project folder.
 export interface ProjectFile {

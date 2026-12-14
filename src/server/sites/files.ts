@@ -7,6 +7,8 @@
 
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { isTricotData } from '../../core/blocks/homeFolder';
+import { leavesFolder } from '../../platform/paths';
 
 const TEXT = (type: string) => `${type}; charset=utf-8`;
 
@@ -59,7 +61,7 @@ export type FoundFile =
 const hidden = (parts: string[]) => parts.some((part) => part.startsWith('.'));
 const inside = (root: string, file: string) => {
   const rel = path.relative(root, file);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || !leavesFolder(rel);
 };
 
 // The file a request's path (from the site's root, as sent: "/assets/a%20b.css") names in the folder.
@@ -92,6 +94,11 @@ export function findSiteFile(folder: string, urlPath: string): FoundFile {
     if (!statSync(real).isFile()) return { missing: true };
   } catch {
     return { missing: true };
+  }
+  // A Tricot data folder below the site's folder keeps its keys and boards: nothing in it is served.
+  for (let dir = path.dirname(real); inside(root, dir); dir = path.dirname(dir)) {
+    if (isTricotData(dir)) return { missing: true };
+    if (dir === root) break;
   }
   return { file: real, rel: path.relative(root, real).split(path.sep).join('/') };
 }

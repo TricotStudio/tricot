@@ -231,6 +231,21 @@ export function namedCards(link: object): EventCard[] {
   });
 }
 
+// Whether an event is about only cards of kinds no registered kind has: it names a card by an `<kind>Id` key of such a kind and
+// by none of a kind that is registered (one an earlier Tricot logged about a card this one has no kind for, a stored `taskId`).
+// It stays in the log and is about nothing here, so nothing tells it. An event that names a kept card as well (a pin on an
+// unkept card's canvas that links a kept one) is still about that one, and is told as it is. `itemId` and `commentId` are what
+// the core's own events are about, not a card's kind.
+export function namesUnkeptCard(event: object): boolean {
+  let unkept = false;
+  for (const [key, id] of Object.entries(event)) {
+    if (!key.endsWith('Id') || key === 'itemId' || key === 'commentId' || typeof id !== 'string' || id === '') continue;
+    if (boardCardKindNamed(key.slice(0, -'Id'.length))) return false;
+    unkept = true;
+  }
+  return unkept;
+}
+
 // The link that names a card, as it is stored: its kind's `<kind>Id` key and its id (`{ taskId: id }`).
 export const linkOf = ({ kind, id }: EventCard): Record<string, string> => ({ [`${kind}Id`]: id });
 

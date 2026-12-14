@@ -215,7 +215,7 @@ export interface BoardContextSlot {
 // The core lists the threads agents own under its five groups (`CORE_WORK_GROUPS`, by their ids: 'needs-you',
 // 'in-review', 'in-progress', 'to-do', 'done'); a part adds its own cards with `withWork`, in the core's groups or in
 // groups of its own (a part's tasks, with its backlog), and with none registered Work lists the threads alone.
-export type WorkGroupId = string;
+type WorkGroupId = string;
 
 export interface WorkGroup {
   id: WorkGroupId;

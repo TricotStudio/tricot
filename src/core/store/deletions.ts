@@ -7,7 +7,7 @@ import { type BoardRepository, refOf } from './repository';
 import { guardSync } from './sync';
 import { LIMITS, guardArchived } from './validate';
 import { blockLabel } from '../canvas';
-import { type Deletion, capital, deletionOf, keepItem, keepVersions, pruneDeletions, putBack, restoreRefusal, versionsBack } from '../deletions';
+import { type Deletion, capital, deletedOn, deletionOf, keepItem, keepVersions, pruneDeletions, putBack, restoreRefusal, versionsBack } from '../deletions';
 import { clip, listNames } from '../format';
 import { canvasName } from '../pins';
 import { findKind } from '../blocks/registry';
@@ -138,6 +138,9 @@ export class Deletions {
     const { board, deletion } = found;
     guardArchived(board);
     if (deletion.kind === 'thread') return { deletion: this.restoreThread(board, deletion, actor), notes: [] };
+    // What was on a card's canvas of a kind this Store keeps none of (a card an earlier Tricot had) has no canvas to go back to.
+    const card = deletedOn(deletion);
+    if (card && !this.repo.cardKinds().includes(card)) throw new BoardError(`Can't restore ${deletion.label}: it was on the canvas of a ${card}, which this Tricot doesn't keep.`);
     const located = this.repo.locate(Object.values(deletion.on).some(Boolean) ? deletion.on : { boardId: board.id });
     const { canvas } = located;
     const refusal = restoreRefusal(canvas, deletion, board.deleted!);

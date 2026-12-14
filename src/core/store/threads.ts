@@ -7,7 +7,7 @@ import type { LensInput, Located } from './inputs';
 import type { People } from './people';
 import type { Pins } from './pins';
 import type { BoardRepository } from './repository';
-import { guardArchived, LIMITS, limited, optional, randomId, required } from './validate';
+import { guardArchived, LIMITS, limited, limitedOrKept, optional, randomId, required } from './validate';
 import { boardCardKindNamed, boardCardKinds, cardOf, cardsOfKind } from '../cards';
 import { clip, listNames, orNames, samePerson } from '../format';
 import { agentsIn, boardAgents, boardPeople, peopleIn } from '../mentions';
@@ -167,11 +167,13 @@ export function speakingRefusal(thread: Pick<Thread, 'title' | 'owner' | 'status
 }
 
 // Why a thread's coordinator can't close its work or start its owner again (#29: core/talkKinds.ts close, restart), as
-// its work stands: done already, as a follow-up of done work goes on as new work; or, for a close, waiting for a person's
-// review, as done means landed. None when it can.
+// its work stands: done already, as done work goes on with a follow-up sent on or a steer that sets it back to work
+// (postToThread `reopens`); or, for a close, waiting for a person's review, as done means landed. None when it can.
 export function closingRefusal(thread: Pick<Thread, 'title' | 'status'>, said: 'close' | 'restart'): string | undefined {
   const where = `Thread "${clip(thread.title, 60)}"`;
-  if (thread.status === 'done') return said === 'close' ? `${where} is done already.` : `${where} is done: a follow-up of its work goes on with route_to_thread.`;
+  if (thread.status === 'done') {
+    return said === 'close' ? `${where} is done already.` : `${where} is done: its work goes on with a follow-up sent on with route_to_thread, or a steer (steer_thread) to an owner that isn't running, which Tricot starts again.`;
+  }
   if (said === 'close' && thread.status === 'in-review') return `${where} waits for a person's review, and done means landed: ask them in the thread to review it rather than close it.`;
   return undefined;
 }
@@ -187,6 +189,25 @@ export class Threads {
     private readonly pins: Pins,
     private readonly assets: Assets,
   ) {}
+
+  // Who is told when the work of a thread is set back to working (onReopened).
+  private readonly reopenListeners = new Set<(thread: Thread) => void>();
+
+  // Calls `listener` with a thread each time its work is set back to working, from waiting on people, waiting for review or
+  // done: by a person's word or verdict, a follow-up sent on, an owner saying so, or a steer that sets done work back
+  // (postToThread `reopens`). What waited for that work to end no longer does: the server takes back the wrap-up it armed
+  // for the end of a pairing then (server/pairing.ts). It must not throw. Returns what takes it off again.
+  onReopened(listener: (thread: Thread) => void): () => void {
+    this.reopenListeners.add(listener);
+    return () => this.reopenListeners.delete(listener);
+  }
+
+  // Sets a thread's work back to working, and tells those who asked (onReopened); nothing for work that is at work.
+  private setWorking(thread: Thread): void {
+    if (thread.status === 'working') return;
+    thread.status = 'working';
+    for (const listener of this.reopenListeners) listener(thread);
+  }
 
   // The pictures sent with a message (ThreadMessage.images), as it keeps them: each a picture an upload saved here
   // (POST /api/assets), once, in the order given, and no more than a message holds. None for none.
@@ -328,7 +349,7 @@ export class Threads {
   setThreadLens(threadId: string, lens: LensInput | null, actor: Actor): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
-    const chosen = this.lensOf(board, lens);
+    const chosen = this.lensOf(board, lens, thread.lens);
     if (sameLens(thread.lens, chosen)) return thread;
     if (chosen) thread.lens = chosen;
     else delete thread.lens;
@@ -341,12 +362,14 @@ export class Threads {
   // A lens as chosen: a preset by its name (its brief unless one is given),
   // or one's own, which needs a brief; and the agent it's routed to, one of
   // the board's. General with neither brief nor agent is no lens at all.
-  private lensOf(board: Board, input: LensInput | null | undefined): ThreadLens | undefined {
+  // `now`: the lens the thread has, whose brief stays as long as an earlier Tricot let it be when it is sent again beside a
+  // change of the agent.
+  private lensOf(board: Board, input: LensInput | null | undefined, now?: ThreadLens): ThreadLens | undefined {
     if (!input) return undefined;
     const name = limited(required(input.name, 'A lens name').replace(/\s+/g, ' '), LENS_NAME_LIMIT, 'A lens name');
     const preset = presetLens(name);
     const given = optional(input.brief)?.replace(/\s+/g, ' ');
-    const brief = given ? limited(given, LENS_BRIEF_LIMIT, 'A lens brief') : preset?.brief;
+    const brief = given ? limitedOrKept(given, LENS_BRIEF_LIMIT, 'A lens brief', now?.brief) : preset?.brief;
     if (!preset && !brief) throw new BoardError(`A lens of your own needs a brief: a sentence or two on how agents should answer through "${name}".`);
     let agent: string | undefined;
     if (optional(input.agent)) {
@@ -372,7 +395,7 @@ export class Threads {
     const preset = presetLens(name);
     const brief = optional(input.brief)?.replace(/\s+/g, ' ');
     if (!preset && !brief) throw new BoardError(`A lens of your own needs a brief: a sentence or two on how agents should answer through "${name}".`);
-    const lens: MessageLens = preset ? { name: preset.name } : { name, brief: limited(brief!, LENS_BRIEF_LIMIT, 'A lens brief') };
+    const lens: MessageLens = preset ? { name: preset.name } : { name, brief: limitedOrKept(brief!, LENS_BRIEF_LIMIT, 'A lens brief', threadLens?.brief) };
     const now = threadLens ?? { name: 'General' };
     return lens.name === now.name && lens.brief === (preset ? undefined : now.brief) ? undefined : lens;
   }
@@ -388,8 +411,9 @@ export class Threads {
   // `movedFrom`: a person's message a coordinator moved here, from the thread it was asked in.
   // `marked`: one agent's word to another (postMarked), which @-mentions that agent first, or a coordinator's hand-off
   // of a person's words to the owner (routeToThread), which reads as the plain message it was but for its mark.
-  // `reopens`: a coordinator's steer to done work whose owner isn't running (postMarked): it sets the work back to work
-  // with the steer, as a person's word does, and logs the change, unless the loop guard held it, which wakes no one.
+  // `reopens`: a coordinator's own steer to done work whose owner isn't running, where Tricot starts it (postMarked, which
+  // server/mcp/tools/roles.ts steerOwner asks for once it knows): it sets the work back to work with the steer, as a
+  // person's word does, and logs the change, unless the loop guard held it, which wakes no one.
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing, reopens, images }: PostedAs = {}): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
@@ -458,7 +482,7 @@ export class Threads {
     thread.messages.push(message);
     thread.updatedAt = now;
     const reopened = Boolean(reopens && talk && to && !held && thread.status === 'done');
-    if (reopened || (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done'))) thread.status = 'working';
+    if (reopened || (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done'))) this.setWorking(thread);
     // A tell or an ask no coordinator is there to hear is left in the thread, for no one. A hand-off is logged as the
     // plain reply it was.
     const said = talk && kind;
@@ -482,8 +506,9 @@ export class Threads {
   // no coordinator is on the board, is kept there, @-mentions no agent, whoever
   // its text names, and wakes no one: only the people its text names. A
   // hand-off is no talk between them, and only routeToThread sends one. A steer may set done work back to work
-  // (`reopens`, which the caller asks once it knows the owner isn't running: the store has no presence), as a person's
-  // follow-up sent on does, so its owner is started again to read it; a steer the guard holds never does.
+  // (`reopens`, which the caller asks once it knows the owner isn't running and Tricot starts it: the store has no
+  // presence), as a person's follow-up sent on does, so its owner is started again to read it; a steer the guard holds
+  // never does.
   postMarked(threadId: string, body: string, actor: Actor, marked: Marked, { reopens }: { reopens?: boolean } = {}): Thread {
     if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
     const { board, thread } = this.repo.getThread(threadId);
@@ -510,6 +535,19 @@ export class Threads {
       marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }), ...(summary && { summary }) },
       ...(reopens && { reopens: true as const }),
     });
+  }
+
+  // Done work set back to work for a coordinator's steer its owner never read, as its session ended before it did
+  // (server/sessions.ts reopenUnreadSteers): with the work done, nothing would start the owner to read it. Logged as the
+  // coordinator's change (`actor`), as a steer that reopens the work as it is kept is (postToThread `reopens`). Whether it
+  // did: not when the work has moved on since.
+  reopenForSteer(threadId: string, actor: Actor): boolean {
+    const { board, thread } = this.repo.getThread(threadId);
+    guardArchived(board);
+    if (thread.status !== 'done') return false;
+    this.setWorking(thread);
+    this.repo.record(board, actor, 'thread_status_changed', `set the work of thread "${clip(thread.title, 60)}" back to work with its steer to ${thread.owner}, whose session ended before it read it`, { item: thread.id });
+    return true;
   }
 
   // The owner an agent's plain reply in a thread speaks to when it is a steer in all but name, to be kept as one
@@ -605,7 +643,7 @@ export class Threads {
         return { from, to, started: false, moved: true };
       }
       // A follow-up sets its work back to work, as the person's own message would; one waiting for review stays there.
-      if (to.status && to.status !== 'working' && to.status !== 'in-review') to.status = 'working';
+      if (to.status && to.status !== 'working' && to.status !== 'in-review') this.setWorking(to);
       const said = handOff(to.owner);
       this.postToThread(to.id, asked, actor, [], undefined, { ...(said && { marked: { said } }), images });
     } else {
@@ -632,7 +670,8 @@ export class Threads {
     if (inConversation(thread)) throw new BoardError(quickQuestionWords(thread));
     if (optional(summary)) this.postToThread(thread.id, summary!, actor);
     if (thread.status === status) return thread;
-    thread.status = status;
+    if (status === 'working') this.setWorking(thread);
+    else thread.status = status;
     this.repo.record(board, actor, 'thread_status_changed', `marked the work of thread "${clip(thread.title, 60)}" ${STATUS_WORDS[status]}`, { item: thread.id });
     return thread;
   }
@@ -702,7 +741,7 @@ export class Threads {
     const said = optional(note);
     if (verdict === 'changes' && !said) throw new BoardError('Say what needs changing in note, so its owner knows.');
     this.postToThread(thread.id, verdictMessage(verdict, said), actor);
-    thread.status = 'working';
+    this.setWorking(thread);
     const what = verdict === 'approve' ? `approved the work of thread "${clip(thread.title, 60)}", to commit it` : `sent the work of thread "${clip(thread.title, 60)}" back, as it needs changes`;
     this.repo.record(board, actor, 'thread_status_changed', what, { item: thread.id });
     return thread;

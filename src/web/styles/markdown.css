@@ -194,6 +194,9 @@
   white-space: nowrap;
 }
 
+/* The button under a text too long to render whole (markdown.tsx): the rest is drawn when it is pressed. */
+.md .md-rest { margin-top: 0.75em; }
+
 .empty {
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);

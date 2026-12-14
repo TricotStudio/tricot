@@ -1,7 +1,8 @@
 // Home's first run ("Just ask"): until a person has a project, Home asks
 // "What are you working on?" and one sentence starts everything. Sending it
 // makes the project, titled with a few words drawn from the sentence and with
-// the whole sentence as its goal, and starts a thread on its decisions (the
+// the start of it as its goal (all of it, when it fits a goal), and starts a
+// thread on its decisions, whose first message is the sentence whole (the
 // Overview's table, core/pages.ts) asking the agent what it needs decided, so
 // its first question card lands beside the conversation (web/firstRun.tsx). Words and rules only: the
 // browser imports this, and the tests read it.
@@ -9,6 +10,8 @@
 import { defaultAgent, findAgent } from './agents/registry';
 import type { PresenceState } from './delivery';
 import { opensOn } from './doors';
+import { sliceTo } from './format';
+import { LIMITS } from './schemas/limits';
 import type { ThreadDoor } from './types';
 
 // ---- when it shows ------------------------------------------------------------------
@@ -24,6 +27,7 @@ export function firstRunShows(boards: { archived: boolean }[], sending: boolean)
 
 const TITLE_WORDS = 7;
 const TITLE_CHARS = 50;
+const TITLE_READS = 1_000; // characters of the sentence the title is drawn from
 // Where the title's clause ends: a sentence's end, a colon or a semicolon
 // before a space (not an address's), a dash or an opening bracket. Commas
 // are lists ("a pricing page, retry logic"), so they only cut a clause that
@@ -41,7 +45,8 @@ const EDGE_PUNCTUATION = /^[\s"'“”‘’`*_]+|[\s"'“”‘’`*_,.;:!?…-
 // characters, and never ending on "for" or "the". "A pricing page for the Pro
 // plan: which tiers we show…" is "Pricing page for the Pro plan".
 export function shortTitle(sentence: string): string {
-  const line = sentence.trim().split(/\r?\n/).find((l) => l.trim()) ?? '';
+  // Only its start matters, so a long paste is not read through (nor a long run of punctuation matched over and over).
+  const line = sentence.trim().slice(0, TITLE_READS).split(/\r?\n/).find((l) => l.trim()) ?? '';
   const flat = line.replace(/\s+/g, ' ').trim();
   let clause = flat.split(CLAUSE_END)[0].replace(EDGE_PUNCTUATION, '');
   clause = clause.replace(LEAD_IN, '').replace(ARTICLE, '');
@@ -61,6 +66,27 @@ export function shortTitle(sentence: string): string {
   // once trimmed ("???"): the start of the line as it was written.
   if (!title) return (flat.replace(EDGE_PUNCTUATION, '') || flat).slice(0, TITLE_CHARS).trim();
   return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+// ---- the project's goal ------------------------------------------------------------
+
+// The sentence as the project's goal: all of it when it fits a goal (LIMITS.goal), else its start, cut at the end of a
+// sentence when one falls in its second half, else at a word (with an ellipsis after it), and never in the middle of
+// a character that takes two code units (an emoji). The person's words are not cut where they are sent: the thread's
+// first message holds the sentence whole, and only the goal that names it is short.
+export function firstGoal(sentence: string, max: number = LIMITS.goal): string {
+  const text = sentence.trim();
+  if (text.length <= max) return text;
+  const room = max - 1; // the ellipsis
+  const half = Math.floor(room / 2);
+  const reach = sliceTo(text, room).length;
+  for (let at = reach - 1; at >= half; at--) {
+    if (/[.!?…]/.test(text[at]) && /\s/.test(text[at + 1] ?? '')) return text.slice(0, at + 1);
+  }
+  for (let at = reach; at >= half; at--) {
+    if (/\s/.test(text[at])) return `${text.slice(0, at).trimEnd()}…`;
+  }
+  return `${text.slice(0, reach)}…`;
 }
 
 // ---- where Tricot was started ------------------------------------------------------
@@ -144,7 +170,7 @@ export function firstRunSender<B extends { id: string }, T>(steps: FirstRunSteps
       let board = made;
       if (!board) {
         try {
-          board = made = await steps.createBoard(shortTitle(text), text);
+          board = made = await steps.createBoard(shortTitle(text), firstGoal(text));
         } catch (error) {
           throw new FirstRunError(`The project wasn't made. ${messageOf(error)}`);
         }

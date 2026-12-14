@@ -18,6 +18,7 @@ import { AnswerHosts } from '../src/server/answerHosts';
 import { createUpdateRouter } from '../src/server/updateRoutes';
 import {
   checkOff,
+  fetchLatest,
   releaseFileFor,
   releaseFrom,
   releaseFromGitHub,
@@ -25,6 +26,7 @@ import {
   releasesUrl,
   Updates,
 } from '../src/install/updates';
+import { downloadReleaseFile, NeedsOtherNode, releaseNeedsNode } from '../src/install/releaseFile';
 import { fakeReleases, githubRelease, integrity, registrySays, sha256, tricotTarball, type FakeReleases } from './updateFixtures';
 import { removeScratch } from './platform';
 
@@ -102,6 +104,68 @@ describe('Asking GitHub, then npm', () => {
     const checked = releaseFromGitHub(githubRelease('0.2.0'));
     assert.deepEqual(await releaseFileFor(checked, stand(404, new TypeError('never asked')).fetch), { version: '0.2.0', url: fileUrl('0.2.0'), sha256: sha256(tgz) });
     assert.equal(await releaseFileFor({ release: { version: '0.2.0' }, source: 'npm' }), undefined);
+  });
+
+  it("reads the Node.js a release runs on from npm's manifest, asking npm for it when GitHub names a newer release, and leaves it unknown when npm can't say", async () => {
+    const range = '>=99.0.0';
+    const npm = { name: 'tricot', version: '0.2.0', engines: { node: range } };
+    const github = githubRelease('0.2.0');
+    // From npm: its answer has it.
+    const fromNpm = stand(404, npm);
+    assert.equal((await fetchLatest({}, fromNpm.fetch)).node, range);
+    // From GitHub, whose answer has none: npm's manifest of that version, once the release is newer than the one running.
+    const asked = stand(github, npm);
+    const found = await fetchLatest({ releases: RELEASES }, asked.fetch, 5000, '0.1.0');
+    assert.deepEqual([found.source, found.node], ['github', range]);
+    assert.deepEqual(asked.asked.map((one) => one.url), [RELEASES, 'https://registry.npmjs.org/tricot/0.2.0']);
+    // Not for a release that is no newer, nor without knowing which is running.
+    for (const current of ['0.2.0', '0.3.0', undefined]) {
+      const quiet = stand(github, new TypeError('never asked'));
+      assert.equal((await fetchLatest({ releases: RELEASES }, quiet.fetch, 5000, current)).node, undefined, String(current));
+      assert.deepEqual(quiet.asked.map((one) => one.url), [RELEASES], String(current));
+    }
+    // A stand-in for npm's latest is asked at the version's address; npm out of reach, or naming another version, or no range, is unknown and not a failure.
+    const other = stand(github, npm);
+    await fetchLatest({ releases: RELEASES, registry: 'https://registry.example/tricot/latest' }, other.fetch, 5000, '0.1.0');
+    assert.equal(other.asked[1].url, 'https://registry.example/tricot/0.2.0');
+    for (const answer of [new TypeError('fetch failed'), 503, { name: 'tricot', version: '0.9.9', engines: { node: range } }, { name: 'tricot', version: '0.2.0' }, { name: 'tricot', version: '0.2.0', engines: { node: 'x'.repeat(500) } }]) {
+      const none = await fetchLatest({ releases: RELEASES }, stand(github, answer).fetch, 5000, '0.1.0');
+      assert.deepEqual([none.release.version, none.node], ['0.2.0', undefined], String(JSON.stringify(answer)));
+    }
+  });
+
+  it('says which Node.js to install when a release asks for another, and nothing when it will run, or says nothing, or says it in a way this does not read', () => {
+    assert.equal(
+      releaseNeedsNode('0.2.0', '^20.1.0 || >=22.2.0', '10.0.0'),
+      'Tricot 0.2.0 needs Node.js 20.1.0 or a later 20.x, or 22.2.0 or newer, and this Tricot runs on Node.js 10.0.0. Install one of those (https://nodejs.org, or your version manager), then run tricot update again.',
+    );
+    assert.match(releaseNeedsNode('0.2.0', '^20.1.0 || >=22.2.0', '20.0.9') ?? '', /and this Tricot runs on Node\.js 20\.0\.9\./, 'a line below its floor');
+    assert.match(releaseNeedsNode('0.2.0', '>=20.1.0', '21.0.0-rc.1') ?? '', /runs on Node\.js 21\.0\.0-rc\.1\. Install that /, 'a pre-release is in no range, as npm reads it, and one choice is "that"');
+    for (const [range, running] of [['^20.1.0 || >=22.2.0', '20.1.0'], ['^20.1.0 || >=22.2.0', '24.0.0'], [undefined, '10.0.0'], ['', '10.0.0'], [42, '10.0.0'], ['lts/*', '10.0.0'], ['20.0.0 - 22.0.0', '10.0.0'], ['x'.repeat(500), '10.0.0']] as const) {
+      assert.equal(releaseNeedsNode('0.2.0', range, running), undefined, `${range} on ${running}`);
+    }
+    assert.equal(releaseNeedsNode('0.2.0', '>=1.0.0'), undefined, 'this very Node.js, by default');
+  });
+
+  it("refuses a release's file whose package asks for another Node.js before anything is installed, unless it is the version put back", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'tricot-release-node-'));
+    try {
+      const get = (tgz: Buffer) => (async () => new Response(new Uint8Array(tgz))) as unknown as typeof fetch;
+      const file = (tgz: Buffer) => ({ version: '0.2.0', url: fileUrl('0.2.0'), sha256: sha256(tgz) });
+      const wants = tricotTarball('0.2.0', 'tricot', '^20.1.0 || >=22.2.0');
+      await assert.rejects(downloadReleaseFile(file(wants), dataDir, { fetch: get(wants), node: '10.0.0' }), (error: unknown) => {
+        assert.ok(error instanceof NeedsOtherNode);
+        assert.match(error.message, /^Tricot 0\.2\.0 needs Node\.js 20\.1\.0 or a later 20\.x, or 22\.2\.0 or newer, and this Tricot runs on Node\.js 10\.0\.0\. Install one of those/);
+        return true;
+      });
+      assert.equal(existsSync(path.join(dataDir, 'update-download')), false, 'nothing is left behind');
+      assert.ok(await downloadReleaseFile(file(wants), dataDir, { fetch: get(wants), node: '22.2.0' }), 'a Node.js in the range');
+      assert.ok(await downloadReleaseFile(file(wants), dataDir, { fetch: get(wants), node: '10.0.0', checkNode: false }), 'the one put back ran here already');
+      const says = tricotTarball('0.2.0');
+      assert.ok(await downloadReleaseFile(file(says), dataDir, { fetch: get(says), node: '10.0.0' }), 'a package that names no Node.js');
+    } finally {
+      removeScratch(dataDir);
+    }
   });
 
   it('takes TRICOT_RELEASES_URL from the environment only, and only an https address, http on this computer, or data:', () => {
@@ -186,6 +250,34 @@ describe('GET and POST /api/update', () => {
     }
     assert.equal((await post(42)).status, 400);
     assert.equal(existsSync(path.join(dataDir, 'update.log')), false, 'no updater ran');
+  });
+
+  it('installs nothing, and says which Node.js to install, for a release that asks for another than this Tricot runs on', async () => {
+    const asks = (version: string, node: string) => (async () => new Response(JSON.stringify({ name: 'tricot', version, engines: { node } }))) as unknown as typeof fetch;
+    const state = async () => (await (await fetch(`${base}/api/update`)).json()) as UpdateState;
+    const said = path.join(dataDir, 'plan.json');
+    const updater = { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(said)}, process.argv[1])`] };
+
+    // Node.js 10.0.0 stands in for the one running: the release wants 20.1.0 or a later 20.x, or 22.2.0 or newer.
+    await listen(updatesFor({ node: '10.0.0', updater, fetch: asks('0.2.0', '^20.1.0 || >=22.2.0') }));
+    const refused = await post('0.2.0');
+    assert.equal(refused.status, 409);
+    const { error } = (await refused.json()) as { error: string };
+    assert.match(error, /^Tricot 0\.2\.0 needs Node\.js 20\.1\.0 or a later 20\.x, or 22\.2\.0 or newer, and this Tricot runs on Node\.js 10\.0\.0\. Install one of those/);
+    assert.equal(existsSync(path.join(dataDir, 'update.log')), false, 'no updater was asked to install it');
+    assert.equal(existsSync(said), false, 'nor started');
+    // What the page is shown says it too, beside the release it offers.
+    const shown = await state();
+    assert.equal(shown.needsNode, error);
+    assert.equal(shown.available?.version, '0.2.0');
+    server.close();
+
+    // A Node.js in the range is not told anything, and the update goes ahead.
+    await listen(updatesFor({ node: '22.2.0', updater, fetch: asks('0.2.0', '^20.1.0 || >=22.2.0') }));
+    const ok = await post('0.2.0');
+    assert.equal(ok.status, 202, JSON.stringify(await ok.clone().json()));
+    assert.equal(((await ok.json()) as UpdateState).needsNode, undefined);
+    await until(async () => (existsSync(said) ? true : undefined));
   });
 
   it("hands a Canvas server's update over to start again as Canvas, and a server with parts as that edition", async () => {
@@ -286,6 +378,22 @@ describe('POST /api/update/check', () => {
     server = undefined;
     await github.close();
     removeScratch(dataDir);
+  });
+
+  it("shows which Node.js to install with a release GitHub named, from npm's manifest of that version", async () => {
+    github.set({ latest: githubRelease('0.2.0', { base: github.base }) });
+    const manifest = (node?: string) => registrySays({ name: 'tricot', version: '0.2.0', ...(node && { engines: { node } }) });
+    // Node.js 10.0.0 stands in for the one running.
+    await listen(updatesFor({ node: '10.0.0', url: manifest('>=20.1.0') }));
+    const refused = await press();
+    assert.equal(refused.status, 200);
+    assert.deepEqual('newer' in refused.body.checked && refused.body.checked.newer.version, '0.2.0');
+    assert.equal(refused.body.needsNode, 'Tricot 0.2.0 needs Node.js 20.1.0 or newer, and this Tricot runs on Node.js 10.0.0. Install that (https://nodejs.org, or your version manager), then run tricot update again.');
+    // A release that names no Node.js, or one this runs on, says nothing.
+    for (const url of [manifest(), manifest('>=1.0.0')]) {
+      await listen(updatesFor({ node: '10.0.0', url }));
+      assert.equal((await press()).body.needsNode, undefined, url);
+    }
   });
 
   it("refuses another site's page, and a plain program; takes a person in the page, or at a Tricot terminal", async () => {

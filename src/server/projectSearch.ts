@@ -27,6 +27,7 @@ import {
   type SearchFile,
   type SearchLine,
 } from '../core/projectSearch';
+import { leavesFolder } from '../platform/paths';
 import { listProjectFiles, projectFolder } from './projectFiles';
 
 const AT_ONCE = 32; // files read together
@@ -76,7 +77,7 @@ async function searchFile(root: string, listed: ProjectFile, pattern: RegExp, ro
   try {
     const real = await realpath(path.join(root, ...listed.path.split('/')));
     const inside = path.relative(root, real);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return { gone: true }; // leads outside the folder
+    if (!inside || leavesFolder(inside)) return { gone: true }; // leads outside the folder
     if (keptOut(inside.split(path.sep).join('/'), true)) return { gone: true }; // a folder swapped for a link since it was listed can lead into .git, or to a key file
     const handle = await open(real, 'r');
     try {

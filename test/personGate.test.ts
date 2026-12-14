@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Express, Request } from 'express';
 import { keepOutDataFolder, outsideSecrets } from '../src/core/blocks/homeFolder';
+import { findSiteFile } from '../src/server/sites/files';
 import { lineMatches, searchPattern, type ProjectSearch } from '../src/core/projectSearch';
 import { SEAT_GONE, SEAT_NEEDED } from '../src/core/seats';
 import type { Store } from '../src/core/store';
@@ -325,7 +327,7 @@ describe('The person gate, in two tiers', () => {
     }
   });
 
-  it("lets a board's project folder be a hidden folder of home that holds no secrets, and keeps secrets and Tricot's own data out of every path a block names", async () => {
+  it("lets a person choose a hidden folder of home that holds no secrets as a board's project folder, never an agent, and keeps secrets and Tricot's own data out of every path", async () => {
     // A home of this test's own, with folders that hold secrets and ones that don't.
     const home = mkdtempSync(path.join(os.tmpdir(), 'tricot-hidden-'));
     const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -344,11 +346,23 @@ describe('The person gate, in two tiers', () => {
       make('.config/gh/hosts.yml', 'token\n');
       make('.tricot-dev/notes.md', 'a data folder, running or not\n');
       make('.dotfiles/rc', 'x\n');
+      make('..dots/notes.md', 'two dots, then a name: inside home\n');
+      make('proj/readme.md', 'x\n');
       make('hold/data/tricot.db', 'boards\n'); // a data folder inside a folder
       make('hold/readme.md', 'x\n');
       make('hold2/.data/tricot.db', 'boards\n'); // and one inside a hidden folder of it
       make('hold2/readme.md', 'x\n');
       make('tricot-data/server.lock', 'secret\n'); // a data folder that is not hidden
+      make('other-tricot/tricot.db', 'boards\n'); // another Tricot's, which this process doesn't run, named for nothing
+      make('other-tricot/notes.md', 'x\n');
+      make('other-tricot/assets/a.txt', 'x\n');
+      make('work/app/index.ts', 'a needle\n');
+      make('work/old-data/tricot.db', 'needle boards\n'); // a data folder below a folder that is chosen: left out of its Files
+      make('work/old-data/seats.json', 'needle seats\n');
+      for (const name of ['.pixi', '.pip', '.pipx', '.omp2', '.agentsmith']) make(`${name}/a.md`, 'x\n'); // not named for an agent's folder
+      // Folders that hold sign-ins: those of tools, each agent's, one an agent's own variable moved, and the rest of a group by its start.
+      const signins = ['.kaggle', '.pulumi', '.supabase', '.fly', '.subversion', '.composer', '.cache', '.bundle', '.mcp-auth', '.android', '.agents', '.claude', '.claude-work', '.codex.bak', '.claude_2', '.pi', '.pi-work', '.omp', '.qwen'];
+      for (const name of signins) make(`${name}/token.json`, 'a sign-in\n');
       if (!WINDOWS) {
         mkdirSync(path.join(home, 'code'));
         symlinkSync(path.join(home, '.ssh'), path.join(home, 'code', 'keys'), 'dir'); // a link to a folder of keys
@@ -359,7 +373,8 @@ describe('The person gate, in two tiers', () => {
       // A hidden folder that holds no secrets is a project folder, and its Files read and save its files.
       const board = folderOf('~/.hippo');
       assert.equal(board.folder, '~/.hippo');
-      const files = async (route: string, headers = page('GET')) => fetch(`${base}/api/boards/${board.id}/files${route}`, { headers });
+      const filesOf = async (id: string, route: string, headers = page('GET')) => fetch(`${base}/api/boards/${id}/files${route}`, { headers });
+      const files = (route: string) => filesOf(board.id, route);
       const listed = (await (await files('')).json()) as { folder: string; files: { path: string }[] };
       assert.equal(listed.folder, '~/.hippo');
       assert.deepEqual(listed.files.map((file) => file.path), ['notes.md', 'src/a.ts'], 'what is hidden inside it stays out');
@@ -371,45 +386,76 @@ describe('The person gate, in two tiers', () => {
       assert.equal(saved.status, 200);
       assert.equal(readFileSync(path.join(home, '.hippo', 'notes.md'), 'utf8'), 'saved\n');
       assert.equal(folderOf('~/.dotfiles').folder, '~/.dotfiles');
+      // A name that only starts with two dots is inside the home folder, as a folder and as a file in it.
+      const dots = folderOf('~/..dots');
+      assert.deepEqual(((await (await filesOf(dots.id, '')).json()) as { files: { path: string }[] }).files.map((file) => file.path), ['notes.md']);
+      assert.equal((await filesOf(dots.id, '/read?path=notes.md')).status, 200);
 
       // Not the ones that hold keys, sign-ins and settings, or Tricot's own data, by any link to them.
       refused('~/.ssh', /can't be in ~\/\.ssh/);
       refused('~/.config/gh', /can't be in ~\/\.config/);
       refused('~/.tricot-dev', /can't be in ~\/\.tricot-dev/);
+      for (const name of signins) refused(`~/${name}`, new RegExp(`can't be in ~/${name.replaceAll('.', '\\.')}:`));
       if (!WINDOWS) refused('~/code/keys', /can't be in ~\/\.ssh/);
       assert.throws(() => outsideSecrets({ path: '', real: '', parts: ['.git', 'x'] }, 'A folder'), /\.git/);
       if (process.platform === 'darwin' || WINDOWS) assert.throws(() => outsideSecrets({ path: '', real: '', parts: ['.SSH'] }, 'A folder'), /can't be in ~\/\.SSH/, 'in any case where the system matches it');
+
+      // A Tricot data folder is known by what it holds (its database or its lock), whatever it is called and whether or not
+      // this process runs it: not a project's folder, nor one it is in.
+      refused('~/other-tricot', /Tricot's own data folder \(~\/other-tricot\)/);
+      refused('~/other-tricot/assets', /Tricot's own data folder \(~\/other-tricot\)/);
+      // A folder with one below it is chosen all the same, and its Files leave it out; the one that is one, or in one, is not.
+      for (const name of ['.pixi', '.pip', '.pipx', '.omp2', '.agentsmith']) assert.equal(folderOf(`~/${name}`).folder, `~/${name}`, name);
+      const work = folderOf('~/work');
+      assert.deepEqual(((await (await filesOf(work.id, '')).json()) as { files: { path: string }[] }).files.map((file) => file.path), ['app/index.ts']);
+      assert.deepEqual(((await (await filesOf(work.id, '/search?q=needle')).json()) as ProjectSearch).files.map((file) => file.path), ['app/index.ts']);
+      assert.equal((await filesOf(work.id, '/read?path=old-data%2Fseats.json')).status, 400, 'and its files are not read');
+      const site = findSiteFile(path.join(home, 'work'), '/old-data/seats.json');
+      assert.deepEqual(site, { missing: true }, 'nor served by a website there');
+      assert.ok('file' in findSiteFile(path.join(home, 'work'), '/app/index.ts'));
 
       // A running server's data folder, wherever it is, is in no path: nor a folder that would list it.
       undo.push(keepOutDataFolder(path.join(home, 'tricot-data')), keepOutDataFolder(path.join(home, 'hold', 'data')), keepOutDataFolder(path.join(home, 'hold2', '.data')));
       refused('~/tricot-data', /Tricot's own data folder \(~\/tricot-data\)/);
       refused('~/hold/data', /Tricot's own data folder \(~\/hold\/data\)/);
       refused('~/hold', /can't hold Tricot's own data folder \(~\/hold\/data\)/);
-      assert.equal(folderOf('~/hold2').folder, '~/hold2', 'a hidden folder between them keeps it out of the list');
+      refused('~/hold2', /can't hold Tricot's own data folder \(~\/hold2\/\.data\)/); // a hidden folder between them doesn't keep it out: git lists a hidden file it tracks
       assert.equal((await files('')).status, 200, 'a folder that holds none of them lists as before');
       const hold = folderOf('~/.dotfiles');
       undo.push(keepOutDataFolder(path.join(home, '.dotfiles')));
       assert.equal((await fetch(`${base}/api/boards/${hold.id}/files`, { headers: page('GET') })).status, 400, 'a folder that is a data folder now lists nothing');
 
-      // An agent sets it the same way, through MCP, and the blocks it adds are as strict as they were.
+      // A person's request over REST takes the same folders, and refuses the others.
+      const change = (folder: string) => call('POST', `/api/boards/${ids.boardId}`, page('POST'), { actor: 'Sam', folder });
+      assert.equal((await change('~/.hippo')).status, 200);
+      assert.equal((await change('~/.kaggle')).status, 400);
+      assert.equal((await call('POST', '/api/boards', page('POST'), { actor: 'Sam', title: 'Hidden', folder: '~/.hippo' })).status, 201);
+      assert.equal((await call('POST', '/api/boards', page('POST'), { actor: 'Sam', title: 'Keys', folder: '~/.pulumi' })).status, 400);
+
+      // An agent sets it through MCP, but no hidden folder of home, whatever it holds: only a person chooses one. And the blocks it adds are as strict as they were.
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?agent=Claude`)));
       const asked = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
       const set = (folder: string) => asked('set_project_folder', { board_id: ids.boardId, folder });
-      assert.notEqual((await set('~/.hippo')).isError, true);
-      for (const hidden of ['~/.ssh', '~/.config', '~/hold', '~/tricot-data']) assert.equal((await set(hidden)).isError, true, hidden);
-      assert.match((await set('~/.ssh')).content[0].text, /can't be in ~\/\.ssh/);
+      assert.notEqual((await set('~/proj')).isError, true);
+      for (const hidden of ['~/.hippo', '~/.dotfiles', '~/..dots', '~/.kaggle', '~/.claude-work', '~/.ssh', '~/.config', '~/hold', '~/tricot-data', '~/other-tricot']) assert.equal((await set(hidden)).isError, true, hidden);
+      assert.match((await set('~/.hippo')).content[0].text, /hidden folder of your home folder \(~\/\.hippo\).* A person can choose a hidden folder that holds no keys or sign-ins as the project folder, in the Files view\./);
+      assert.match((await set('~/.ssh')).content[0].text, /hidden folder of your home folder \(~\/\.ssh\)/);
+      assert.equal((await asked('create_board', { title: 'Agent hidden', folder: '~/.hippo' })).isError, true);
+      assert.notEqual((await asked('create_board', { title: 'Agent plain', folder: '~/proj' })).isError, true);
       // A block's folder or file is refused in a hidden folder at all, and in Tricot's own data folder: only Files reads a file of a hidden project folder.
       const block = (args: Record<string, unknown>) => asked('add_block', { page_id: ids.pageId, ...args });
       assert.equal((await block({ type: 'code', file: '~/code/missing.ts' })).isError, true);
       const added = [
         { type: 'code', file: '~/.hippo/notes.md' },
         { type: 'code', file: '~/tricot-data/server.lock' },
+        { type: 'code', file: '~/other-tricot/notes.md' },
         { type: 'site', folder: '~/.hippo' },
         { type: 'site', folder: '~/tricot-data' },
         { type: 'diff', repo: '~/.hippo' },
         { type: 'diff', repo: '~/hold' },
         { type: 'diff', repo: '~/hold2' }, // a diff shows hidden files too
         { type: 'site', folder: '~/hold' },
+        { type: 'diff', repo: '~/other-tricot' },
         { type: 'diff', repo: '~/tricot-data' },
       ];
       for (const args of added) {
@@ -420,6 +466,50 @@ describe('The person gate, in two tiers', () => {
     } finally {
       await client.close();
       for (const stop of undo) stop();
+      for (const [key, value] of Object.entries(was)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      removeScratch(home);
+    }
+  });
+
+  it("reads and saves, in a git project, only the files its list shows, however a link in it leads there", { skip: WINDOWS && 'a link needs a privilege there' }, async () => {
+    // A link that isn't hidden leads to a file that is (envlink -> .env, a key's name in rc.txt -> .npmrc) or into a hidden folder
+    // (pub -> .priv): git tracks the link, and the path typed is none of those, so Files judges the path the link leads to as well.
+    const home = mkdtempSync(path.join(os.tmpdir(), 'tricot-links-'));
+    const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    Object.assign(process.env, { HOME: home, USERPROFILE: home });
+    const project = path.join(home, 'app');
+    const git = (...args: string[]) =>
+      spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], {
+        cwd: project,
+        encoding: 'utf8',
+        env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+      });
+    try {
+      const put = (file: string, text: string) => {
+        mkdirSync(path.dirname(path.join(project, ...file.split('/'))), { recursive: true });
+        writeFileSync(path.join(project, ...file.split('/')), text);
+      };
+      put('src/a.ts', 'export const a = 1;\n');
+      put('.github/ci.yml', 'name: ci\n'); // hidden, and tracked: in
+      put('.env', 'SECRET=1\n');
+      put('.npmrc', '//registry:_authToken=x\n');
+      put('.priv/tok.txt', 'a token\n');
+      if (git('init').status !== 0) return; // no git here: nothing to read through
+      for (const [link, to] of [['envlink', '.env'], ['rc.txt', '.npmrc'], ['pub', '.priv'], ['ci', '.github/ci.yml']]) symlinkSync(to, path.join(project, link));
+      assert.equal(git('add', 'src', '.github', 'envlink', 'rc.txt', 'pub', 'ci').status, 0);
+      assert.equal(git('commit', '-m', 'start').status, 0);
+      const board = store.createBoard({ title: 'Linked', folder: '~/app' }, sam);
+      const files = (route: string) => fetch(`${base}/api/boards/${board.id}/files${route}`, { headers: page('GET') });
+      assert.deepEqual(((await (await files('')).json()) as { files: { path: string }[] }).files.map((file) => file.path), ['.github/ci.yml', 'src/a.ts'], 'what git tracks, and not the links');
+      for (const file of ['src/a.ts', '.github/ci.yml', 'ci']) assert.equal((await files(`/read?path=${encodeURIComponent(file)}`)).status, 200, file);
+      for (const file of ['envlink', 'rc.txt', 'pub/tok.txt', '.env', '.npmrc', '.priv/tok.txt']) assert.equal((await files(`/read?path=${encodeURIComponent(file)}`)).status, 400, file);
+      const saved = await call('POST', `/api/boards/${board.id}/files/write`, 'seat', { actor: 'Sam', path: 'envlink', text: 'SECRET=2\n', base: 'x' });
+      assert.equal(saved.status, 400, 'nor saved over');
+      assert.equal(readFileSync(path.join(project, '.env'), 'utf8'), 'SECRET=1\n');
+    } finally {
       for (const [key, value] of Object.entries(was)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;

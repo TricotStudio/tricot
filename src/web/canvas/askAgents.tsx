@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
+import { askedKind } from '../../core/askedCards';
 import { listNames } from '../../core/format';
 import { isActive, requestGroup, requestTitle } from '../../core/requests';
 import type { Board, ContextRequest, Thread } from '../../core/types';
@@ -67,9 +68,13 @@ export function RequestChip(props: {
   const group = requestGroup(board, request);
   const title = props.title ?? <span className="request-title">{group?.title ?? requestTitle(request.text, request.mentions)}</span>;
   const agent = request.takenBy;
+  // One an earlier Tricot saved for a kind of card this page has none of can't be answered here: it says so, beside Cancel.
+  const unanswerable = Boolean(request.kind && !askedKind(request.kind));
   const status =
     request.status === 'open'
-      ? `waiting for ${request.mentions?.length ? listNames(request.mentions) : 'an agent'}`
+      ? unanswerable
+        ? 'no agent can take it'
+        : `waiting for ${request.mentions?.length ? listNames(request.mentions) : 'an agent'}`
       : request.status === 'working'
         ? `${agent!.name} is working on it`
         : request.status === 'done'
@@ -79,6 +84,7 @@ export function RequestChip(props: {
     `${request.by.name} asked ${timeAgo(request.at)}: “${request.text}”`,
     request.status === 'done' && `${agent!.name} finished it ${timeAgo(request.doneAt!)}${request.note ? `: “${request.note}”` : ''}`,
     request.status === 'cancelled' && `Cancelled ${timeAgo(request.doneAt!)}`,
+    request.status === 'open' && unanswerable && `It asks for ${request.kind}, which this Tricot has none of, so no agent here can answer it.`,
   ]
     .filter(Boolean)
     .join('\n');
