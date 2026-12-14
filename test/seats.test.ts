@@ -171,6 +171,86 @@ describe('Letting a browser or terminal in', () => {
     assert.equal((await stateOf(second.id)).state, 'waiting');
   });
 
+  // A board's stream as one reader listens to it: the events it sends, in order, with what each carried, until stopped.
+  const listen = (headers: Record<string, string>) => {
+    const route = `/api/boards/${boardId}/stream`;
+    const events: { event: string; data: unknown; text: string }[] = [];
+    const abort = new AbortController();
+    void (async () => {
+      const res = await fetch(`${base}${route}`, { headers: { Accept: 'text/event-stream', ...headers }, signal: abort.signal });
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true });
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = /^event: (.*)$/m.exec(frame)?.[1];
+          const text = /^data: (.*)$/m.exec(frame)?.[1];
+          if (event && text !== undefined) events.push({ event, data: JSON.parse(text), text });
+        }
+      }
+    })().catch(() => {});
+    return {
+      route,
+      events,
+      of: (event: string) => events.filter((e) => e.event === event),
+      stop: () => abort.abort(),
+    };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+  it('tells each reader of a board its admissions as it may read them: a seat in full, a terminal that is not a seat the first browser in full and the rest sealed, a page none', async () => {
+    const route = `/api/boards/${boardId}/stream`;
+    const terminal = { [HOST_KEY_HEADER]: terminalKey() };
+    const unseated = listen(terminal);
+    const nobody = listen(page());
+    await settle();
+    // No browser is in yet: the first one's admission is the terminal's to answer, so it is told in full, and nothing is beyond it.
+    const firstKey = new SeatKey();
+    const first = await ask(firstKey);
+    await settle();
+    assert.deepEqual(unseated.of('admissions').map((e) => (e.data as AdmissionView[]).map((a) => [a.code, a.first])), [[], [[first.code, true]]]);
+    assert.deepEqual(unseated.of('admissions-sealed').map((e) => e.data), [[]]);
+    // The terminal lets it in, as the first: a browser that asks next is beyond it.
+    assert.equal((await send('POST', `/api/seats/admissions/${first.id}/answer`, terminal, { actor: 'Sam', allow: true })).status, 200);
+    const chromeId = (await stateOf(first.id)).seat!;
+    const chrome = { id: chromeId, sign: (method: string, path: string, body = '') => firstKey.sign(chromeId, method, path, body) };
+    const second = await ask(new SeatKey(), page(SAFARI));
+    assert.equal(second.first, undefined);
+    await settle();
+    const sealed = unseated.of('admissions-sealed').at(-1)!;
+    // Only who asks and until when: no code, and none of the rest of what a seat reads of it.
+    assert.deepEqual((sealed.data as Record<string, unknown>[]).map((a) => Object.keys(a).sort()), [['at', 'expiresAt', 'id', 'kind', 'label']]);
+    assert.deepEqual((sealed.data as { id: string; kind: string; label: string }[]).map((a) => [a.id, a.kind, a.label]), [[second.id, 'browser', 'Safari on macOS']]);
+    for (const e of unseated.events) assert.ok(!e.text.includes(second.code) || e.event === 'seat', `${e.event} carries the code: ${e.text}`);
+    assert.ok(!sealed.text.includes('code'));
+    assert.deepEqual((unseated.of('admissions').at(-1)!.data as unknown[]), [], 'the full list holds nothing the terminal may answer');
+    // A page that isn't a seat is told of neither.
+    assert.deepEqual(nobody.events.map((e) => e.event).filter((e) => e.startsWith('admissions')), []);
+    unseated.stop();
+    nobody.stop();
+
+    // One of the person's seats reads it in full, with its code, and no sealed copy of it.
+    const seat = listen({ ...page(), Accept: 'text/event-stream', ...chrome.sign('GET', route) });
+    const later = listen(terminal);
+    await settle();
+    assert.deepEqual(seat.of('admissions').map((e) => (e.data as AdmissionView[]).map((a) => [a.code, a.label])), [[[second.code, 'Safari on macOS']]]);
+    assert.deepEqual(seat.of('admissions-sealed'), []);
+    // A browser asking afterwards reaches both as it happens, each as it may read it; one answered leaves both.
+    const third = await ask(new SeatKey(), page(CHROME));
+    await settle();
+    assert.deepEqual((seat.of('admissions').at(-1)!.data as AdmissionView[]).map((a) => a.code), [second.code, third.code]);
+    assert.deepEqual((later.of('admissions-sealed').at(-1)!.data as { id: string }[]).map((a) => a.id), [second.id, third.id]);
+    assert.ok(!later.of('admissions-sealed').some((e) => e.text.includes(third.code)));
+    assert.equal((await asSeat(chrome, 'POST', `/api/seats/admissions/${second.id}/answer`, { actor: 'Sam', allow: false })).status, 200);
+    await settle();
+    assert.deepEqual((seat.of('admissions').at(-1)!.data as AdmissionView[]).map((a) => a.id), [third.id]);
+    assert.deepEqual((later.of('admissions-sealed').at(-1)!.data as { id: string }[]).map((a) => a.id), [third.id]);
+    seat.stop();
+    later.stop();
+  });
+
   it('refuses a terminal before any browser is in, and says what to do', async () => {
     const hostKey = terminalKey();
     const terminal = new TerminalSeat({ url: base, hostKey: async () => hostKey });

@@ -15,8 +15,10 @@ import type { AgentStep, Steps } from './steps';
 // their seats reads what agents wait for in full (`full`), and the
 // admissions waiting; a page or terminal that isn't one reads that agents
 // wait, and where, sealed, and a terminal, while no seat exists at all, the
-// first browser's admission. A stream opened with a ticket that no longer
-// holds is told so (`stale`), to ask for another.
+// first browser's admission, and for every other that a browser or terminal
+// waits to be let in, sealed too (no code, so nothing it can answer). A
+// stream opened with a ticket that no longer holds is told so (`stale`), to
+// ask for another.
 export interface Reader {
   approvals?: Approvals;
   full: boolean;
@@ -41,6 +43,8 @@ export interface Reader {
 //   seat      on connecting, to a person: whether it reads as a seat, and
 //             whether the ticket it came with no longer holds
 //   admissions what waits to be let in to act for the person, to a seat
+//   admissions-sealed  what waits beyond the first browser, to a terminal
+//             that isn't a seat: who asks and until when, with no code
 //   hello     on connecting: where the board is
 //   files     what changed in the board's project folder, once it settles, to
 //             a person whose page asked for it (`files=1`) while its Files view
@@ -82,15 +86,23 @@ export function sendPersonal(store: Store, reader: Reader | undefined, write: (t
     stops.push(approvals.subscribe(send));
   }
   if (seats && (reader.seat || reader.terminal)) {
-    const shown = () => (reader.seat ? seats.waiting() : seats.waiting({ firstOnly: true }));
-    let last = JSON.stringify(shown());
-    write(`event: admissions\ndata: ${last}\n\n`);
+    // A terminal that isn't a seat is also told what waits beyond the first browser's, sealed: only a seat reads the
+    // code, and only a seat answers, so it is told no more than that someone asks.
+    const lists: [event: string, shown: () => unknown][] = [['admissions', () => (reader.seat ? seats.waiting() : seats.waiting({ firstOnly: true }))]];
+    if (!reader.seat) lists.push(['admissions-sealed', () => seats.waitingSealed()]);
+    const last = lists.map(([event, shown]) => {
+      const text = JSON.stringify(shown());
+      write(`event: ${event}\ndata: ${text}\n\n`);
+      return text;
+    });
     stops.push(
       seats.subscribe(() => {
-        const now = JSON.stringify(shown());
-        if (now === last) return;
-        last = now;
-        write(`event: admissions\ndata: ${now}\n\n`);
+        for (const [i, [event, shown]] of lists.entries()) {
+          const now = JSON.stringify(shown());
+          if (now === last[i]) continue;
+          last[i] = now;
+          write(`event: ${event}\ndata: ${now}\n\n`);
+        }
       }),
     );
   }

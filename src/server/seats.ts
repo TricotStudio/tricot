@@ -29,11 +29,13 @@ import {
   SEAT_HEADER,
   SEAT_SIGNATURE_HEADER,
   SEAT_TIME_HEADER,
+  sealedAdmission,
   signedText,
   TERMINAL_LABEL,
   type AdmissionState,
   type AdmissionStatus,
   type AdmissionView,
+  type SealedAdmissionView,
   type SeatKind,
   type SeatPublicKey,
   type SeatView,
@@ -324,6 +326,15 @@ export class Seats {
         expiresAt: new Date(a.expiresAt).toISOString(),
         ...(open && a.kind === 'browser' && { first: true }),
       }));
+  }
+
+  // What waits beyond the first browser's, without its code: all a terminal that isn't a seat is told of it, to say
+  // that a browser asks and that this terminal can't answer. The first browser's, which it answers, is in `waiting`.
+  waitingSealed(): SealedAdmissionView[] {
+    const first = new Set(this.waiting({ firstOnly: true }).map((a) => a.id));
+    return this.waiting()
+      .filter((a) => !first.has(a.id))
+      .map(sealedAdmission);
   }
 
   // The person's answer. `by.seat`: from one of their seats; none: the first

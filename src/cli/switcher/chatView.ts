@@ -342,6 +342,7 @@ export interface ChatViewData {
   now: number;
   notice?: string; // what waits on the person elsewhere, for the last row
   cards?: CardLinks; // the cards a message can name, linked (T36)
+  box?: Part[][]; // a box drawn just above the line, apart from the conversation: a browser asking to act for the person (tabView.ts admissionRows)
 }
 
 // The frame, the keys of the items shown down to their last line, and when
@@ -376,12 +377,14 @@ export function renderChat(view: ChatViewData, cols: number, rows: number, light
   const look: Look = { colours, light };
   const alert = inkOr('alert', look, BOLD);
   const { compose, panel } = view;
-  const foot = compose ? composeFoot(rows, choiceRows(compose.choices), inputRows(compose.text, cols), Boolean(compose.working)) : undefined;
+  const box = view.box ?? [];
+  const shared = rows - box.length; // the rows the stream and the line share: the box takes its own
+  const foot = compose ? composeFoot(shared, choiceRows(compose.choices), inputRows(compose.text, cols), Boolean(compose.working)) : undefined;
   const side = panel && panelGeometry(cols);
   const over = side !== undefined && !side.wide; // the panel over the stream, in a narrow window
   const only = view.only !== undefined;
-  const { width, body, gap } = chatGeometry(cols, rows, foot, { beside: side?.wide ? side.width : 0, only });
-  const height = Math.max(0, rows - 1 - (foot?.rows ?? 0)); // the rows above the line
+  const { width, body, gap } = chatGeometry(cols, shared, foot, { beside: side?.wide ? side.width : 0, only });
+  const height = Math.max(0, shared - 1 - (foot?.rows ?? 0)); // the rows above the line
 
   // The stream's column: the row that says a thread is picked, its lines, and the row under them.
   const stream: Part[][] = [];
@@ -433,6 +436,7 @@ export function renderChat(view: ChatViewData, cols: number, rows: number, light
     for (let y = 0; y < height; y++) out.push(over ? right[y] ?? [] : [...column(stream[y] ?? [], width), ['│', rule], ...(right[y] ?? [])]);
   } else out.push(...stream);
 
+  out.push(...box);
   let cursor: { x: number; y: number } | undefined;
   if (compose && foot) {
     const drawn = composeRows(compose, foot, cols, look, view.now);

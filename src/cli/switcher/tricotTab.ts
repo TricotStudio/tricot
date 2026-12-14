@@ -68,6 +68,15 @@
 // browser): "A browser wants to act for you (Chrome on macOS, code 4271).
 // Allow?" with Yes and No (starting on No): ← → move, Enter answers with the one
 // highlighted (so a bare Enter denies), y and n answer at once, Esc leaves it for now.
+// It is one box (tabView.ts admissionRows), bordered and in its own colour, so it reads apart
+// from the conversation. The status view draws it first and takes those keys before its own
+// (/ and Esc included); the chat draws it just above its line, and takes them only while the
+// line is empty (threadsTab.ts line): a letter of a message being typed is never an answer,
+// and while one is typed the box stays where it is and its keys row says to clear the line
+// first (Esc), then y or n, so it doesn't move as the person types. A
+// browser this terminal can't answer, as it isn't let in, is told of with no code (the
+// stream's `admissions-sealed`): the same box says it can't be answered here, and y asks for
+// this terminal to be let in, which then shows the whole question.
 //
 // An answer goes to the board signed by this terminal's seat (answers.ts):
 // the first answer wins, from here or the board, and the other side is told
@@ -76,14 +85,14 @@
 import { samePerson } from '../../core/format';
 import { questionsOf, type Approval, type ApprovalReply, type ApprovalReplyBehavior } from '../../core/approvals';
 import { APPROVAL_REASON_LIMIT } from '../../core/approvals';
-import type { AdmissionView } from '../../core/seats';
+import type { AdmissionView, SealedAdmissionView } from '../../core/seats';
 import type { Answers } from './answers';
 import type { Colours } from './homeView';
-import { agentDoing, workingNow, type AgentNow, type BoardLive, type Tone } from './strip';
+import { agentDoing, columns, workingNow, type AgentNow, type BoardLive, type Tone } from './strip';
 import { TabKeyReader, type TabKey } from './tabKeys';
 import { KNIT_MS, wordmarkFits, wordmarkNext, wordmarkRows } from './wordmark';
 import type { Look } from './palette';
-import { choicesOf, noteRows, paint, promptRows, renderTab, tabHeader, type ApprovalChoice, type Part, type TabFrame, type TabPrompt } from './tabView';
+import { admissionFoot, admissionRows, choicesOf, noteRows, paint, promptRows, renderTab, tabHeader, type ApprovalChoice, type Part, type TabFrame, type TabPrompt, type TabView } from './tabView';
 import { ThreadsTab, type ThreadsAccess } from './threadsTab';
 import { noticeParts } from './threadsView';
 import type { TabCommand } from './tabCommands';
@@ -222,6 +231,39 @@ export class TricotTab {
     return (this.host.live()?.admissions ?? []).find((a) => !this.admissionsLater.has(a.id));
   }
 
+  // The browsers asking that this terminal can't answer, as it isn't let in: told of with no code. A terminal asking is
+  // the person's own keypress (and this terminal's own, when it asks to be let in), so it is not said. Once this
+  // terminal is let in its stream comes signed again, with the whole question, so none is said meanwhile.
+  private sealedBrowsers(): SealedAdmissionView[] {
+    if (this.options.answers?.seated) return [];
+    return (this.host.live()?.sealedAdmissions ?? []).filter((a) => a.kind === 'browser' && !this.admissionsLater.has(a.id));
+  }
+
+  // What the tab's question of a browser asking to act for the person draws from (tabView.ts admissionRows): the one this
+  // terminal answers, else one it can't.
+  private asked(): Pick<TabView, 'admission' | 'sealedAdmission' | 'seat'> {
+    const admission = this.admission();
+    const sealed = admission ? undefined : this.sealedBrowsers()[0];
+    const answers = this.options.answers;
+    return {
+      ...(admission && { admission: { ...admission, allow: this.allowingFor(admission), ...(this.admitting && { sending: true }) } }),
+      ...(sealed && { sealedAdmission: sealed }),
+      ...(answers && { seat: { seated: answers.seated, ...(answers.seatCode && { code: answers.seatCode }), ...(this.asking && { asking: true }) } }),
+    };
+  }
+
+  // Whether the question is drawn as a box over the chat's line: the chat shows, nothing else has asked for the foot, and
+  // the line is the stream's own, empty or with a message being typed (not a panel, a picker or a message chosen).
+  private boxInChat(): boolean {
+    return this.threads.showing && !this.quitting && this.prompt.kind === 'keys' && this.threads.line !== 'busy' && Boolean(this.admission() ?? this.sealedBrowsers()[0]);
+  }
+
+  // Whether the box takes its keys too: the line is empty. While a message is typed on it the box stays and says how to
+  // get to them, and a letter of the message is never an answer.
+  private askingInChat(): boolean {
+    return this.boxInChat() && this.threads.line === 'free';
+  }
+
   // The answer highlighted for a request: Deny until the arrows move it.
   private choiceFor(approval: Approval): ApprovalChoice {
     const on = this.leaning?.id === approval.id ? this.leaning.on : 'deny';
@@ -319,8 +361,7 @@ export class TricotTab {
         ...(showing && this.sending?.id === showing.id && { sending: this.sending.behavior }),
         ...(showing && this.denying?.id === showing.id && { reason: this.denying.reason }),
         activity: live?.activity ?? [],
-        ...(this.admission() && { admission: { ...this.admission()!, allow: this.allowingFor(this.admission()!), ...(this.admitting && { sending: true }) } }),
-        ...(this.options.answers && { seat: { seated: this.options.answers.seated, ...(this.options.answers.seatCode && { code: this.options.answers.seatCode }), ...(this.asking && { asking: true }) } }),
+        ...this.asked(),
         prompt: this.prompt,
         ...(this.note && this.note.until > now && { note: { text: this.note.text, tone: this.note.tone } }),
         quitting: this.quitting,
@@ -340,13 +381,17 @@ export class TricotTab {
   private renderChat(cols: number, rows: number, look: Look): TabFrame {
     const live = this.host.live();
     const header = this.options.wordmark && rows >= 6 ? [...tabHeader({ title: live?.title ?? this.options.title, url: this.options.url, connected: live !== undefined, wordmark: this.wordmark(cols, rows) }, cols, rows - 4), []] : [];
-    const notice = this.elsewhere();
+    const { line: notice, keys: noticeKeys } = this.elsewhere(cols);
     const prefix: Part[][] = [...header, ...(notice && this.threads.typing && rows >= 5 ? [[[' '], ...noticeParts(notice, look)]] as Part[][] : [])];
     const said = this.note?.chat && this.note.until > this.host.now() ? noteRows(this.note, cols, look) : [];
-    const asked = this.prompt.kind === 'keys' ? [] : promptRows({ prompt: this.prompt }, Math.max(2, rows - prefix.length - said.length), cols);
+    const room = rows - prefix.length - said.length;
+    // A browser asking to act for the person, as a box just above the line, at most half the rows it has (its name, its
+    // code and its keys always), kept while a message is typed; else the list or question /add or /stop asked, at the foot.
+    const box = this.boxInChat() ? admissionFoot(admissionRows(this.asked(), cols, look, this.threads.line === 'typed'), Math.max(4, Math.floor(room / 2))) : undefined;
+    const asked = this.prompt.kind === 'keys' ? [] : promptRows({ prompt: this.prompt }, Math.max(2, room), cols);
     const foot = [...said, ...asked].map((parts) => paint(parts, cols));
     const replaced = asked.length ? 1 : 0; // the chat's rows the list or question takes the place of: its keys
-    const frame = this.threads.render(cols, Math.max(1, rows - prefix.length - foot.length + replaced), look.light, prefix.length > header.length ? undefined : notice, look.colours);
+    const frame = this.threads.render(cols, Math.max(1, rows - prefix.length - foot.length + replaced), look.light, prefix.length > header.length ? undefined : noticeKeys, look.colours, box);
     const keysAt = frame.rows.length - 1;
     const drawn = prefix.map((parts) => paint(parts, cols));
     const lines = [...drawn.map((row) => row.line), ...frame.rows.slice(0, keysAt), ...foot.map((row) => row.line), ...frame.rows.slice(keysAt + replaced)];
@@ -357,14 +402,31 @@ export class TricotTab {
     const chatCopy = frame.copy ?? frame.rows.map(() => []);
     const copy = [...drawn.map((row) => row.copy), ...chatCopy.slice(0, keysAt), ...foot.map((row) => row.copy), ...chatCopy.slice(keysAt + replaced)];
     const cut = Math.max(0, lines.length - rows); // a window too short for it all: from the top
-    const y = frame.cursor && !asked.length ? frame.cursor.y + prefix.length + (frame.cursor.y >= keysAt ? foot.length : 0) - cut : -1;
+    const y = frame.cursor && !asked.length && !this.askingInChat() ? frame.cursor.y + prefix.length + (frame.cursor.y >= keysAt ? foot.length : 0) - cut : -1;
     return { rows: lines.slice(cut), plain: plain.slice(cut), links: links.slice(cut), copy: copy.slice(cut), ...(frame.cursor && y >= 0 && { cursor: { x: frame.cursor.x, y } }) };
   }
 
-  // What waits on the person in the tab's own view, for the threads to say on their last row.
-  private elsewhere(): string | undefined {
-    const count = this.waiting().length + (this.admission() ? 1 : 0);
-    return count ? `${count} waiting for your OK: /status` : undefined;
+  // What waits on the person that the chat doesn't draw whole, for the pointer over it (`line`, while the stream's line has
+  // the keys, in as many words as the width takes) or on the threads' last row (`keys`, a few words). The requests are
+  // answered in /status. A browser asking to act for the person is drawn as a box over the chat's line, with its keys while the
+  // line is empty and how to reach them while a message is typed, so the pointer doesn't name it; where the box isn't drawn (a
+  // panel, a picker or a message chosen has the line) the pointer names it (its code, or that this terminal can't answer it)
+  // and says to go to /status. Those this terminal can't answer count too.
+  private elsewhere(cols: number): { line?: string; keys?: string } {
+    const answerable = this.admission();
+    const sealed = answerable ? [] : this.sealedBrowsers();
+    const first = answerable ?? sealed[0];
+    const here = first !== undefined && this.boxInChat(); // drawn whole over the line: not said here
+    const others = (this.host.live()?.admissions ?? []).filter((a) => !this.admissionsLater.has(a.id)).length + sealed.length - (here ? 1 : 0);
+    const count = this.waiting().length + others;
+    if (!count) return {};
+    const keys = `${count} waiting for your OK: /status`;
+    if (!first || here) return { line: keys, keys };
+    const who = answerable ? `${answerable.kind === 'terminal' ? 'terminal' : 'browser'} code ${answerable.code}` : "a browser asks, this terminal can't answer";
+    const how = answerable ? '/status answers it' : '/status says how';
+    const short = answerable ? who : 'a browser asks';
+    const line = [`${count} waiting for your OK · ${who}: ${how}`, `${count} waiting · ${who}: /status`, `${count} waiting · ${short}: /status`].find((text) => columns(text) < cols) ?? keys;
+    return { line, keys };
   }
 
   // The requests now, with the one picked still picked; a reason being typed
@@ -401,13 +463,15 @@ export class TricotTab {
     this.endKnitting();
     for (const key of this.reader.read(data)) {
       // Keys typed fast come in one read: each is a key of its own, as what it does may change what the next does.
-      if (key.kind === 'text') for (const ch of key.text) this.one({ kind: 'text', text: ch });
-      else this.one(key);
+      if (key.kind === 'text') {
+        const burst = [...key.text].length > 1; // several at once: typed on, or pasted, not a key pressed to answer
+        for (const ch of key.text) this.one({ kind: 'text', text: ch }, burst);
+      } else this.one(key);
     }
     this.host.changed();
   }
 
-  private one(key: TabKey): void {
+  private one(key: TabKey, burst = false): void {
     if (this.quitting) return;
     // A list or question asked has the keys, at the foot of the chat or of this view.
     switch (this.prompt.kind) {
@@ -420,15 +484,17 @@ export class TricotTab {
     }
     if (this.threads.showing) {
       if (this.note?.chat) this.note = undefined; // what a command said there gives way to the next key
+      // A browser asking to act for the person takes its keys ahead of the chat's, while the line is empty.
+      if (this.askingInChat() && !(burst && key.kind === 'text') && this.admissionKey(key, true)) return;
       return this.threads.key(key);
     }
     if (this.denying) return this.reasonKey(key);
+    // The question's keys come before / and Esc, so Esc leaves it for now, as its hint says, and the next Esc goes to the chat.
+    if (this.admissionKey(key)) return;
     if (this.options.threads) {
       if (key.kind === 'text' && key.text === '/') return this.threads.commands(true);
       if (key.kind === 'escape') return this.threads.chat();
     }
-    const asking = this.admission();
-    if (asking && this.admissionKey(asking, key)) return;
     const waiting = this.settle();
     const picked = waiting.find((a) => a.id === this.selectedId);
     if (key.kind === 'up' || key.kind === 'down') {
@@ -595,55 +661,77 @@ export class TricotTab {
 
   // ← → move between Yes and No, Enter answers with the one highlighted (No
   // to begin with), y and n answer at once, Esc leaves it for now (it still
-  // shows on the board); the tab's other keys do what they always do.
-  private admissionKey(admission: AdmissionView, key: TabKey): boolean {
+  // shows on the board); the tab's other keys do what they always do. For a
+  // browser this terminal can't answer, y asks for this terminal to be let in
+  // and Esc leaves it for now; the rest are the view's own. In the chat (`inChat`)
+  // only a lower-case y or n answers, so the first letter of a sentence isn't one,
+  // nor are letters that come several at once (`one`'s `burst`).
+  private admissionKey(key: TabKey, inChat = false): boolean {
+    const answerable = this.admission();
+    const sealed = answerable ? undefined : this.sealedBrowsers()[0];
+    const asking = answerable ?? sealed;
+    if (!asking) return false;
     if (this.admitting) return true;
     if (key.kind === 'escape') {
-      this.admissionsLater.add(admission.id);
-      this.say('Left for now: it waits on the board until it lapses.');
+      this.admissionsLater.add(asking.id);
+      this.say(answerable ? 'Left for now: it waits on the board until it lapses.' : 'Left for now: it waits on the board until it lapses, and this terminal still can\'t answer it.', 'normal', true);
+      return true;
+    }
+    const text = key.kind === 'text' ? (inChat ? key.text : key.text.toLowerCase()) : '';
+    if (!answerable) {
+      if (text !== 'y') return false;
+      void this.askSeat();
       return true;
     }
     if (key.kind === 'left' || key.kind === 'right') {
-      this.admissionLeaning = { id: admission.id, allow: !this.allowingFor(admission) };
+      this.admissionLeaning = { id: answerable.id, allow: !this.allowingFor(answerable) };
       return true;
     }
-    const letter = key.kind === 'text' ? key.text.toLowerCase() : '';
-    if (key.kind !== 'enter' && letter !== 'y' && letter !== 'n') return false;
-    void this.admit(admission, key.kind === 'enter' ? this.allowingFor(admission) : letter === 'y');
+    if (key.kind !== 'enter' && text !== 'y' && text !== 'n') return false;
+    void this.admit(answerable, key.kind === 'enter' ? this.allowingFor(answerable) : text === 'y');
     return true;
   }
 
+  // Sends the answer. The question is gone from here once it worked, or once the board says it is gone (it lapsed, or
+  // was answered meanwhile); any other refusal leaves it shown, with why, to answer again, and one that says this
+  // terminal isn't let in asks for it to be, as answering a request does.
   private async admit(admission: AdmissionView, allow: boolean): Promise<void> {
-    if (!this.options.answers) return this.say('Answering from here needs the board, which this terminal is not connected to.', 'alert');
+    if (!this.options.answers) return this.say('Answering from here needs the board, which this terminal is not connected to.', 'alert', true);
     this.admitting = admission.id;
     this.host.changed();
     const outcome = await this.options.answers.admit(admission.id, allow);
     this.admitting = undefined;
-    this.admissionsLater.add(admission.id); // gone from here at once, as the stream catches up
-    setTimeout(() => this.admissionsLater.delete(admission.id), 300_000).unref?.();
     const what = admission.kind === 'terminal' ? 'That terminal' : admission.label;
-    if (outcome.ok) this.say(allow ? `${what} acts for you now.` : `Denied: ${what} doesn't act for you.`, allow ? 'normal' : 'alert');
-    else this.say(outcome.error, 'alert');
+    if (outcome.ok || outcome.gone) {
+      this.admissionsLater.add(admission.id); // gone from here at once, as the stream catches up
+      setTimeout(() => this.admissionsLater.delete(admission.id), 300_000).unref?.();
+    }
+    if (outcome.ok) this.say(allow ? `${what} acts for you now.` : `Denied: ${what} doesn't act for you.`, allow ? 'normal' : 'alert', true);
+    else if (outcome.gone) this.say(outcome.error, 'normal', true);
+    else {
+      this.say(outcome.error, 'alert', true);
+      if (outcome.needsSeat) void this.askSeat();
+    }
   }
 
   // Asks for this terminal to be let in, so it can read and answer what agents ask.
   private async askSeat(): Promise<void> {
     const answers = this.options.answers;
-    if (!answers) return this.say('Answering from here needs the board, which this terminal is not connected to: answer on the board.', 'alert');
+    if (!answers) return this.say('Answering from here needs the board, which this terminal is not connected to: answer on the board.', 'alert', true);
     if (this.asking) return;
     this.asking = true;
     this.host.changed();
     const asked = await answers.askSeat();
     if (!asked.ok) {
       this.asking = false;
-      return this.say(asked.error, 'alert');
+      return this.say(asked.error, 'alert', true);
     }
     this.host.changed();
     const end = await answers.seatEnded();
     this.asking = false;
-    if (end === 'admitted') this.say('This terminal answers for you now, until it closes.');
-    else if (end === 'denied') this.say('That was denied in the browser: this terminal still can\'t answer.', 'alert');
-    else if (end === 'expired') this.say('Nobody allowed it in time: y asks again.', 'alert');
+    if (end === 'admitted') this.say('This terminal answers for you now, until it closes.', 'normal', true);
+    else if (end === 'denied') this.say('That was denied in the browser: this terminal still can\'t answer.', 'alert', true);
+    else if (end === 'expired') this.say('Nobody allowed it in time: y asks again.', 'alert', true);
     else this.host.changed();
   }
 

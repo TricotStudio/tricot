@@ -7,8 +7,9 @@ import { admissionsStore, seatPrompt } from '../shared/seat';
 import './seats.css';
 
 // The person's seats on the page (seat.ts, core/seats.ts):
-// - while this browser asks to be let in, the code to look for, and "Press y
-//   in Tricot's terminal" (SeatPromptDialog);
+// - while this browser asks to be let in, the code to look for, and for the
+//   first browser "Press y in Tricot's terminal", for a later one to allow it
+//   in a browser already let in (SeatPromptDialog);
 // - in a browser already let in, each browser or terminal asking to act for
 //   the person, with Allow and Deny (AdmissionBanners);
 // - "Your browsers and terminals", from the menu under your name: each one
@@ -43,7 +44,13 @@ export function SeatPromptDialog() {
         {prompt.state === 'waiting' && (
           <>
             <p id="seat-lead" className="seat-lead">
-              Press <kbd>y</kbd> in the terminal where Tricot runs, or run <code>tricot access</code>. It shows this code:
+              {prompt.first ? (
+                <>
+                  Press <kbd>y</kbd> in the terminal where Tricot runs, or run <code>tricot access</code>. It shows this code:
+                </>
+              ) : (
+                'Allow it from a browser you’ve already let in. It shows this code:'
+              )}
             </p>
             <p className="seat-code" aria-label={`Code ${prompt.code.split('').join(' ')}`}>
               {prompt.code}
@@ -51,7 +58,7 @@ export function SeatPromptDialog() {
             <p className="seat-note">
               {prompt.first
                 ? 'This is the first browser, so any Tricot terminal can let it in. After this, only browsers and terminals you’ve let in can let others in.'
-                : 'Or allow it from a browser you’ve already let in.'}
+                : 'The Tricot tab of a terminal can answer it too, once that terminal is let in.'}
             </p>
             <p className="seat-note seat-faint">
               It’s once for this browser. Answering agents, approving commits, deciding and the like need it, so a program that pretends to be this page can’t do them as you.

@@ -66,6 +66,17 @@ export interface AdmissionView {
   first?: boolean; // no seat exists yet: the first browser, let in from any Tricot terminal
 }
 
+// An admission as a terminal that isn't a seat is told of one beyond the first browser's: that a browser or terminal
+// asks, which, and until when, and nothing else. Not its code, which only a seat reads and answers.
+export type SealedAdmissionView = Pick<AdmissionView, 'id' | 'kind' | 'label' | 'at' | 'expiresAt'>;
+
+// An admission with only what a terminal that isn't a seat may be told of it, named field by field so what an
+// admission gains later is never sent by default.
+export function sealedAdmission(admission: AdmissionView): SealedAdmissionView {
+  const { id, kind, label, at, expiresAt } = admission;
+  return { id, kind, label, at, expiresAt };
+}
+
 export type AdmissionStatus = 'waiting' | 'admitted' | 'denied' | 'expired';
 
 // What the one asking reads of its admission.

@@ -21,7 +21,7 @@
 import type { Approval } from '../../core/approvals';
 import { stepText } from '../../core/delivery';
 import { samePerson, shortDuration } from '../../core/format';
-import type { AdmissionView } from '../../core/seats';
+import type { AdmissionView, SealedAdmissionView } from '../../core/seats';
 import { phaseOf } from '../../core/stepPhase';
 import type { BoardEvent } from '../../core/types';
 import type { AgentPresence } from '../../server/presence';
@@ -34,6 +34,7 @@ export interface BoardLive {
   steps: AgentStep[];
   approvals: Approval[];
   admissions?: AdmissionView[]; // browsers and terminals asking to act for the person, for this terminal to answer
+  sealedAdmissions?: SealedAdmissionView[]; // those it can't answer (it isn't a seat): who asks, and no code
   seated?: boolean; // this terminal reads as one of the person's seats
   presence: AgentPresence[];
   title?: string; // as the latest change named it

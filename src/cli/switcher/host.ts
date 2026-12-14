@@ -366,7 +366,7 @@ export function startHost(options: HostOptions): Host {
     const first = setup ? 0 : 1;
     const range = agents.length + (setup ? 1 : 0) > 1 ? `${first}–${agents.length}` : `${first}`;
     // How to answer, only while something waits and the Tricot tab isn't showing.
-    const answered = flash?.answer && (visible === TRICOT_TAB || (!waitingFrom(agents.map((a) => a.name), options.live?.now()).length && !options.live?.now()?.admissions?.length));
+    const answered = flash?.answer && (visible === TRICOT_TAB || (!waitingFrom(agents.map((a) => a.name), options.live?.now()).length && !options.live?.now()?.admissions?.length && !options.live?.now()?.sealedAdmissions?.length));
     if (flash && flash.until > now() && !answered) return flash.text;
     if (scroll) return `Scrolling ${agents[visible].name}: ↑↓ PgUp PgDn · q back`;
     if (quitting) return 'Closing the agents…';
@@ -1122,12 +1122,15 @@ export function startHost(options: HostOptions): Host {
     const waiting = waitingFrom(names, options.live?.now());
     const fresh = waiting.filter((a) => !seenRequests.has(a.id));
     for (const approval of waiting) seenRequests.add(approval.id);
-    // A browser or terminal asking to act for the person, for this terminal to answer.
+    // A browser or terminal asking to act for the person, for this terminal to answer; and one it can't answer, as it
+    // isn't let in, which the Tricot tab says how to let it in.
     const asking = options.live?.now()?.admissions ?? [];
+    const sealed = (options.live?.now()?.sealedAdmissions ?? []).filter((a) => a.kind === 'browser');
     const freshAsking = asking.filter((a) => !seenRequests.has(a.id));
-    for (const admission of asking) seenRequests.add(admission.id);
-    if (freshAsking.length && setup && visible !== TRICOT_TAB && !quitting) {
-      say(`${freshAsking[0].kind === 'terminal' ? 'A terminal' : 'A browser'} wants to act for you: ${key.label} 0 to answer`, ANSWER_HINT_MS, true);
+    const freshSealed = sealed.filter((a) => !seenRequests.has(a.id));
+    for (const admission of [...asking, ...sealed]) seenRequests.add(admission.id);
+    if ((freshAsking.length || freshSealed.length) && setup && visible !== TRICOT_TAB && !quitting) {
+      say(freshAsking.length ? `${freshAsking[0].kind === 'terminal' ? 'A terminal' : 'A browser'} wants to act for you: ${key.label} 0 to answer` : `A browser wants to act for you: ${key.label} 0 to see it`, ANSWER_HINT_MS, true);
       return;
     }
     if (fresh.length && setup && visible !== TRICOT_TAB && !quitting) say(`${key.label} 0 to answer`, ANSWER_HINT_MS, true);

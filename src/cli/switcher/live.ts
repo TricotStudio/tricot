@@ -4,7 +4,8 @@
 // waiting for a person (`approvals`, sent with this terminal's host key:
 // sealed until it is one of the person's seats, then in full, signed),
 // those asking to act for the person (`admissions`, to a seat, or the first
-// browser's to any Tricot terminal), and which agents are on the board and
+// browser's to any Tricot terminal; `admissions-sealed`, to a terminal that
+// isn't a seat, the rest, with no code), and which agents are on the board and
 // listening (`presence`). The Tricot tab also keeps the board's latest
 // activity, as its page's Feed shows it: a few events read once
 // (GET /api/boards/:id/events) and then those each `change` brings, and the
@@ -17,7 +18,7 @@
 import type { Approval } from '../../core/approvals';
 import type { BoardChange, ChangedRow, RowKind, RowPatch, RowRef } from '../../core/changes';
 import { routes, routeUrl } from '../../core/routes';
-import type { AdmissionView } from '../../core/seats';
+import type { AdmissionView, SealedAdmissionView } from '../../core/seats';
 import { isThreadEvent } from '../../core/threads';
 import type { BoardEvent, PinDiscussion } from '../../core/types';
 import { HOST_KEY_HEADER } from '../../server/access';
@@ -133,12 +134,13 @@ export function watchBoard(options: WatchOptions): LiveFeed {
       return;
     }
     if (event === 'hello') {
-      live = { board: options.board, steps: [], approvals: live?.approvals ?? [], admissions: live?.admissions ?? [], seated: live?.seated ?? false, presence: [], chatVer: ++chatVer, ...(title !== undefined && { title }), ...(keep && { activity }) };
+      live = { board: options.board, steps: [], approvals: live?.approvals ?? [], admissions: live?.admissions ?? [], sealedAdmissions: live?.sealedAdmissions ?? [], seated: live?.seated ?? false, presence: [], chatVer: ++chatVer, ...(title !== undefined && { title }), ...(keep && { activity }) };
       void readActivity();
     } else if (!live) return;
     else if (event === 'steps' && Array.isArray(parsed)) live = { ...live, steps: parsed as AgentStep[] };
     else if (event === 'approvals' && Array.isArray(parsed)) live = { ...live, approvals: parsed as Approval[] };
     else if (event === 'admissions' && Array.isArray(parsed)) live = { ...live, admissions: parsed as AdmissionView[] };
+    else if (event === 'admissions-sealed' && Array.isArray(parsed)) live = { ...live, sealedAdmissions: parsed as SealedAdmissionView[] };
     else if (event === 'seat' && parsed && typeof parsed === 'object') live = { ...live, seated: (parsed as { seated?: unknown }).seated === true };
     else if (event === 'presence' && Array.isArray(parsed)) live = { ...live, presence: parsed as AgentPresence[] };
     else if (event === 'change' && parsed && typeof parsed === 'object') {

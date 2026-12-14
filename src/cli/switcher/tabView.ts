@@ -50,13 +50,30 @@
 //
 //    Stop Codex?    Yes  ❯ No  (←→ Enter, or y/n)
 //
-// A browser or terminal asking to act for the person comes before all else,
-// its question whole (it carries the code the person checks against the
-// browser's, so it is wrapped, never cut), the pair on a row of its own below:
+// A browser or terminal asking to act for the person comes before all else, as a box
+// in the alert colour (plain + - | where the terminal draws no colour): which one asks
+// and the code the person checks against the browser's (wrapped, never cut), and what
+// y and n do:
 //
-//    A browser wants to act for you (Chrome on macOS, code 4271). Allow?
-//    Allow it only if the browser you're using shows 4271: it can then do all you do in Tricot.
-//      Yes  ❯ No  (←→ Enter, or y/n · Esc later)
+//    ╭─ A browser wants to act for you ──────────────────────────╮
+//    │ Chrome on macOS · code 4271                                │
+//    │ Allow it only if the browser you're using shows 4271: it   │
+//    │ can then do all you do in Tricot.                          │
+//    │ Yes  ❯ No  y allows · n denies · ←→ Enter · Esc later      │
+//    ╰────────────────────────────────────────────────────────────╯
+//
+// The same box is drawn in the chat (admissionRows), just above its line, whether the line is empty or has a message
+// typed on it (its keys row then says "Esc clears the line, then y or n"). A browser this terminal can't answer, as it isn't let in, has no code
+// to show: the box says so, and that y lets this terminal in, after which it shows the code to allow it with in a
+// browser that is let in:
+//
+//    ╭─ A browser wants to act for you ──────────────────────────╮
+//    │ Safari on macOS                                            │
+//    │ This terminal isn't let in, so it can't answer. Allow it   │
+//    │ in a browser you've already let in, or let this terminal   │
+//    │ in to answer from here.                                    │
+//    │ y lets this terminal in · Esc later                        │
+//    ╰────────────────────────────────────────────────────────────╯
 //
 // "a" lists every agent Tricot knows that isn't running, one to a row, with
 // a few words after one that can't be started now. One row is highlighted
@@ -94,7 +111,7 @@
 // bar, padding, a divider or a key, and paint (below) turns the text of a row
 // into the columns to copy. The drawing is the same with or without it.
 import { approvalAction, approvalText, questionsOf, type Approval, type ApprovalReplyBehavior } from '../../core/approvals';
-import { admissionWords, type AdmissionView } from '../../core/seats';
+import type { AdmissionView, SealedAdmissionView } from '../../core/seats';
 import type { BoardEvent } from '../../core/types';
 import { and, ink, inkOr, type Look } from './palette';
 import { columns, fit, type AgentDoing, type Tone } from './strip';
@@ -122,6 +139,8 @@ export interface TabView {
   activity: BoardEvent[]; // newest first
   // A browser or terminal asking to act for the person, for this terminal to answer.
   admission?: AdmissionView & { sending?: boolean; allow?: boolean }; // `allow`: Yes is the one highlighted
+  // One this terminal can't answer, as it isn't let in: that it asks, and no code; shown in place of `admission`.
+  sealedAdmission?: SealedAdmissionView;
   // This terminal as one of the person's seats: let in, or the code it asks with.
   seat?: { seated: boolean; code?: string; asking?: boolean };
   prompt: TabPrompt;
@@ -378,6 +397,95 @@ export function noteRows(note: { text: string; tone: Tone }, cols: number, look:
 // The look rows are drawn in where none is said: the 256 colours, on a dark background.
 const PLAIN_LOOK: Look = { colours: '256', light: false };
 
+// The question a browser or terminal asking to act for the person puts, as a box, which the status view and the chat both
+// draw: bordered, in the alert colour (the palette's, for what waits on the person), so it stands apart from what is said
+// around it, with plain + - | where the terminal draws no colour. Each row has the priority the status view keeps it by (a
+// short window loses the lowest first; the chat keeps the rows of 99 whatever its room, and drops the rest in the same
+// order). Whole where this terminal answers it, with the browser's name and the code to check; for one it can't answer,
+// as it isn't let in, that, and what to do instead. `typed`: a message is being typed on the chat's line, which has the
+// keys, so only its keys row changes, to say how to reach them (the box stays where it is, as the line is typed on).
+export interface AdmissionRow {
+  parts: Part[];
+  priority: number;
+}
+
+// "Esc later": what leaves it for now, after the Yes and No of a question this terminal answers.
+const LATER: Part[][] = [[['  '], ['Esc later', DIM]]];
+
+// What the box's keys row says of y and n, by how much room it has.
+const ANSWER_KEYS: Part[][] = [[['  '], ['y allows · n denies · ←→ Enter · Esc later', DIM]], [['  '], ['y/n · ←→ Enter · Esc later', DIM]], ...LATER];
+
+// What ends a keys row of a question this terminal can't answer, set off by " · " as the keys of the other are: "Esc
+// later", or, while a message is typed on the chat's line, which has the keys, that Esc clears the line first.
+const sealedEnds = (typed: boolean): Part[][] => (typed ? [[[' · ', DIM], ['Esc clears the line first', DIM]], [[' · ', DIM], ['Esc first', DIM]]] : [[[' · ', DIM], ['Esc later', DIM]]]);
+
+// The keys row while a message is typed on the chat's line: the keys are the line's, so it says how to reach them, in as
+// many words as the row takes.
+function typedKeys(then: string, inner: number): Part[] {
+  const said = [`Esc clears the line, then ${then}`, `Esc, then ${then}`].find((text) => columns(text) <= inner) ?? `Esc, then ${then}`;
+  return [[said, DIM]];
+}
+
+export function admissionRows(view: Pick<TabView, 'admission' | 'sealedAdmission' | 'seat'>, cols: number, look: Look = PLAIN_LOOK, typed = false): AdmissionRow[] {
+  const asking = view.admission;
+  const sealed = view.sealedAdmission;
+  if (!asking && !sealed) return [];
+  const rows: AdmissionRow[] = [];
+  const g = look.colours === 'none' ? { tl: '+', tr: '+', bl: '+', br: '+', h: '-', v: '|' } : { tl: '╭', tr: '╮', bl: '╰', br: '╯', h: '─', v: '│' };
+  const edge = ink('alert', look); // none where the terminal draws no colour: what is bold stays bold
+  const inner = Math.max(8, cols - 6); // the text's width: a column of margin each side, the border and a space
+  // The title in the top border: "╭─ A browser wants to act for you ───────╮".
+  const title = fit(`${(asking ?? sealed)!.kind === 'terminal' ? 'A terminal' : 'A browser'} wants to act for you`, Math.max(4, inner - 2));
+  rows.push({ priority: 99, parts: [[' '], [`${g.tl}${g.h} `, edge], copied(title, and(BOLD, edge)!), [` ${g.h.repeat(Math.max(1, cols - 7 - columns(title)))}${g.tr}`, edge]] });
+  // One row inside it, padded to the border.
+  const inside = (priority: number, parts: Part[]) => {
+    const cut = cutParts(parts, inner);
+    rows.push({ priority, parts: [[' '], [g.v, edge], [' '], ...cut, [' '.repeat(Math.max(0, inner - partsWidth(cut)) + 1)], [g.v, edge]] });
+  };
+  // A sentence on as many rows as it takes, to a few.
+  const said = (priority: number, text: string, sgr: string | undefined, most = 3) => {
+    for (const { text: row, copy } of wrap(text, inner, most)) inside(priority, [copied(row, sgr, 0, copy)]);
+  };
+  if (asking) {
+    const who = asking.kind === 'terminal' ? 'terminal' : 'browser';
+    // Which one is asking, and the code to check it by: wrapped, never cut.
+    for (const { text, copy } of wrap(`${oneLine(asking.label)} · code ${asking.code}`, inner, 3)) inside(99, [copied(text, BOLD, 0, copy)]);
+    said(98, `Allow it only if the ${who} you're using shows ${asking.code}: it can then do all you do in Tricot.`, DIM);
+    if (asking.first) said(97, "It would be the first: from then on, only what you've let in can let others in.", DIM, 2);
+    inside(99, asking.sending ? [['Answering…', DIM]] : typed ? typedKeys('y or n', inner) : fitOne(yesNo(asking.allow === true), ANSWER_KEYS, inner));
+  } else if (sealed) {
+    const seat = view.seat;
+    for (const { text, copy } of wrap(oneLine(sealed.label), inner, 2)) inside(99, [copied(text, BOLD, 0, copy)]);
+    said(99, "This terminal isn't let in: it can't answer.", undefined);
+    if (seat?.code) {
+      // Asked already: the code to allow this terminal with, as a request for permission this terminal can't read says it.
+      said(99, `Allow this terminal in a browser you've let in: it shows code ${seat.code}.`, undefined);
+      inside(99, fitOne([['Waiting for you there…', DIM]], sealedEnds(typed), inner));
+      said(60, 'No browser let in at hand? Stop Tricot and run tricot access revoke: it lets them all go, and the next browser is let in as the first was.', DIM);
+    } else {
+      said(98, "Allow it in a browser you've already let in, or let this terminal in.", undefined);
+      inside(99, seat?.asking ? fitOne([['Asking…', DIM]], sealedEnds(typed), inner) : typed ? typedKeys('y lets this terminal in', inner) : fitOne([['y', BOLD], [' lets this terminal in']], sealedEnds(false), inner));
+    }
+  }
+  rows.push({ priority: 99, parts: [[' '], [`${g.bl}${g.h.repeat(inner + 2)}${g.br}`, edge]] });
+  return rows;
+}
+
+// The rows of that question that fit `room` rows, a sentence or a row at a time, the lowest priority lost first, in their
+// order: those of 99 (the box, what it names and its keys) stay whatever the room, and no row of a lower one stays that
+// would leave a higher one out.
+export function admissionFoot(rows: AdmissionRow[], room: number): Part[][] {
+  const kept = new Set<number>();
+  let used = 0;
+  for (const priority of [...new Set(rows.map((row) => row.priority))].sort((a, b) => b - a)) {
+    const count = rows.filter((row) => row.priority === priority).length;
+    if (priority < 99 && used + count > room) break;
+    kept.add(priority);
+    used += count;
+  }
+  return rows.filter((row) => kept.has(row.priority)).map((row) => row.parts);
+}
+
 export function renderTab(view: TabView, cols: number, rows: number, look: Look = PLAIN_LOOK): TabFrame {
   const alert = ink('alert', look); // none where the terminal draws no colour: what is bold stays bold
   const alertBold = and(BOLD, alert)!;
@@ -397,15 +505,9 @@ export function renderTab(view: TabView, cols: number, rows: number, look: Look 
   blank(70);
 
   // ---- a browser or terminal asking to act for the person: first, as it waits on a keypress
-  const asking = view.admission;
-  if (asking) {
-    // The question whole, on as many rows as it takes: the code in it is what the person checks.
-    const question = `${oneLine(admissionWords(asking))}. Allow?`;
-    for (const { text, copy } of wrap(question, Math.max(10, cols - 2), 20)) add(99, [copied(` ${text}`, alertBold, 1, copy)]);
-    add(98, [copied(`   Allow it only if the ${asking.kind === 'terminal' ? 'terminal' : 'browser'} you're using shows ${asking.code}: it can then do all you do in Tricot.`, DIM, 3)]);
-    if (asking.first) add(97, [copied("   It would be the first: from then on, only what you've let in can let others in.", DIM, 3)]);
-    const pair: Part[] = [[' '], ...yesNo(asking.allow === true)];
-    add(99, asking.sending ? [['   Answering…', DIM]] : fitOne(pair, [[['  '], ['(←→ Enter, or y/n · Esc later)', DIM]], [['  '], ['(Esc later)', DIM]]], cols));
+  const asked = admissionRows(view, cols, look);
+  if (asked.length) {
+    for (const row of asked) add(row.priority, row.parts);
     blank(46);
   }
 

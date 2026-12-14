@@ -142,7 +142,7 @@ import { threadGroups, type ThreadGroups, type ThreadsSeen } from '../../core/th
 import { lensChoice, presetLens, shownTitle } from '../../core/threads';
 import type { Board, Thread, ThreadLens, ThreadMessage } from '../../core/types';
 import { agentsOf, coordinatorOf, whoAnswers } from '../../core/whoAnswers';
-import { ago, type TabFrame } from './tabView';
+import { ago, type Part, type TabFrame } from './tabView';
 import { aimParts, answerable, latestFrom, named, placeChoices, reactOn, replyOn, threadPlace, withComment, type CardPlace } from './chatAim';
 import { homeStream, opens, reactable, type HomeStream, type StreamItem } from './homeStream';
 import { homeYarn, yarnWidth, type Colours, type HomeYarn, type Look } from './homeView';
@@ -328,6 +328,15 @@ export class ThreadsTab {
     return this.showing && (this.navigating !== undefined || this.lens?.own !== undefined || this.target() === NEW);
   }
 
+  // What has the keys of the chat, for the tab's own questions (a browser asking to act for the person, tricotTab.ts):
+  // `free` is the stream's line with nothing typed on it and nothing chosen, where a key is no message's yet, and the
+  // question may take y, n, the arrows, Enter and Esc ahead of the line; `typed`, the line holding a message being
+  // typed, which a question never takes a letter of; `busy`, the panel, a picker, a question or a message chosen.
+  get line(): 'free' | 'typed' | 'busy' {
+    if (!this.showing || this.target() !== NEW || this.chosen !== undefined) return 'busy';
+    return this.draftOf(NEW).line.empty ? 'free' : 'typed';
+  }
+
   show(): void {
     this.showing = true;
     this.back();
@@ -502,7 +511,7 @@ export class ThreadsTab {
   // ---- what it shows --------------------------------------------------------------------------
 
   // `colours`: how much colour the terminal draws, for the yarn (homeView.ts).
-  render(cols: number, rows: number, light: boolean, notice?: string, colours: Colours = '256'): TabFrame {
+  render(cols: number, rows: number, light: boolean, notice?: string, colours: Colours = '256', box?: Part[][]): TabFrame {
     this.size = { cols, rows };
     this.look = { colours, light };
     this.sync();
@@ -539,6 +548,7 @@ export class ThreadsTab {
           me: this.host.access?.me ?? '',
           now,
           ...(notice && { notice }),
+          ...(box?.length && { box }),
           ...(this.cards() && { cards: this.cards() }),
         },
         cols,
