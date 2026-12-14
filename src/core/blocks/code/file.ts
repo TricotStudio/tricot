@@ -9,7 +9,7 @@ import path from 'node:path';
 import { clip } from '../../format';
 import { BoardError } from '../../store/errors';
 import { GitError, git, repoTop } from '../git';
-import { fromHome, homePath, isHidden, outsideKeys, realPath } from '../homeFolder';
+import { fromHome, homePath, isHidden, outsideKeys, outsideSecrets, realPath, type HomePath } from '../homeFolder';
 import { CodeError, MAX_CODE, byteLength, checkCodeText, codeLines, sizeText } from './code';
 
 const MAX_FILE = 16 * 1024 * 1024; // a file read for some of its lines, at most
@@ -65,9 +65,21 @@ async function inRepository(real: string): Promise<{ path: string; ignored: bool
 // The code block a file makes, or some of its lines. Throws BoardError, saying
 // why, for a file outside the home folder or among its keys, one that isn't
 // text, or text over the 1 MB a code block holds.
-export async function fileCode(file: string, lines: string | undefined): Promise<FileCode> {
+//
+// `project`: the board's project folder, checked, when Files reads the file
+// of it a person opened. Then the file may be in a hidden folder of home that
+// holds no secrets (outsideSecrets), and what is hidden is judged from the
+// project folder, as the Files list judges it. An agent's code block never
+// passes it: its file is in none of home's hidden folders (outsideKeys).
+export async function fileCode(file: string, lines: string | undefined, project?: HomePath): Promise<FileCode> {
   const checked = homePath(file, FILE);
-  outsideKeys(checked, FILE.what);
+  if (project) {
+    const inside = path.relative(project.real, checked.real);
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new BoardError(`${FILE.what} leads outside the project folder.`);
+    outsideSecrets(checked, FILE.what);
+  } else {
+    outsideKeys(checked, FILE.what);
+  }
   const shown = fromHome(checked.parts);
   const range = lines === undefined ? undefined : lineRange(lines);
   const size = statSync(checked.real).size;
@@ -80,9 +92,10 @@ export async function fileCode(file: string, lines: string | undefined): Promise
   // code. In a repository, one is read unless git ignores it, as a diff of
   // the repository would show it (.github/, .eslintrc); the folders the
   // repository is in may be hidden (an agent's worktree in .claude/). Outside
-  // one, none is read.
+  // one, none is read. In a project folder, they are the folders below it:
+  // the folder itself may be hidden (~/.notes), as the list is walked from it.
   const repo = await inRepository(checked.real);
-  const hidden = repo ? repo.path.split('/').some(isHidden) : checked.parts.some(isHidden);
+  const hidden = project ? checked.parts.slice(project.parts.length).some(isHidden) : repo ? repo.path.split('/').some(isHidden) : checked.parts.some(isHidden);
   if (hidden && (!repo || repo.ignored)) {
     throw new BoardError(
       `${shown} is hidden, or in a hidden folder, and ${repo ? 'git ignores it' : "isn't in a git repository"}: hidden files hold keys and settings more often than code.`,

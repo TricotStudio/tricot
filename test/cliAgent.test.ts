@@ -355,9 +355,15 @@ describe('tricot <agent>', { skip: WINDOWS && 'starts shell-script stand-ins for
       assert.equal(board.folder, undefined);
     });
 
-    it('is made again without the folder when the board refuses it', async () => {
-      // A package file makes it a project, and a hidden folder of home holds keys and settings.
+    it('takes the folder when it is in a hidden folder of home that holds no secrets', async () => {
       const board = await madeIn('.work/app', ['package.json']);
+      assert.equal(board.title, 'app');
+      assert.equal(board.folder, '~/.work/app');
+    });
+
+    it('is made again without the folder when the board refuses it', async () => {
+      // A package file makes it a project, and a folder of home that holds keys is refused.
+      const board = await madeIn('.ssh/app', ['package.json']);
       assert.equal(board.title, 'app');
       assert.equal(board.folder, undefined);
     });

@@ -1,5 +1,5 @@
 import { BoardError } from './errors';
-import { homePath, outsideKeys } from '../blocks/homeFolder';
+import { homePath, outsideSecrets } from '../blocks/homeFolder';
 import type { Assets } from './assets';
 import type { BoardRepository } from './repository';
 import { composeParts, type ComposedParts } from './storePart';
@@ -99,7 +99,7 @@ export class Boards {
     const what = 'A project folder';
     if (value.trim().split(/[\\/]/).includes('..')) throw new BoardError('A project folder is a full path without .. in it.');
     const checked = homePath(value, { what, noun: 'folder', example: 'code/my-app' });
-    outsideKeys(checked, what);
+    outsideSecrets(checked, what);
     return value.trim();
   }
 

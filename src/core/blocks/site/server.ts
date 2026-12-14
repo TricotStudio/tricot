@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { SiteTypes } from './index';
 import type { AgentHalf, BlockOf, PartWords, PeopleHalf, ServerHalf } from '../kind';
 import { clip } from '../../format';
-import { homePath, isHidden } from '../homeFolder';
+import { homePath, isHidden, outsideDataFolders } from '../homeFolder';
 import { BoardError } from '../../store/errors';
 import { LIMITS, limited, required } from '../../store/validate';
 import { siteAsksDigest } from './agent';
@@ -24,16 +24,19 @@ const MAX_TITLE = 80; // a page's title, as the block keeps it
 
 // A site's folder, checked: a full path (~/ for the home folder) to a folder
 // that is there, inside the home folder and not the home folder itself
-// (homeFolder.ts), and not in a hidden folder (~/.ssh, ~/.config): those hold
-// keys and settings, not sites, and Tricot never serves them. Kept as given,
-// resolved; the site server checks it again, as the disk has it, each time it
-// serves it.
+// (homeFolder.ts), not in Tricot's own data folder or one that holds it, and
+// not in a hidden folder (~/.ssh, ~/.config, whatever else a project folder
+// may be): those hold keys and settings, not sites, and Tricot never serves
+// them. Kept as given, resolved; the site server checks it again, as the disk
+// has it, each time it serves it.
 export function siteFolder(value: string | undefined): string {
-  const { path: folder, parts } = homePath(value, { what: "A website's folder", noun: 'folder', example: 'my-site' });
+  const checked = homePath(value, { what: "A website's folder", noun: 'folder', example: 'my-site' });
+  const { path: folder, parts } = checked;
   const inside = parts.join(path.sep);
   if (parts.some(isHidden)) {
     throw new BoardError(`A website's folder can't be in a hidden folder (${clip(inside, 80)}): those hold keys and settings, not sites.`);
   }
+  outsideDataFolders(checked, "A website's folder", true);
   return folder;
 }
 

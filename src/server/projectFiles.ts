@@ -2,12 +2,14 @@
 // What the shapes are, and which files are kept out, is core/projectFiles.ts.
 //
 // The folder is checked as a website block's folder is (homePath): a full
-// path inside the home folder, not the home folder itself, nor one of its
-// hidden folders (~/.ssh). In git, the list is git's: the files it tracks and
-// the new ones it doesn't ignore, each with how it differs from the last
-// commit and the last of the recent commits that changed it. Outside git,
-// the folder is walked on disk, without hidden files and folders and without
-// node_modules, which nothing would mark as generated there.
+// path inside the home folder, not the home folder itself, and not Tricot's
+// own data folder. It may be a hidden folder of home (~/.notes) unless that
+// holds secrets (~/.ssh, ~/.config: outsideSecrets), though a block's folder
+// may not. In git, the list is git's: the files it tracks and the new ones
+// it doesn't ignore, each with how it differs from the last commit and the
+// last of the recent commits that changed it. Outside git, the folder is
+// walked on disk, without hidden files and folders and without node_modules,
+// which nothing would mark as generated there.
 //
 // A file is read as a code block reads one (fileCode: text only, at most
 // 1 MB, or the lines asked for), once its path is checked to stay inside the
@@ -21,7 +23,7 @@ import path from 'node:path';
 import { fileCode } from '../core/blocks/code/file';
 import { MAX_CODE, byteLength } from '../core/blocks/code/code';
 import { GitError, git, repoTop } from '../core/blocks/git';
-import { fromHome, homePath, outsideKeys, realPath, type HomePath } from '../core/blocks/homeFolder';
+import { fromHome, homePath, outsideSecrets, realPath, type HomePath } from '../core/blocks/homeFolder';
 import { MAX_PROJECT_FILES, WEEK_MS, imageTypeOf, keptOut, projectPath, type FileChange, type FileStatus, type ProjectFile, type ProjectFileText, type ProjectFiles, type ProjectGit } from '../core/projectFiles';
 import { BoardError } from '../core/store/errors';
 
@@ -34,7 +36,7 @@ const MAX_FOLDERS_WALKED = 20_000;
 // The folder, checked.
 export function projectFolder(folder: string): HomePath {
   const checked = homePath(folder, FOLDER);
-  outsideKeys(checked, FOLDER.what);
+  outsideSecrets(checked, FOLDER.what);
   return checked;
 }
 
@@ -182,8 +184,8 @@ function diskListing(real: string, now: number): ProjectFile[] {
 // saying why, for a path that leaves the folder, one the list keeps out, or
 // a file a code block can't hold.
 export async function readProjectFile(folder: string, file: string, lines?: string): Promise<ProjectFileText> {
-  const { name, real } = await projectFile(folder, file);
-  const code = await fileCode(real, lines);
+  const { name, real, checked } = await projectFile(folder, file);
+  const code = await fileCode(real, lines, checked);
   return { path: name, named: code.path, hash: hashOf(readFileSync(real)), text: code.text, start: code.start, ...(code.total !== undefined && { total: code.total }), ...(code.commit && { commit: code.commit }) };
 }
 
@@ -201,8 +203,9 @@ export async function projectImage(folder: string, file: string): Promise<{ real
 }
 
 // A file of the folder, checked as reading and writing it need: its path
-// from the folder, and where it really is. Throws BoardError, saying why.
-async function projectFile(folder: string, file: string): Promise<{ name: string; real: string }> {
+// from the folder, where it really is, and the folder checked. Throws
+// BoardError, saying why.
+async function projectFile(folder: string, file: string): Promise<{ name: string; real: string; checked: HomePath }> {
   const checked = projectFolder(folder);
   const name = projectPath(file);
   if (!name) throw new BoardError(`"${file.slice(0, 80)}" isn't a path from the project folder, such as src/index.ts.`);
@@ -218,7 +221,7 @@ async function projectFile(folder: string, file: string): Promise<{ name: string
   const why = keptOut(name, await isTracked(checked.real, name));
   if (why) throw new BoardError(`${name} isn't shown: ${why}.`);
   if (!statSync(real).isFile()) throw new BoardError(`${name} isn't a file.`);
-  return { name, real };
+  return { name, real, checked };
 }
 
 const hashOf = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');

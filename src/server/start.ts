@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type Express } from 'express';
+import { keepOutDataFolder } from '../core/blocks/homeFolder';
 import { Store, type StoreOptions } from '../core/store';
 import { loadToken, isLoopbackHost, tokenFile } from './access';
 import type { ApiParts } from './apiParts';
@@ -124,6 +125,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   securePrivateDir(dataDir);
   // Two servers on one data folder would overwrite each other's saves.
   await acquireLock(dataDir);
+  // Its keys and boards are in no path a person or an agent names (a project
+  // folder, a block's file, a website's folder), whatever the folder is called.
+  const keepOut = keepOutDataFolder(dataDir);
   try {
     const store = storeOf(options, dataDir);
     store.load();
@@ -201,11 +205,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         await store.flush();
         leads.carryOut();
         releaseLock(dataDir);
+        keepOut();
         httpServer.closeAllConnections();
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       })());
     return { url, mcpUrl, token, port, host, dataDir, siteFrames: sites?.frameSource, unused: leases.unused, close };
   } catch (error) {
+    keepOut();
     releaseLock(dataDir);
     throw error;
   }

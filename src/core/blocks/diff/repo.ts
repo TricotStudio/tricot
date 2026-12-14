@@ -57,8 +57,9 @@ function checkedPaths(paths: string[] | undefined): string[] {
 }
 
 // The repository a folder is in, checked: inside the home folder, not in a
-// hidden folder of it, and its top folder too (a repository of the whole
-// home folder is refused).
+// hidden folder of it (a board's project folder may be one that holds no
+// secrets, but a diff's repository may not) nor in Tricot's own data folder,
+// and its top folder too (a repository of the whole home folder is refused).
 async function repository(folder: string): Promise<{ checked: HomePath; top: string }> {
   const checked = homePath(folder, REPO);
   outsideKeys(checked, REPO.what);

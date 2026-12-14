@@ -10,7 +10,9 @@
 // .vscode/), which hold settings and keys more often than the project's
 // code. A project's own hidden folders that git tracks (.github/) are in.
 // Outside git, nothing tracks anything, so no hidden file is in, as code
-// blocks read files outside a repository (blocks/code/file.ts).
+// blocks read files outside a repository (blocks/code/file.ts). Hidden means
+// below the project folder: the folder itself may be a hidden folder of the
+// home folder (~/.notes), which blocks/homeFolder.ts allows unless it holds secrets.
 
 // One file, from the project folder.
 export interface ProjectFile {
