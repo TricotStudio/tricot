@@ -441,6 +441,8 @@ function useMentionMenu(value: string, onValue: (value: string) => void, skills:
   // a cell's list open, they do the same, and Escape closes the list first.
   const onKey = (e: KeyboardEvent<Field>): boolean => {
     if (!open || e.metaKey || e.ctrlKey || e.altKey) return false;
+    // A key that is part of composing (the Mac's Dictation, an input method) belongs to it: Enter or Tab confirms its text, it doesn't pick a row.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return false;
     const cells = tagging?.agent ? cellsOf(tagging.agent) : [];
     const at = inCell ? cells.indexOf(inCell) : -1;
     if (e.key === 'ArrowRight' && tagging && cells.length) {

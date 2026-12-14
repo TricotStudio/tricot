@@ -176,6 +176,7 @@ const timeline = () => ({
   hours: [...document.querySelectorAll('.board-timeline svg.yarn .yarn-hour')].map((t) => t.textContent),
   skein: Boolean($('.board-timeline .timeline-skein-button .yarn-ball')),
   threadsInBar: Boolean($('.timeline-foot .chat-threads')),
+  mic: Boolean($('.timeline-foot .chat-bar button.chat-mic[aria-label="Dictate"]')),
 });
 const results = {};
 const root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -285,6 +286,6 @@ export interface Results {
   panel?: { open: boolean; headings: string[]; rows: string[]; notify: { label: string; on: boolean } | null };
   opened?: { panelClosed: boolean; home: boolean; docked: boolean; text: boolean };
   mention?: { hash: string; shown: boolean };
-  timeline: { hash: string; shown: boolean; conversation: string; work: string; bar: boolean; dock: boolean; yarn: boolean; hours: string[]; skein: boolean; threadsInBar: boolean };
+  timeline: { hash: string; shown: boolean; conversation: string; work: string; bar: boolean; dock: boolean; yarn: boolean; hours: string[]; skein: boolean; threadsInBar: boolean; mic: boolean };
   fullAddress: BoardShown;
 }

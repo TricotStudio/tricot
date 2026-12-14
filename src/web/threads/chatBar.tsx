@@ -10,7 +10,9 @@ import { openConnect, toolOf, useConnectedAgents, useInstalledAgents } from '../
 import { useAgents } from '../agents';
 import { DrawOptions, DrawToolbar, useDrawTools } from '../canvas';
 import { useCardKinds } from '../shared/cardKindsContext';
+import { useDictation } from '../shared/dictation';
 import { MentionInput, type LensChoice } from '../shared/mentions';
+import { DictateButton } from './dictateButton';
 import { addPictures, droppedPictures, pastedPictures, PictureChips, uploading, type BarPictures } from './pictures';
 import './chatBar.css';
 
@@ -110,16 +112,28 @@ export function ChatBar(props: Props) {
     take(files);
     field.current?.focus();
   };
+  // The microphone writes into the field (shared/dictation.ts). A send lets go of it first,
+  // so no word it hears late is written into the bar once it is cleared.
+  const dictation = useDictation(value, onValue);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
+    dictation.halt();
     setPictureError(null);
     if (holding) setHeldSaid(true);
     onSend();
   };
   // Floating, Esc lets go of the bar, keeping what's typed, and nothing else;
   // docked, it closes the conversation (threads.tsx).
+  // Listening, or with its note up, Escape is the microphone's and nothing else's: it stops, or puts the note away.
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' && (dictation.listening || dictation.note)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (dictation.listening) dictation.stop();
+      else dictation.dismiss();
+      return;
+    }
     if (event.key !== 'Escape' || docked) return;
     field.current?.blur();
     if (ownEscape) event.stopPropagation();
@@ -157,6 +171,7 @@ export function ChatBar(props: Props) {
       />
       <ApprovalChip />
       <Listening quiet={docked} replying={replying} to={to} />
+      <DictateButton dictation={dictation} field={field} />
       <button
         type="submit"
         className={`chat-send${ready ? ' is-ready' : ''}`}

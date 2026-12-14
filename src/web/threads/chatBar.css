@@ -627,6 +627,85 @@
   opacity: 0.88;
 }
 
+/* The microphone, before Send: dictates into the field, on this computer
+   only (shared/dictation.ts). Listening it takes the danger colour, as a
+   recording does, with a gentle pulse that reduced motion leaves out. */
+.chat-dictate {
+  flex: none;
+  display: inline-flex;
+}
+.chat-mic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.chat-mic .icon {
+  width: 16px;
+  height: 16px;
+}
+.chat-mic:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.chat-mic.is-busy {
+  color: var(--faint);
+  cursor: progress;
+}
+.chat-mic.is-listening {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-mic.is-listening {
+    animation: mic-listening 1.6s ease-in-out infinite;
+  }
+}
+@keyframes mic-listening {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 32%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 0%, transparent);
+  }
+}
+
+/* What the microphone has to say, over it: the ask to download English, the
+   download going on, a browser that can't keep the audio local, a refusal. */
+.dictate-pop {
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 16px));
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dictate-pop p {
+  margin: 0;
+}
+.dictate-pop p + p {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.dictate-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 /* What went wrong, just above the bar. */
 .chat-error {
   position: absolute;
