@@ -13,7 +13,7 @@ import { boardTopics, threadTopics } from '../../../core/topics';
 import { boardKey, type Actor, type Board, type Thread, type ThreadStatus } from '../../../core/types';
 import { answeringCoordinator, maySay } from '../../../core/whoAnswers';
 import type { Presence } from '../../presence';
-import { closeTakenBack, closeWrapUp } from '../../sessions';
+import { closeTakenBack, closeWrapUp, ownerStanding, type OwnerStanding } from '../../sessions';
 import { text as textField } from '../../../core/schemas/text';
 import type { GuideTopic } from '../guide';
 import { defineTool, text, type Tool } from '../tool';
@@ -59,6 +59,31 @@ function sentWords(routed: { from: Thread; to: Thread; moved: boolean }, whose: 
   return routed.moved
     ? `Moved their message into ${where}. The thread they asked it in held nothing else, so it is gone, and the person is taken there.`
     : `Sent it to ${where}. You said where it went in "${clip(routed.from.title, 80)}", and the person is taken there.`;
+}
+
+// Where the owner of a thread stands as the board stores it now (sessions.ts ownerStanding), asked again after a word is kept,
+// as that may be the one that makes a launch: a steer or a person's follow-up waits on its owner, and a follow-up sets done
+// work back to working. None with no presence to ask, or for a thread with no owner.
+export function standingOf(store: Store, presence: Presence | undefined, threadId: string): OwnerStanding | undefined {
+  const { board, thread } = store.getThread(threadId);
+  return presence && thread.owner ? ownerStanding(presence, board, thread as Thread & { owner: string }) : undefined;
+}
+
+// Why nothing starts an owner that isn't running, and what would, said of a word kept for it (`it`: "your steer", "this"):
+// it isn't an agent Tricot starts (its thread has no launch, as a session connected by hand), so the person who runs it
+// must; or no Tricot terminal on the board holds a coordinator that starts its agent, so it starts once one runs.
+function staysWords(thread: Pick<Thread, 'launch'>, why: 'by-hand' | 'no-terminal', it: string): string {
+  if (why === 'by-hand') return `Tricot doesn't start it, as it isn't an agent Tricot starts: it reads ${it} once the person who runs it starts it`;
+  const agent = thread.launch ? (findAgent(thread.launch)?.name ?? thread.launch) : 'its agent';
+  return `nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts ${agent}: it starts, and reads ${it} first, once Tricot's terminal runs one here`;
+}
+
+// What a word kept in a thread says of whether its owner reads it, said of a person's follow-up sent on: from where the
+// owner stands once it is kept. With no presence to ask, what it always said.
+function hearsWords(standing: OwnerStanding | undefined, thread: Pick<Thread, 'launch'>): string {
+  if (!standing || standing.is === 'running') return 'it hears it now';
+  if (standing.is === 'starts') return "it isn't running, so Tricot starts it again to read it";
+  return `it isn't running, and ${staysWords(thread, standing.why, 'this')}`;
 }
 
 // Tricot's terminal starts a role's session on its board, which its first message names: it has no board to find, and
@@ -328,7 +353,11 @@ function routeToThread({ store, getActor, options }: ToolContext, seat: Seat, sa
         return text(
           sentWords(
             routed,
-            !owner ? ': no agent owns it, so whoever answers there takes it' : !out && samePerson(owner, actor.name) ? ', which you own: take it up there, or hand it on with its thread id' : `, which ${owner} owns: it hears it now`,
+            !owner
+              ? ': no agent owns it, so whoever answers there takes it'
+              : !out && samePerson(owner, actor.name)
+                ? ', which you own: take it up there, or hand it on with its thread id'
+                : `, which ${owner} owns: ${hearsWords(standingOf(store, options.presence, routed.to.id), routed.to)}`,
           ),
         );
       }
@@ -456,7 +485,7 @@ function coordinatorTalk({ store, getActor, options }: ToolContext, seat: Seat, 
 
 // Steers the owner of a thread the agent handed work out to, or answers what it asked.
 function steerThread(context: ToolContext, words: RoleWords): Tool {
-  const { store, getActor } = context;
+  const { store, getActor, options } = context;
   return defineTool({
     name: 'steer_thread',
     title: 'Steer a thread',
@@ -468,6 +497,7 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
         "Steer a thread's owner when you know something its work needs and it can't see: what another thread settled or is changing, a change of plan, files another owner is in. Answer what an owner asks you (ask_coordinator) the same way, never with reply_in_thread. A person's follow-up is theirs to say: send it on with route_to_thread.",
         "Keep a steer to a few sentences: what to do, and why. Its owner reads it at the top of its next Tricot call while it works, and is woken for it only if its turn ends first. What people said in the thread outweighs it: where the two disagree, the owner follows them and asks them.",
         "A person's pairing session you started is yours to steer, close or restart too, though you sent it nothing: Open work says whose pairing it is and on which page. Its person leads it, and their word wins over yours; it sets its thread done itself once they leave the page.",
+        "The answer says whether its owner is running, and when it isn't, whether Tricot starts it again or nothing does. A steer to done work whose owner isn't running sets the work back to working, and Tricot starts the owner again to read it.",
       ].join('\n'),
     ),
     schema: {
@@ -475,19 +505,39 @@ function steerThread(context: ToolContext, words: RoleWords): Tool {
       body: fields.message.describe('The steer, or the answer to what its owner asked, in Markdown and a few sentences'),
     },
     handler: async ({ thread_id, body }) => {
-      const actor = getActor();
       const { thread } = ownerToSpeakTo(context, thread_id, TALK_KINDS.steer, STEERING);
-      return text(steeredWords(store.postMarked(thread_id, body, actor, { said: TALK_KINDS.steer.key, for: thread.owner }), thread.owner));
+      return text(steerOwner(store, options.presence, getActor(), thread_id, body, thread.owner).answer);
     },
   });
 }
 
+// Keeps a coordinator's steer for the owner of a thread (steer_thread, and a plain reply kept as one, reply_in_thread),
+// and says what became of it (steeredWords). A steer to done work whose owner isn't running sets the work back to
+// working with it, in the store, as a person's follow-up sent on does (store/threads.ts postToThread `reopens`): nothing
+// starts an owner for done work, so it would never read it, and its work is no longer done. Where its owner runs, the
+// steer is kept as it always was and the work stays as it is, and with no presence to ask, nothing is reopened.
+export function steerOwner(store: Store, presence: Presence | undefined, actor: Actor, threadId: string, body: string, owner: string): { steered: Thread; answer: string } {
+  const { board, thread } = store.getThread(threadId);
+  const done = thread.status === 'done';
+  const steered = store.postMarked(threadId, body, actor, { said: TALK_KINDS.steer.key, for: owner }, { reopens: done && presence !== undefined && !ownerRunning(presence, board, owner) });
+  const reopened = done && steered.status === 'working';
+  return { steered, answer: steeredWords(steered, owner, standingOf(store, presence, threadId), reopened) };
+}
+
 // What a coordinator is told once it steered a thread's owner (steer_thread, and a plain reply kept as a steer,
-// reply_in_thread): who reads it and when, or that the loop guard held it.
-export function steeredWords(posted: Thread, owner: string): string {
+// reply_in_thread): who reads it and when, or that the loop guard held it; and, from where the owner stands once it is
+// kept (`standing`, sessions.ts ownerStanding), that it isn't running and whether Tricot starts it (its first call then
+// reads the steer) or nothing does, and what would; and that the steer set its work back to working (`reopened`, which
+// steerOwner says when it was done). With no `standing` to say, what it always said.
+export function steeredWords(posted: Thread, owner: string, standing?: OwnerStanding, reopened = false): string {
+  const where = `thread "${clip(posted.title, 80)}"`;
   const held = posted.messages.at(-1)?.held;
-  if (held) return `Kept in thread "${clip(posted.title, 80)}", but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`;
-  return `Steered ${owner} in thread "${clip(posted.title, 80)}": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`;
+  if (held) return `Kept in ${where}, but agents have gone back and forth there ${held} times since a person last wrote, so it wakes no one and the work waits on people.`;
+  if (reopened && standing?.is === 'starts') return `Steered ${owner} in ${where} and set its work back to working: ${owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
+  if (reopened && standing?.is === 'stays') return `Kept your steer in ${where} and set its work back to working, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your steer')}.`;
+  if (standing?.is === 'starts') return `Steered ${owner} in ${where}, though it isn't running: Tricot starts it again, and it reads your steer at the top of its first Tricot call.`;
+  if (standing?.is === 'stays') return `Kept your steer in ${where}, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your steer')}.`;
+  return `Steered ${owner} in ${where}: it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`;
 }
 
 // The thread a coordinator's word to its owner names (a steer, a close, a restart: core/talkKinds.ts), where it may say
@@ -639,11 +689,11 @@ function restartThread(context: ToolContext, words: RoleWords): Tool {
           `Kept your note in ${where}, but ${owner} isn't restarted: the Tricot terminal it runs in is older than this Tricot (an update restarts Tricot, not a terminal already running) and doesn't close a session for a restart, so its session runs on and never reads your note. Ask the person to quit that terminal's tricot command and run it again: ${owner} then starts again on the same thread, carrying on where its agent can, ${reads}.`,
         );
       }
-      return text(
-        running
-          ? `Restarting ${owner} on ${where}: Tricot closes its session and starts it again on the same thread, carrying on where its agent can, ${reads}.`
-          : `Starting ${owner} again on ${where}: it isn't running, so Tricot starts it, carrying on where its agent can, ${reads}.`,
-      );
+      if (running) return text(`Restarting ${owner} on ${where}: Tricot closes its session and starts it again on the same thread, carrying on where its agent can, ${reads}.`);
+      // Not running: the note waiting on it starts it where a terminal would (sessions.ts ownerStanding), as it is kept now.
+      const standing = standingOf(store, options.presence, thread_id);
+      if (standing?.is === 'stays') return text(`Kept your note in ${where}, but ${owner} isn't running, and ${staysWords(posted, standing.why, 'your note')}.`);
+      return text(`Starting ${owner} again on ${where}: it isn't running, so Tricot starts it, carrying on where its agent can, ${reads}.`);
     },
   });
 }

@@ -10,7 +10,7 @@ import { maySay } from '../../../core/whoAnswers';
 import { AGENT_TALK, THEN_WAIT, toAgentsNote } from '../wording';
 import { defineTool, text, type Tool } from '../tool';
 import type { ToolContext } from './context';
-import { steeredWords } from './roles';
+import { steerOwner } from './roles';
 import { agentBoard } from '../backlog';
 
 // What ^Name means in a person's message, for the guide: built from LENSES, so
@@ -106,9 +106,10 @@ export function threadTools({ store, getActor, words, options, session: { told, 
         const maySteer = (board: Board, thread: Thread) => maySay(TALK_KINDS.steer, board, thread, actor.name, options.presence?.list(boardKey(board)) ?? []);
         const owner = refs?.length ? undefined : store.steeredOwner(thread_id, body, actor, maySteer);
         if (owner) {
-          const steered = store.postMarked(thread_id, body, actor, { said: TALK_KINDS.steer.key, for: owner });
+          // As steer_thread does it: done work whose owner isn't running is set back to working, and what is said of whether its owner reads it.
+          const { steered, answer } = steerOwner(store, options.presence, actor, thread_id, body, owner);
           told.read(steered.messages.at(-1)!.id);
-          return text(`${steeredWords(steered, owner)} It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`);
+          return text(`${answer} It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`);
         }
         const thread = store.postToThread(thread_id, body, actor, refs);
         told.read(thread.messages.at(-1)!.id);

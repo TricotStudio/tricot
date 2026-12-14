@@ -10,7 +10,9 @@
 // session by its name:
 //
 // - Starting: which owners a terminal starts (launchesFor), from the threads
-//   at work, or with a word waiting, whose owner no one answers for.
+//   at work, or with a word waiting, whose owner no one answers for, and, for
+//   the tools that say a word to an owner, whether it runs or Tricot starts it
+//   now or nothing does (ownerStanding).
 // - Closing: where the work of the owners a terminal holds stands, and which of
 //   them it closes and why (ownersNow), each reason one rule of CLOSE_RULES:
 //   its thread deleted, its session restarted by its coordinator, its thread
@@ -68,6 +70,25 @@ export function launchesFor(presence: Presence, board: Board, held: readonly str
   return launchesOn(board, (name) => presence.answers(key, name), presence.list(key)).filter((launch) => mine.has(launch.agent) || (!onBoard.has(launch.agent) && lastSeenIsMine));
 }
 
+// Where the owner of a thread stands now, for a tool that says a word to it (steer_thread, restart_thread, route_to_thread,
+// server/mcp/tools/roles.ts): it runs (a session of its name answers, as launchesFor tests it); or it doesn't and Tricot
+// starts it, as a terminal on the board would by launchesFor, asked of each terminal's held names so no second copy of
+// its rule is kept; or it doesn't and nothing starts it, because it isn't an agent Tricot starts (`by-hand`: its thread
+// has no launch, as a session connected by hand), or no terminal on the board holds a coordinator that starts its agent
+// kind (`no-terminal`). Read from the thread as the board stores it: ask it again after a word is kept, which may be
+// the one that makes a launch (a steer waits on its owner, and a person's follow-up or a coordinator's steer to an owner
+// that isn't running sets done work back to working, store/threads.ts postToThread), so done work is never asked.
+export type OwnerStanding = { is: 'running' } | { is: 'starts' } | { is: 'stays'; why: 'by-hand' | 'no-terminal' };
+
+export function ownerStanding(presence: Presence, board: Board, thread: Thread & { owner: string }): OwnerStanding {
+  const key = boardKey(board);
+  if (presence.answers(key, thread.owner)) return { is: 'running' };
+  const held = new Map<string, string[]>();
+  for (const { holder, name } of presence.sleepers.heldOn(key)) held.set(holder, [...(held.get(holder) ?? []), name]);
+  if ([...held.values()].some((names) => launchesFor(presence, board, names).some((launch) => launch.thread === thread.id))) return { is: 'starts' };
+  return { is: 'stays', why: thread.launch ? 'no-terminal' : 'by-hand' };
+}
+
 // ---- which owners close, and why ------------------------------------------------
 
 // An owner a terminal holds, as the rules weigh it: its record (sleepers.ts: asleep or not since `at`, and what is due
@@ -117,9 +138,12 @@ export const CLOSE_RULES: readonly CloseRule[] = [
   // back (core/roles.ts closeStands, the one rule the close's wrap-up reads too). It closes at once, with no wait for its
   // quiet hour.
   { why: 'closed', closes: (owner) => owner.thread?.status === 'done' && closeStands(owner.thread, owner.asked) !== undefined },
-  // Its thread done, and it asleep for QUIET_CLOSE_MS with nothing due for it, as its record says: a coordinator's word
-  // in a done thread doesn't set it back to work, so an owner whose wake for it failed is kept, or the word would be
-  // lost with no fresh owner to read it. One at work, waiting on people or in review is never closed so.
+  // Its thread done, and it asleep for QUIET_CLOSE_MS with nothing due for it, as its record says: a coordinator's steer
+  // in a done thread whose owner runs doesn't set it back to work (one to an owner that isn't running does, and starts it
+  // again, store/threads.ts postToThread `reopens`), so an owner whose wake for it failed is kept, or the steer would be
+  // lost with no fresh owner to read it; one closed here isn't running, so a person's word, a follow-up sent on to it or
+  // a coordinator's steer in its thread then sets its work back to working and starts it again. One at work, waiting on
+  // people or in review is never closed so.
   { why: 'quiet', closes: (owner, now) => owner.thread?.status === 'done' && owner.asleep && owner.due === undefined && now - owner.at >= QUIET_CLOSE_MS },
 ];
 

@@ -89,14 +89,16 @@ export interface Marked {
 // coordinator's word that it sent a message on (`routed`), a person's message
 // a coordinator moved here from the thread it was asked in (`movedFrom`), one
 // agent's word to another, marked (`marked`), or the summary a coordinator
-// closes the work with (`closing`, closeThread); and the pictures sent with it
-// (`images`: asset ids an upload saved), a person's own, or theirs carried
-// where a coordinator moves or hands on their message.
+// closes the work with (`closing`, closeThread); that it sets done work back to
+// work (`reopens`, postMarked); and the pictures sent with it (`images`: asset
+// ids an upload saved), a person's own, or theirs carried where a coordinator
+// moves or hands on their message.
 export interface PostedAs {
   routed?: { sent: NonNullable<ThreadMessage['sent']>; summary: string };
   movedFrom?: string;
   marked?: Marked;
   closing?: true;
+  reopens?: true;
   images?: string[];
 }
 
@@ -386,7 +388,9 @@ export class Threads {
   // `movedFrom`: a person's message a coordinator moved here, from the thread it was asked in.
   // `marked`: one agent's word to another (postMarked), which @-mentions that agent first, or a coordinator's hand-off
   // of a person's words to the owner (routeToThread), which reads as the plain message it was but for its mark.
-  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing, images }: PostedAs = {}): Thread {
+  // `reopens`: a coordinator's steer to done work whose owner isn't running (postMarked): it sets the work back to work
+  // with the steer, as a person's word does, and logs the change, unless the loop guard held it, which wakes no one.
+  postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, { routed, movedFrom, marked, closing, reopens, images }: PostedAs = {}): Thread {
     const { board, thread } = this.repo.getThread(threadId);
     guardArchived(board);
     const text = limited(required(body, 'A message'), THREAD_TEXT_LIMIT, 'A message');
@@ -453,7 +457,8 @@ export class Threads {
     };
     thread.messages.push(message);
     thread.updatedAt = now;
-    if (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done')) thread.status = 'working';
+    const reopened = Boolean(reopens && talk && to && !held && thread.status === 'done');
+    if (reopened || (actor.kind === 'human' && (thread.status === 'needs-you' || thread.status === 'done'))) thread.status = 'working';
     // A tell or an ask no coordinator is there to hear is left in the thread, for no one. A hand-off is logged as the
     // plain reply it was.
     const said = talk && kind;
@@ -461,6 +466,7 @@ export class Threads {
     const unheard = talk && !to ? ', with no coordinator to hear it' : '';
     const summary = routed?.summary ?? `${replied} thread "${clip(thread.title, 60)}"${own ? `, through the ${own.name} lens` : ''}${unheard}: "${clip(text, 200)}"`;
     this.repo.record(board, actor, routed ? 'thread_routed' : 'thread_replied', summary, { item: thread.id }, { at: now, mentions, commentId: message.id, held: Boolean(held) });
+    if (reopened) this.repo.record(board, actor, 'thread_status_changed', `set the work of thread "${clip(thread.title, 60)}" back to work with its steer to ${to}, which wasn't running`, { item: thread.id }, { at: now });
     if (talk && held) this.heldForPeople(board, thread, actor, held);
     return thread;
   }
@@ -475,8 +481,10 @@ export class Threads {
   // person writes there (heldForPeople). An owner's tell or ask for no one, as
   // no coordinator is on the board, is kept there, @-mentions no agent, whoever
   // its text names, and wakes no one: only the people its text names. A
-  // hand-off is no talk between them, and only routeToThread sends one.
-  postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread {
+  // hand-off is no talk between them, and only routeToThread sends one. A steer may set done work back to work
+  // (`reopens`, which the caller asks once it knows the owner isn't running: the store has no presence), as a person's
+  // follow-up sent on does, so its owner is started again to read it; a steer the guard holds never does.
+  postMarked(threadId: string, body: string, actor: Actor, marked: Marked, { reopens }: { reopens?: boolean } = {}): Thread {
     if (actor.kind !== 'agent') throw new BoardError('Only an agent tells, asks or steers in a thread: a person writes there as themselves.');
     const { board, thread } = this.repo.getThread(threadId);
     const kind = talkKind(marked.said);
@@ -498,7 +506,10 @@ export class Threads {
     const topics = marked.topics?.length ? topicsOf(this.carried(kind.key, 'topics', marked.topics)) : undefined;
     // A word that ends the work (a close) keeps the summary Tricot sets it done with, apart from its words (core/roles.ts).
     const summary = kind.ends === 'work' ? limited(required(marked.summary, 'A summary'), CLOSE_SUMMARY_LIMIT, 'A summary') : undefined;
-    return this.postToThread(threadId, body, actor, [], undefined, { marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }), ...(summary && { summary }) } });
+    return this.postToThread(threadId, body, actor, [], undefined, {
+      marked: { said: kind.key, ...(to && { for: to }), ...(files && { files }), ...(topics?.length && { topics }), ...(summary && { summary }) },
+      ...(reopens && { reopens: true as const }),
+    });
   }
 
   // The owner an agent's plain reply in a thread speaks to when it is a steer in all but name, to be kept as one

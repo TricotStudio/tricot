@@ -54,7 +54,8 @@
 // their own; one stopped from it is hung up, as a closing window would, and
 // leaves at once (T19): gone from the strip and the tab's list, those after
 // it move up a number, so the digits still pick what shows, and its place
-// among the nine is free. One that ends on its own stays, saying so.
+// among the nine is free. One that ends on its own stays, saying so, until its
+// owner starts again, which takes its place, or the place is needed (launchOwners).
 //
 // An agent of a kind Tricot can wake (its registry entry's `wakes`, given
 // here as HostedAgent.wakes) ends its turn when it has nothing to do, and the
@@ -199,6 +200,7 @@ interface Agent extends AgentNow {
   index: number;
   thread?: string; // the thread it owns, as an orchestrator Tricot started for it
   rangAt?: number; // when it last rang its bell or sent a notification
+  endedAt?: number; // when it ended, for the tab that ended longest ago to go first when room is needed
   lastDrawn?: number; // when it last changed its screen above its prompt (screen.ts write), as lastOutput is when it last wrote anything
   drawingSince?: number; // when its latest run of that, without a break of DRAWING_GAP_MS, began
   id?: string;
@@ -226,13 +228,17 @@ interface Selecting {
 export const TRICOT_TAB = -1;
 export const MAX_AGENTS = 9; // as many as the switch key's digits pick
 const RELAUNCH_MS = 2 * 60_000; // a thread's owner that ended is started again after this, at the soonest
+// What sets an owner's done thread back to work, and so starts it again (store/threads.ts): a person's word there, a
+// follow-up a coordinator sends on to it, or a coordinator's steer to an owner that isn't running, as one this terminal
+// closed isn't; and on a pairing's page a person's request. The strip says it plainly.
+const REOPENS = 'a word there starts it again';
 // How this terminal closes an owner the board names in each close list of its reply (core/wakeWire.ts), and what it
 // says: whether it closes one while its tab shows, and whether it starts it again at once (`again`) rather than
 // RELAUNCH_MS later. Its reports name these lists (WakeReport.hears), so the board knows which of its reasons this
 // terminal acts on: a list the wire gains is heard here once it has its entry.
 const CLOSING: Record<CloseList, { said: string; onShow: boolean; again?: true }> = {
   closes: { said: 'closed: its thread was deleted.', onShow: true },
-  quiet: { said: 'closed: its thread is done, and a word there starts it again.', onShow: false },
+  quiet: { said: `closed: its thread is done, and ${REOPENS}.`, onShow: false },
   restarts: { said: 'closed to start again: its coordinator restarted it on its thread.', onShow: true, again: true },
 };
 const COLOUR_WAIT_MS = 500;
@@ -293,6 +299,7 @@ export function startHost(options: HostOptions): Host {
   const launching = new Map<string, string>(); // owners of threads being made to start: thread id -> agent kind
   const ownerStatus = new Map<string, ThreadStatus>(); // where each orchestrator's thread stands, as the board last said, by name lower-cased
   const launched = new Map<string, number>(); // when each thread's owner was last started here, by thread id
+  const taking = new Map<string, Agent>(); // owners being made to start in the tab of their own session that ended: thread id -> that tab
   const roles = new Map<string, RoleName>(); // the role each thread's owner is started as, an orchestrator or a pairing session of its own (core/roles.ts), by thread id
   const wakes = new Wakes({
     ...options.wakeTiming,
@@ -749,10 +756,21 @@ export function startHost(options: HostOptions): Host {
     }
   }
 
+  // A tab that ended and is given up (its owner's session starts again, or its place is needed): its screen and what held
+  // it are let go, and it leaves the final report, which names the agents that ran.
+  function retire(agent: Agent): void {
+    const at = all.indexOf(agent);
+    if (at >= 0) all.splice(at, 1);
+    agent.pty?.dispose();
+    agent.screen.dispose();
+    takeAway(agent);
+  }
+
   function ended(agent: Agent, exitCode: number): void {
     if (agent.state === 'ended') return;
     agent.state = 'ended';
     agent.exitCode = exitCode;
+    agent.endedAt = now();
     wakes.remove(agent.name);
     takeAway(agent);
     // With a Tricot tab, it stays, saying so, until the person quits or adds one.
@@ -761,8 +779,9 @@ export function startHost(options: HostOptions): Host {
     schedule();
   }
 
-  function startAgent(spec: HostedAgent): Agent {
-    const index = agents.length;
+  // `takes`: the tab of the same owner's session that ended, where this one opens instead of in a tab beside it.
+  function startAgent(spec: HostedAgent, takes?: Agent): Agent {
+    const index = takes ? takes.index : agents.length;
     const agent: Agent = { index, name: spec.name, ...(spec.id && { id: spec.id }), ...(spec.runsOn && { runsOn: spec.runsOn }), ...(spec.cleanup && { cleanup: spec.cleanup }), state: 'starting', screen: undefined as unknown as AgentScreen };
     const hidden = () => agents[visible] !== agent;
     const gone = () => !agents.includes(agent); // stopped from the Tricot tab: it no longer reaches the person
@@ -800,7 +819,12 @@ export function startHost(options: HostOptions): Host {
       colours,
       kitty,
     );
-    agents.push(agent);
+    if (takes) {
+      clearSelection(); // the tab shows another screen now
+      if (visible === index) scroll = undefined;
+      agents[index] = agent;
+      retire(takes);
+    } else agents.push(agent);
     all.push(agent);
     let pty: Pty;
     try {
@@ -809,6 +833,7 @@ export function startHost(options: HostOptions): Host {
       void agent.screen.write(`Couldn't start ${spec.name}: ${error instanceof Error ? error.message : error}\r\n`);
       agent.state = 'ended';
       agent.exitCode = 127;
+      agent.endedAt = now();
       takeAway(agent);
       return agent;
     }
@@ -857,7 +882,7 @@ export function startHost(options: HostOptions): Host {
   // offered again meanwhile.
   function addAgent(id: string): string | undefined | Promise<string | undefined> {
     if (quitting || finished) return undefined;
-    if (agents.length + adding.size >= MAX_AGENTS) return `${MAX_AGENTS} agents is as many as ${key.label} and a digit can pick.`;
+    if (agents.length + adding.size >= MAX_AGENTS && !reclaimEnded()) return `${MAX_AGENTS} agents is as many as ${key.label} and a digit can pick.`;
     const made = setup?.make?.(id);
     if (!made) return "Agents can't be added here.";
     const begin = (ready: HostedAgent | { problem: string }): string | undefined => {
@@ -879,14 +904,18 @@ export function startHost(options: HostOptions): Host {
   // (core/roles.ts): each starts in a tab of its own, behind the one showing,
   // as many at once of each agent kind as the run allows, so each coordinator
   // has its own. One that ended is started again once RELAUNCH_MS have gone,
-  // should its thread still be at work; one that can't start says why in the strip.
+  // should its thread still be at work, in the tab it ended in, which its new
+  // session takes (startAgent); one that can't start says why in the strip.
   //
   // Only an owner at work counts towards those at once: one whose thread waits
   // on people (a question, or their review), or is done, sleeps and costs
-  // nothing. When the tabs are full, the owner whose thread is done and that
-  // has been quiet longest closes to make room; one done also closes once it
-  // has slept an hour, room or not (tendOwners); a word in its thread later
-  // starts it again, on the session it had where its agent can (setup.launch).
+  // nothing. A tab whose owner ended holds a place for no start but its own:
+  // when the tabs are full, the one that ended longest ago is given up first
+  // (reclaimEnded), then the owner whose thread is done and that has been quiet
+  // longest closes to make room; one done also closes once it
+  // has slept an hour, room or not (tendOwners); a person's word in its thread
+  // or a follow-up sent on to it later starts it again, on the session it had
+  // where its agent can (setup.launch).
   // One whose work waits for review is never closed so: it
   // commits that work once the person approves it.
   //
@@ -920,35 +949,69 @@ export function startHost(options: HostOptions): Host {
         continue;
       }
       if (now() - (launched.get(wanted.thread) ?? -Infinity) < RELAUNCH_MS) continue;
-      if (agents.length + adding.size + launching.size >= MAX_AGENTS && !makeRoom()) {
+      // An owner whose session ended has its tab still: its new session takes that one, so it needs no place of its own.
+      const own = endedTabOf(wanted.thread);
+      if (!own && agents.length + adding.size + launching.size - taking.size >= MAX_AGENTS && !makeRoom(list)) {
         held.push(...order.slice(at).filter((l) => waitedFor(l) && !running(l.thread)).map((l): HeldLaunch => ({ thread: l.thread, why: 'full' })));
         break;
       }
       launched.set(wanted.thread, now());
       launching.set(wanted.thread, wanted.agent);
+      if (own) taking.set(wanted.thread, own);
       void Promise.resolve(setup.launch(wanted))
         .then(
           (ready) => {
             if ('problem' in ready) return say(ready.problem, ANSWER_HINT_MS);
             if (quitting || finished) return ready.cleanup?.();
-            startAgent(ready).thread = wanted.thread;
-            say(ready.resumed ? `${ready.name} is back where it left off, owning "${wanted.title}".` : `${ready.name} started, to own "${wanted.title}".`, ANSWER_HINT_MS);
+            const place = taking.get(wanted.thread);
+            const took = place && agents.includes(place) && place.state === 'ended' ? place : undefined;
+            startAgent(ready, took).thread = wanted.thread;
+            // The tab it ended in is gone with what it showed, so say how it ended.
+            const ended = took ? ` ended${took.exitCode ? ` (${took.exitCode})` : ''}, and` : '';
+            say(ready.resumed ? `${ready.name}${ended} is back where it left off, owning "${wanted.title}".` : `${ready.name}${ended} started${took ? ' again' : ''}, to own "${wanted.title}".`, ANSWER_HINT_MS);
           },
           (error: unknown) => say(`${wanted.name} didn't start: ${error instanceof Error ? error.message : error}`, ANSWER_HINT_MS),
         )
-        .finally(() => launching.delete(wanted.thread));
+        .finally(() => {
+          launching.delete(wanted.thread);
+          taking.delete(wanted.thread);
+        });
     }
     wakes.holdBack(held);
   }
 
-  // The tab of the owner whose thread is done and that has been quiet longest, closed for a new one: whether there was
-  // one. An owner at work, waiting on people or in review is kept. One done that slept an hour is closed without this,
-  // as the board says (tendOwners).
-  function makeRoom(): boolean {
+  // The ended tab of the owner of `thread`, the latest, that no start is taking already: its new session opens there.
+  function endedTabOf(thread: string): Agent | undefined {
+    const taken = new Set(taking.values());
+    return agents.filter((a) => a.thread === thread && a.state === 'ended' && !a.closing && !taken.has(a)).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
+  }
+
+  // The tab of an owner whose session ended, given up for a start that needs a place: whether there was one. What the
+  // ended tab showed goes with it, so it is the one that ended longest ago that goes first, and one of an owner the
+  // board still asks for (`list`: its own session takes its tab) last. Never the one showing, which the person may be
+  // reading, nor one a start is taking (`taking`), nor a coordinator's or an agent added from the Tricot tab (no thread).
+  function reclaimEnded(list: Launch[] = []): boolean {
+    const taken = new Set(taking.values());
+    const asked = (a: Agent) => list.some((l) => l.thread === a.thread);
+    const spare = agents
+      .filter((a) => a.thread !== undefined && a.state === 'ended' && !a.closing && !taken.has(a) && a.index !== visible)
+      .sort((a, b) => Number(asked(a)) - Number(asked(b)) || (a.endedAt ?? 0) - (b.endedAt ?? 0))[0];
+    if (!spare) return false;
+    say(`${spare.name} ended${spare.exitCode ? ` (${spare.exitCode})` : ''}: its tab closed to make room.`, ANSWER_HINT_MS);
+    leave(spare);
+    retire(spare);
+    return true;
+  }
+
+  // Room for a new tab: first a tab whose session ended (reclaimEnded), else the tab of the owner whose thread is done and
+  // that has been quiet longest, closed: whether there was one. An owner at work, waiting on people or in review is kept.
+  // One done that slept an hour is closed without this, as the board says (tendOwners).
+  function makeRoom(list: Launch[] = []): boolean {
+    if (reclaimEnded(list)) return true;
     const done = agents.filter((a) => a.thread !== undefined && a.state !== 'ended' && !a.closing && ownerStatus.get(a.name.toLowerCase()) === 'done');
     const quietest = done.sort((a, b) => (a.lastOutput ?? 0) - (b.lastOutput ?? 0))[0];
     if (!quietest) return false;
-    say(`${quietest.name} closed to make room: its thread is done, and a word there starts it again.`, ANSWER_HINT_MS);
+    say(`${quietest.name} closed to make room: its thread is done, and ${REOPENS}.`, ANSWER_HINT_MS);
     stopAgent(quietest.index);
     return true;
   }

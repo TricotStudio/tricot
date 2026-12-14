@@ -24,7 +24,7 @@ import { answeringCoordinator, coordinatorOf, maySay, whoAnswers } from '../src/
 import { doorNote } from '../src/core/doors';
 import type { Told } from '../src/core/words';
 import { askedOwner, launchedAs, launchesOn, launchRole, launchRoom } from '../src/core/launches';
-import { CLOSE_AFTER_DELETE_MS, CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeSummaryOf, handsOut, LEAD_WORDS, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, ROLE_KINDS, roleOf, roleUrl, sessionSince, type RoleKind } from '../src/core/roles';
+import { CLOSE_AFTER_DELETE_MS, CLOSE_SUMMARY_LIMIT, CLOSE_WAIT_MS, closeStands, closeSummaryOf, handsOut, LEAD_WORDS, PAIRINGS_AT_ONCE, pairingName, pairingThread, QUIET_CLOSE_MS, ROLE_KINDS, roleOf, roleUrl, sessionSince, type RoleKind } from '../src/core/roles';
 import { wakes as wakesSchema } from '../src/core/schemas';
 import { CLOSE_LISTS, hearsOf } from '../src/core/wakeWire';
 import { pictureWhere } from '../src/server/mcp/session';
@@ -35,7 +35,7 @@ import { DONE_WAIT_MS, PAIRING_LEAVE_MS, PairingSessions } from '../src/server/p
 import { Leads, leadsFile, RESUME_MS } from '../src/server/leads';
 import { Presence, type AgentPresence } from '../src/server/presence';
 import { heldBy } from '../src/server/wakes';
-import { closeTakenBack, closeWrapUp, closesWaiting, WrapUps, type WrapUp } from '../src/server/sessions';
+import { closeTakenBack, closeWrapUp, closesWaiting, ownerStanding, WrapUps, type WrapUp } from '../src/server/sessions';
 import { Steps, type StepInput } from '../src/server/steps';
 import { Store } from '../src/core/store';
 import { liveAgents, liveState, liveWords, reachedByAny } from '../src/core/liveAgents';
@@ -568,7 +568,12 @@ describe('Threads over MCP and REST', () => {
       ].join('\n'),
       "a pairing session's thread is listed, with whose pairing it is and where",
     );
-    assert.equal(await said(coordinator, 'steer_thread', { thread_id: pairing.id, body: 'Shorter.' }), `Steered ${pairing.owner} in thread "Tighten the hero copy.": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`);
+    // Its owner isn't running and no Tricot terminal on the board holds a coordinator that starts its agent: the steer is kept,
+    // and the answer says that nothing starts it and what would (server/sessions.ts ownerStanding).
+    assert.equal(
+      await said(coordinator, 'steer_thread', { thread_id: pairing.id, body: 'Shorter.' }),
+      `Kept your steer in thread "Tighten the hero copy.", but ${pairing.owner} isn't running, and nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: it starts, and reads your steer first, once Tricot's terminal runs one here.`,
+    );
     assert.deepEqual(store.getThread(pairing.id).thread.messages.at(-1)!.mentions, [pairing.owner]);
   });
 
@@ -728,7 +733,7 @@ describe('Threads over MCP and REST', () => {
     };
     const [steered, steer] = await reply('@Claude · Pies the cherry crate has landed.');
     assert.deepEqual([steer.said, steer.mentions], ['steer', [owner.name]]);
-    assert.match(steered, /^Steered Claude · Pies in thread "Pies": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended\. It @-mentions only the owner of the work, so it is kept as a steer/);
+    assert.match(steered, /^Kept your steer in thread "Pies", but Claude · Pies isn't running, and nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: it starts, and reads your steer first, once Tricot's terminal runs one here\. It @-mentions only the owner of the work, so it is kept as a steer/);
     const [, toSam] = await reply('@Claude · Pies the crate has landed, @Sam.');
     assert.deepEqual([toSam.said, toSam.mentions], [undefined, [owner.name, 'Sam']], 'one that names a person stays a reply');
     await request('POST', `/threads/${work.id}/messages`, { actor: 'Sam', body: '@Router is the crate here?' });
@@ -967,7 +972,7 @@ describe('Threads over MCP and REST', () => {
     const bread = await handOut('Bake a rye loaf.', 'Rye loaf');
     store.setThreadStatus(bread.id, 'needs-you', { kind: 'agent', name: bread.owner! }, 'Which flour?');
     const started = await said(coordinator, 'restart_thread', { thread_id: bread.id, note: 'Use the stone-ground flour, and carry on.' });
-    assert.equal(started.text, `Starting ${bread.owner} again on thread "Rye loaf": it isn't running, so Tricot starts it, carrying on where its agent can, and it reads your note at the top of its first Tricot call.`);
+    assert.equal(started.text, `Kept your note in thread "Rye loaf", but ${bread.owner} isn't running, and nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: it starts, and reads your note first, once Tricot's terminal runs one here.`);
     const note = thread(bread.id).messages.at(-1)!;
     assert.deepEqual([note.said, note.mentions, note.body, thread(bread.id).status], ['restart', [bread.owner], 'Use the stone-ground flour, and carry on.', 'needs-you']);
     assert.deepEqual(launchesOn(board(), () => false).filter((l) => l.thread === bread.id).map((l) => l.asked), [true], 'the note waiting on it starts its owner first');
@@ -1072,7 +1077,7 @@ describe('Threads over MCP and REST', () => {
     const relaunch = launchRole({ thread: sourdough.id, title: 'Sourdough', name: sourdough.owner!, agent: 'claude', at: Date.now() }).role;
     const relaunched = roleUrl(`mcp?agent=${encodeURIComponent(sourdough.owner!)}`, relaunch).split('?')[1];
     await tick();
-    assert.match((await said(coordinator, 'restart_thread', { thread_id: sourdough.id, note: 'Feed it rye flour.' })).text, /^Starting .* it isn't running/);
+    assert.match((await said(coordinator, 'restart_thread', { thread_id: sourdough.id, note: 'Feed it rye flour.' })).text, /^Kept your note .* isn't running/);
     const fresh = await server.connect(relaunched);
     assert.match(((await fresh.callTool({ name: 'get_thread', arguments: { thread_id: sourdough.id } })) as ToolResult).content[0].text, /^Router \(coordinator\) restarted you in thread "Sourdough" \[thread id: \S+\]: "Feed it rye flour\."/, 'it reads the note first');
     const sourdoughOwner = (connected: number) => {
@@ -1109,7 +1114,7 @@ describe('Threads over MCP and REST', () => {
     const pairing = store.startThread(boardId, 'Warmer colours.', { kind: 'human', name: 'Sam' }, undefined, { pageId: signs.id, owner: { name: pairingName('Claude', 'Shop sign', []), status: 'working', launch: 'claude' } });
     assert.equal(
       (await said(coordinator, 'restart_thread', { thread_id: pairing.id, note: 'Try the warm palette.' })).text,
-      `Starting ${pairing.owner} again on thread "Warmer colours.": it isn't running, so Tricot starts it, carrying on where its agent can, and it reads your note at the top of its first Tricot call.`,
+      `Kept your note in thread "Warmer colours.", but ${pairing.owner} isn't running, and nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: it starts, and reads your note first, once Tricot's terminal runs one here.`,
     );
     const pairingAgain = launchesOn(board(), () => false).find((l) => l.thread === pairing.id)!;
     assert.deepEqual([pairingAgain.pairing, launchRole(pairingAgain).role], [{ person: 'Sam', page: signs.id }, { kind: 'pairing', thread: pairing.id }], 'started again as a pairing on the same page');
@@ -1135,6 +1140,135 @@ describe('Threads over MCP and REST', () => {
       [false, false, false, false, false],
       'nothing is kept of what it refused',
     );
+
+    // Where a word to an owner that isn't running goes (server/sessions.ts ownerStanding): a terminal that holds a coordinator of
+    // its agent kind starts it, and the answer says so, and that it reads the word first; with none, or for an owner connected by
+    // hand, nothing does, and the answer says what would. A steer to done work whose owner isn't running is kept and sets the
+    // work back to working, as a person's follow-up sent on does, which starts its owner.
+    const coordinators = (held: boolean) => {
+      const presence = new Presence(() => {});
+      presence.started('Router', { tool: 'claude', role: { kind: 'coordinator' } });
+      presence.seen(boardKey(board()), 'Router');
+      const terminal = () => heldBy(store, presence, board(), 'terminal-one', [{ name: 'Router', asleep: true, at: Date.now() }], []);
+      if (held) terminal();
+      const tool = (name: string) => seatTools({ store, getActor: () => router, options: { presence } } as unknown as ToolContext, { role: ROLE_KINDS.coordinator }).find((t) => t.name === name)!;
+      return { presence, terminal, call: (name: string, args: Record<string, unknown>) => tool(name).handler(args, {} as never) as Promise<ToolResult> };
+    };
+    const [without, withTerminal] = [coordinators(false), coordinators(true)];
+    const words = async (c: ReturnType<typeof coordinators>, name: string, args: Record<string, unknown>) => (await c.call(name, args)).content[0].text;
+    const noTerminal = (kept: string) => `nothing starts it now, as no Tricot terminal on this board holds a coordinator that starts Claude Code: it starts, and reads ${kept} first, once Tricot's terminal runs one here`;
+    const jam = await handOut('Boil the jam.', 'Jam');
+    const standing = (c: ReturnType<typeof coordinators>, t: Thread) => ownerStanding(c.presence, board(), thread(t.id) as Thread & { owner: string });
+    assert.deepEqual([standing(without, jam), standing(withTerminal, jam), standing(withTerminal, byHand)], [{ is: 'stays', why: 'no-terminal' }, { is: 'starts' }, { is: 'stays', why: 'by-hand' }]);
+    assert.equal(await words(without, 'steer_thread', { thread_id: jam.id, body: 'Use plums.' }), `Kept your steer in thread "Jam", but ${jam.owner} isn't running, and ${noTerminal('your steer')}.`);
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: jam.id, body: 'Plums, not figs.' }),
+      `Steered ${jam.owner} in thread "Jam", though it isn't running: Tricot starts it again, and it reads your steer at the top of its first Tricot call.`,
+    );
+    const jamLaunch = withTerminal.terminal().launches?.find((l) => l.thread === jam.id);
+    assert.deepEqual([jamLaunch?.name, jamLaunch?.asked], [jam.owner, undefined], "the terminal holding the coordinator is told to start its owner, and it reads the steer first when it asks (a word waits on it)");
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: byHand.id, body: 'Sweep the back too.' }),
+      `Kept your steer in thread "Shop sweep", but ${byHand.owner} isn't running, and Tricot doesn't start it, as it isn't an agent Tricot starts: it reads your steer once the person who runs it starts it.`,
+    );
+    const fudge = await handOut('Stir the fudge.', 'Fudge');
+    assert.equal(
+      await words(withTerminal, 'restart_thread', { thread_id: fudge.id, note: 'Stir twice.' }),
+      `Starting ${fudge.owner} again on thread "Fudge": it isn't running, so Tricot starts it, carrying on where its agent can, and it reads your note at the top of its first Tricot call.`,
+    );
+    // Done work whose owner is gone (the pairing closed above) keeps a steer and is set back to working with it, in one change the
+    // log records as Router's; with a terminal holding the coordinator, Tricot starts its owner again, which the terminal is
+    // told to as a pairing on the same page, and it reads the steer first.
+    const owned: Actor = { kind: 'agent', name: pairing.owner! };
+    assert.equal(thread(pairing.id).status, 'done');
+    const beforeSteer = board().seq;
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: pairing.id, body: 'And greener.' }),
+      `Steered ${pairing.owner} in thread "Warmer colours." and set its work back to working: ${pairing.owner} isn't running, so Tricot starts it again, and it reads your steer at the top of its first Tricot call.`,
+    );
+    const greener = thread(pairing.id).messages.at(-1)!;
+    assert.deepEqual([thread(pairing.id).status, greener.said, greener.body, greener.held], ['working', 'steer', 'And greener.', undefined]);
+    assert.deepEqual(store.eventsSince(boardId, beforeSteer).map((e) => [e.type, e.actor.name]), [['thread_replied', 'Router'], ['thread_status_changed', 'Router']]);
+    const steerLaunch = withTerminal.terminal().launches?.find((l) => l.thread === pairing.id);
+    assert.deepEqual([steerLaunch?.pairing, steerLaunch && launchRole(steerLaunch).role.kind], [{ person: 'Sam', page: signs.id }, 'pairing']);
+    // The same through a plain reply kept as a steer, here with no terminal holding a coordinator (the server's own presence):
+    // it reopens too, and says nothing starts its owner now. So does steer_thread with none.
+    store.setThreadStatus(pairing.id, 'done', owned, 'The sign is greener.');
+    const viaReply = await said(coordinator, 'reply_in_thread', { thread_id: pairing.id, body: `@${pairing.owner} and the sign post.` });
+    assert.deepEqual(viaReply, {
+      refused: false,
+      text: `Kept your steer in thread "Warmer colours." and set its work back to working, but ${pairing.owner} isn't running, and ${noTerminal('your steer')}. It @-mentions only the owner of the work, so it is kept as a steer: steer with steer_thread.`,
+    });
+    assert.deepEqual([thread(pairing.id).status, thread(pairing.id).messages.at(-1)!.said], ['working', 'steer']);
+    store.setThreadStatus(pairing.id, 'done', owned, 'The sign post is greener.');
+    assert.equal(
+      await words(without, 'steer_thread', { thread_id: pairing.id, body: 'And the shop door.' }),
+      `Kept your steer in thread "Warmer colours." and set its work back to working, but ${pairing.owner} isn't running, and ${noTerminal('your steer')}.`,
+    );
+    assert.equal(thread(pairing.id).status, 'working');
+    // One the loop guard held wakes no one and reopens nothing: the work waits on people.
+    const pretzels = await handOut('Bake pretzels.', 'Pretzels');
+    const pretzelsOwner: Actor = { kind: 'agent', name: pretzels.owner! };
+    for (const turn of [1, 2]) {
+      store.postMarked(pretzels.id, `Batch ${turn} is in.`, pretzelsOwner, { said: 'tell', for: 'Router' });
+      store.postMarked(pretzels.id, `Bake batch ${turn} hot.`, router, { said: 'steer', for: pretzels.owner! });
+    }
+    store.setThreadStatus(pretzels.id, 'done', pretzelsOwner);
+    const beforeHeld = board().seq;
+    assert.equal(
+      await words(withTerminal, 'steer_thread', { thread_id: pretzels.id, body: 'Bake batch 3 hot.' }),
+      `Kept in thread "Pretzels", but agents have gone back and forth there 5 times since a person last wrote, so it wakes no one and the work waits on people.`,
+    );
+    assert.deepEqual([thread(pretzels.id).messages.at(-1)!.held, thread(pretzels.id).status], [5, 'needs-you']);
+    assert.deepEqual(
+      store.eventsSince(boardId, beforeHeld).map((e) => [e.type, e.summary.includes('waiting on people')]),
+      [['thread_replied', false], ['thread_status_changed', true]],
+      'the hold is the only status change: it never went back to working',
+    );
+    // One whose owner still runs (Pies, whose session is connected) keeps its steer as it always did, and the work stays done.
+    assert.equal(thread(pies.id).status, 'done');
+    const beforePies = board().seq;
+    assert.equal(
+      (await said(coordinator, 'steer_thread', { thread_id: pies.id, body: 'One more thing.' })).text,
+      `Steered ${pies.owner} in thread "Pies": it reads it at the top of its next Tricot call, or is woken for it if its turn has ended.`,
+    );
+    assert.equal(thread(pies.id).status, 'done');
+    assert.deepEqual(store.eventsSince(boardId, beforePies).map((e) => e.type), ['thread_replied']);
+    // A close that stood is taken back by the steer that reopens the work, as by any other word of the coordinator's there, so
+    // no wrap-up of it sets the work done again, nor does its owner's tab close for it.
+    const crumpets = await handOut('Bake crumpets.', 'Crumpets');
+    const crumpetsOwner: Actor = { kind: 'agent', name: crumpets.owner! };
+    const crumpetsClose = store.postMarked(crumpets.id, 'Wrap up: the crumpets are baked.', router, { said: 'close', for: crumpets.owner!, summary: 'The crumpets are baked.' }).messages.at(-1)!;
+    store.setThreadStatus(crumpets.id, 'done', crumpetsOwner, 'The crumpets are baked.');
+    assert.deepEqual([thread(crumpets.id).status, closeStands(thread(crumpets.id))?.id], ['done', crumpetsClose.id]);
+    assert.match(await words(withTerminal, 'steer_thread', { thread_id: crumpets.id, body: 'Bake six more.' }), /^Steered Claude · Crumpets in thread "Crumpets" and set its work back to working: /);
+    assert.deepEqual([thread(crumpets.id).status, closeStands(thread(crumpets.id)), store.closeWaiting(crumpets.id), store.closesAsked().some((c) => c.thread.id === crumpets.id)], ['working', undefined, undefined, false]);
+    const afterClose = new WrapUps(store, () => Date.parse(crumpetsClose.at) + 10 * CLOSE_WAIT_MS);
+    afterClose.adopt(closesWaiting);
+    afterClose.wrapUp(closeWrapUp(crumpets.id, crumpetsClose));
+    afterClose.sweep();
+    afterClose.stop();
+    assert.deepEqual([thread(crumpets.id).status, thread(crumpets.id).messages.at(-1)!.body], ['working', 'Bake six more.']);
+    // A person's follow-up sent on to it sets it working, and says what becomes of it: with a terminal holding the coordinator,
+    // Tricot starts its owner again, which the terminal is told to as a pairing on the same page; without one, nothing does.
+    const followUp = async (c: ReturnType<typeof coordinators>, body: string) => {
+      const asked = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body })).json as Thread;
+      store.postToThread(asked.id, 'Sending it on to the shop sign.', router);
+      return words(c, 'route_to_thread', { thread_id: asked.id, message_id: asked.messages[0].id, to_thread_id: pairing.id });
+    };
+    const sent = `Sent it to thread "Warmer colours." [thread id: ${pairing.id}], which ${pairing.owner} owns: `;
+    store.setThreadStatus(pairing.id, 'done', owned, 'The shop door is greener too.');
+    assert.equal(thread(pairing.id).status, 'done');
+    assert.ok((await followUp(withTerminal, 'Is the shop sign greener yet?')).startsWith(`${sent}it isn't running, so Tricot starts it again to read it. You said where it went`));
+    assert.equal(thread(pairing.id).status, 'working');
+    const sentLaunch = withTerminal.terminal().launches?.find((l) => l.thread === pairing.id);
+    assert.deepEqual([sentLaunch?.pairing, sentLaunch && launchRole(sentLaunch).role.kind], [{ person: 'Sam', page: signs.id }, 'pairing']);
+    assert.ok((await followUp(without, 'And the sign post?')).startsWith(`${sent}it isn't running, and ${noTerminal('this')}. You said where it went`));
+    // An owner that runs hears it now, as it always did.
+    const piesAsk = (await request('POST', `/boards/${boardId}/threads`, { actor: 'Sam', body: 'Is the apple pie cooling?' })).json as Thread;
+    store.postToThread(piesAsk.id, 'Sending it on to the pies.', router);
+    const heard = await said(coordinator, 'route_to_thread', { thread_id: piesAsk.id, message_id: piesAsk.messages[0].id, to_thread_id: pies.id });
+    assert.ok(heard.text.startsWith(`Sent it to thread "Pies" [thread id: ${pies.id}], which ${pies.owner} owns: it hears it now. You said where it went`), heard.text);
   });
 
   // A terminal's report names the close lists it acts on (core/wakeWire.ts `hears`), and a report that names none is

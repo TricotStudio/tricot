@@ -293,7 +293,7 @@ export class Store {
   // `images`: the pictures a person sends with it, as uploads saved them (saveAsset).
   postToThread(threadId: string, body: string, actor: Actor, refs: string[] = [], messageLens?: LensInput | null, images?: string[]): Thread { return this.threads.postToThread(threadId, body, actor, refs, messageLens, { images }); }
   // One agent's word to another in a thread an agent owns: its owner's tell or ask to the coordinator, or the coordinator's steer, close or restart to its owner (core/agentTalk.ts).
-  postMarked(threadId: string, body: string, actor: Actor, marked: Marked): Thread { return this.threads.postMarked(threadId, body, actor, marked); }
+  postMarked(threadId: string, body: string, actor: Actor, marked: Marked, as?: { reopens?: boolean }): Thread { return this.threads.postMarked(threadId, body, actor, marked, as); }
   // The owner a coordinator's plain reply speaks to when it is a steer in all but name, to keep it as one (reply_in_thread).
   steeredOwner(threadId: string, body: string, actor: Actor, maySteer: (board: Board, thread: Thread) => boolean): string | undefined { return this.threads.steeredOwner(threadId, body, actor, maySteer); }
   threadOn(threadId: string, board: Board): Thread { return this.threads.threadOn(threadId, board); }
