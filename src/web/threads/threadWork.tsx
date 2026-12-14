@@ -67,12 +67,13 @@ function useBlockPlace(): (board: Board, work: BlockWork) => { title: string; wh
 const modified = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 // What a plain click on a block shown under a message does: its full view over the conversation, landing back on the
-// message when it closes, where the block is on a page and its kind has one; else it shows the block on its page
-// (the link, followed after focusBlock). This is the one place that says so.
+// message when it closes (where it has one: what a thread made ahead of its reply is under no message), where the block
+// is on a page and its kind has one; else it shows the block on its page (the link, followed after focusBlock). This is
+// the one place that says so.
 function useOpensBlock(onOpen: () => void, messageId: string | undefined): (blockId: string) => (event: MouseEvent<HTMLAnchorElement>) => void {
   return (blockId) => (event) => {
     if (modified(event)) return;
-    if (openFullView({ blockId, ...(messageId && { from: { messageId } }) })) {
+    if (openFullView({ blockId, from: { messageId } })) {
       event.preventDefault();
       return;
     }
@@ -88,7 +89,7 @@ function PageWords({ href, blockId, onOpen, className, children }: { href: strin
     <CardAnchor
       className={className}
       href={href}
-      title="Go to the page, where the block is"
+      title={href && 'Go to the page, where the block is'}
       onClick={(event) => {
         if (modified(event)) return;
         focusBlock(blockId);
@@ -173,6 +174,8 @@ function BlockPreviews({ board, blocks, onOpen, messageId }: { board: Board; blo
   const shown = all ? placed : placed.slice(0, across);
   const more = blocks.length - shown.length;
   const where = placed.every((p) => p.where === placed[0].where) ? placed[0].where : undefined;
+  // Page titles are not unique: the words are a link only where every block is at the one address, else plain text.
+  const whereHref = placed.every((p) => p.href === placed[0].href) ? placed[0].href : undefined;
   return (
     <div ref={strip} className={`block-previews${across === 1 ? ' is-one' : ''}`} style={{ '--across': across } as CSSProperties}>
       <ul aria-label="What it made">
@@ -193,7 +196,7 @@ function BlockPreviews({ board, blocks, onOpen, messageId }: { board: Board; blo
       {(where || blocks.length > across) && (
         <p className="block-previews-foot">
           {where && (
-            <PageWords className="block-previews-where" href={placed[0].href} blockId={placed[0].work.block.id} onOpen={onOpen}>
+            <PageWords className="block-previews-where" href={whereHref} blockId={placed[0].work.block.id} onOpen={onOpen}>
               {`on the ${where}`}
             </PageWords>
           )}

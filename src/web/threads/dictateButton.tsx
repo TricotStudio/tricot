@@ -10,11 +10,15 @@ import { OnTop, usePlace } from '../shared/onTop';
 // after the person's one OK that says where the audio may go). It is drawn in
 // every browser; where the browser has neither way, the note it opens says so
 // and what to use instead. The notes (the ask to download English first, the
-// download going on, Safari's ask, the browser with neither way, a refusal) are
-// one small popover over it, drawn on top
-// (shared/onTop.tsx) so the bar and the dock don't cover it. Each says what the
-// person can do, in plain words, never how a browser works; the first line is
-// the lead and a second one is quieter (chatBar.css).
+// download going on, Safari's ask, the browser with neither way, the one that
+// can't do English on this computer, a refusal) are one small popover over it,
+// drawn on top (shared/onTop.tsx) so the bar and the dock don't cover it. Each
+// says what the person can do, in plain words, never how a browser works; the
+// first line is the lead and a second one is quieter (chatBar.css). A refusal
+// is announced as it appears; the button keeps one name, "Dictate", and
+// `aria-pressed` says whether it listens.
+
+const MAC_DICTATION = 'Your Mac can still type what you say: click in the box, then press 🎤 or choose Edit › Start Dictation.';
 
 export function DictateButton({ dictation, field }: { dictation: Dictation; field: RefObject<HTMLInputElement | null> }) {
   const { listening, busy, note, toggle, download, allow, dismiss } = dictation;
@@ -29,8 +33,14 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
     if (listening) field.current?.focus();
   }, [listening, field]);
   const asking = note?.kind === 'download' || note?.kind === 'safari';
-  const label = listening ? 'Stop dictating' : 'Dictate';
-  const hint = listening ? label : 'Dictate: talk instead of typing';
+  // A refusal or an error is announced as it appears, as the bar's own are (chat-error).
+  const refusal = note?.kind === 'local' || note?.kind === 'device' || note?.kind === 'error';
+  // A press in the note puts it away or changes it, and the button pressed goes with it:
+  // focus goes back to the mic (a start that listens moves it to the field, above).
+  const fromNote = (act: () => void) => () => {
+    act();
+    button.current?.focus();
+  };
   return (
     <span className="chat-dictate" ref={root}>
       <button
@@ -38,11 +48,11 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
         type="button"
         className={`chat-mic${listening ? ' is-listening' : ''}${busy ? ' is-busy' : ''}`}
         onClick={toggle}
-        aria-label={label}
+        aria-label="Dictate"
         aria-pressed={listening}
         aria-busy={busy || undefined}
-        aria-haspopup={note ? 'dialog' : undefined}
-        title={hint}
+        aria-haspopup={asking ? 'dialog' : undefined}
+        title={listening ? 'Stop dictating' : 'Dictate: talk instead of typing'}
       >
         <Icon name="mic" />
       </button>
@@ -52,7 +62,7 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
             ref={pop}
             className="dictate-pop"
             style={place}
-            role={asking ? 'dialog' : 'status'}
+            role={asking ? 'dialog' : refusal ? 'alert' : 'status'}
             aria-label={note.kind === 'download' ? `Download ${DICTATION_LANGUAGE} for dictation` : note.kind === 'safari' ? 'Use the microphone for dictation' : undefined}
           >
             {note.kind === 'download' && (
@@ -62,10 +72,10 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
                 </p>
                 <p>What you say stays on this computer.</p>
                 <div className="dictate-actions">
-                  <button type="button" className="btn btn-primary btn-small" autoFocus onClick={download}>
+                  <button type="button" className="btn btn-primary btn-small" autoFocus onClick={fromNote(download)}>
                     Download
                   </button>
-                  <button type="button" className="btn btn-quiet btn-small" onClick={dismiss}>
+                  <button type="button" className="btn btn-quiet btn-small" onClick={fromNote(dismiss)}>
                     Not now
                   </button>
                 </div>
@@ -80,10 +90,10 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
                     : "Safari turns what you say into text on your device when it can, and sends it to Apple when it can't."}
                 </p>
                 <div className="dictate-actions">
-                  <button type="button" className="btn btn-primary btn-small" autoFocus onClick={allow}>
+                  <button type="button" className="btn btn-primary btn-small" autoFocus onClick={fromNote(allow)}>
                     Use the mic
                   </button>
-                  <button type="button" className="btn btn-quiet btn-small" onClick={dismiss}>
+                  <button type="button" className="btn btn-quiet btn-small" onClick={fromNote(dismiss)}>
                     Not now
                   </button>
                 </div>
@@ -99,11 +109,13 @@ export function DictateButton({ dictation, field }: { dictation: Dictation; fiel
             {note.kind === 'local' && (
               <>
                 <p>The mic doesn't work in this browser yet.</p>
-                <p>
-                  {onAMac()
-                    ? 'Your Mac can still type what you say: click in the box, then press 🎤 or choose Edit › Start Dictation.'
-                    : 'To talk instead of typing, open Tricot in Chrome or Firefox.'}
-                </p>
+                <p>{onAMac() ? MAC_DICTATION : 'To talk instead of typing, open Tricot in Chrome or Edge 139 or later, or in Firefox 160 or later.'}</p>
+              </>
+            )}
+            {note.kind === 'device' && (
+              <>
+                <p>Your browser can't turn English speech into text on this computer, so the mic stays off.</p>
+                <p>{onAMac() ? MAC_DICTATION : "Tricot won't send your voice to a server instead."}</p>
               </>
             )}
             {note.kind === 'error' && <p>{note.text}</p>}

@@ -27,6 +27,13 @@ function ask(kind: 'block' | 'pin', id: string, options: { pair?: string; select
 export const focusBlock = (blockId: string, options: { select?: boolean } = {}): void => ask('block', blockId, options);
 export const openPin = (pinId: string, options: { pair?: string } = {}): void => ask('pin', pinId, options);
 
+// Told each time a block or a pin is asked for, for what covers the canvases and must give way to show it: a block's
+// full view opened over a conversation (fullView.tsx).
+export function onShowAsked(listener: () => void): () => void {
+  window.addEventListener(FOCUS_BLOCK, listener);
+  return () => window.removeEventListener(FOCUS_BLOCK, listener);
+}
+
 // The agent whose session a pin asked for on a block wants joined, for a view that pairs on that block itself before
 // the pin is shown in it (the Files view's file, pairing/linesAsk.tsx).
 export function askedPair(canvas: Canvas, blockId: string): string | undefined {

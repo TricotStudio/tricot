@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // Edge to Microsoft), so Tricot starts it only when the browser has said it can
 // do it on-device for English: `SpeechRecognition.available()` with
 // `processLocally`, which Chrome 139 and Firefox 160 have. That is a feature,
-// detected as one.
+// detected as one. It asks at the `dictation` quality, the level for talking
+// on and on (the default, `command`, is for short phrases).
 //
 // Safari's own, after the person's one OK: Safari has no `available` and no
 // `processLocally`, so it can't make that promise. WebKit's rule is known,
@@ -37,12 +38,14 @@ export type DictationNote =
   | { kind: 'download' } // the pack isn't here: asks before it downloads
   | { kind: 'downloading' } // it is being downloaded, by us or already
   | { kind: 'local' } // the browser can't keep the audio on the computer
+  | { kind: 'device' } // the browser can, but says this computer can't do English on the device
   | { kind: 'safari' } // Safari's own recognition: asks once, saying where the audio may go
   | { kind: 'error'; text: string };
 
 interface Options {
   langs: string[];
   processLocally: boolean;
+  quality: 'command' | 'dictation' | 'conversation'; // `command` when left out
 }
 type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
 
@@ -118,7 +121,7 @@ function rememberSafariOk(): void {
   }
 }
 
-const OPTIONS: Options = { langs: [DICTATION_LANG], processLocally: true };
+const OPTIONS: Options = { langs: [DICTATION_LANG], processLocally: true, quality: 'dictation' };
 
 async function availability(api: RecognitionClass): Promise<Availability> {
   try {
@@ -230,7 +233,7 @@ export function useDictation(value: string, onValue: (value: string) => void): D
     const state = await availability(api);
     if (turn.current !== mine) return;
     if (state === 'downloadable' && !installed.current) setNote({ kind: 'download' });
-    else if (state === 'unavailable') setNote({ kind: 'local' });
+    else if (state === 'unavailable') setNote({ kind: 'device' });
     else if (state === 'downloading') setNote({ kind: 'downloading' });
     else setNote({ kind: 'error', text: COULDNT_START });
   }, []);
@@ -288,7 +291,9 @@ export function useDictation(value: string, onValue: (value: string) => void): D
   );
 
   const toggle = useCallback(() => {
-    if (run.current && !run.current.closing) return stop();
+    // Stopping, its last words still to come: a press then would cut them off and start again.
+    if (run.current?.closing) return;
+    if (run.current) return stop();
     if (busy) return;
     if (note && note.kind !== 'error') return setNote(null); // the mic again puts the note away
     const mine = ++turn.current;
@@ -307,7 +312,7 @@ export function useDictation(value: string, onValue: (value: string) => void): D
       if (state === 'available') begin(api);
       else if (state === 'downloadable') setNote({ kind: 'download' });
       else if (state === 'downloading') setNote({ kind: 'downloading' });
-      else setNote({ kind: 'local' });
+      else setNote({ kind: 'device' });
     });
   }, [begin, busy, note, stop]);
 

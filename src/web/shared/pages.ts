@@ -22,11 +22,14 @@ function subscribeToHash(onChange: () => void) {
   };
 }
 
+// The address as it is now, for what leaves with it: a view open over a place (canvas/fullView.tsx). It is told of an
+// address changed in place as well as of a move.
+export const useAddress = (): string => useSyncExternalStore(subscribeToHash, () => location.hash);
+
 // The page the address opens, read with the pieces of a board's address that
 // the page's registered views have (shared/boardViews.ts).
 export function useRoute(): PageRoute {
-  const hash = useSyncExternalStore(subscribeToHash, () => location.hash);
-  return pageAt(hash, useBoardViews().pieces());
+  return pageAt(useAddress(), useBoardViews().pieces());
 }
 
 // Goes to an address, as a link does.

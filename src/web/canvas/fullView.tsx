@@ -4,10 +4,10 @@ import { isFilesPage, pageName } from '../../core/scratchPad';
 import type { Block, Board, ScratchPage } from '../../core/types';
 import { useReadOnly } from '../shared/hooks';
 import { markLanded } from '../shared/landed';
-import { linkTo } from '../shared/pages';
+import { linkTo, useAddress } from '../shared/pages';
 import { blockIcon, webKindOf } from './blocks/registry';
 import type { Overlay } from './blocks/kind';
-import { focusBlock } from './focus';
+import { focusBlock, onShowAsked } from './focus';
 import { FullViewFromContext, type FullViewFrom } from './fullViewFrom';
 import { PageCanvas } from './pageCanvas';
 import { hideFullView, showFullView } from './viewAim';
@@ -21,8 +21,9 @@ import './fullView.css';
 // it), the chat bar aimed at the block while it is open (viewAim.ts). Nothing
 // is navigated to: the conversation stays where it is under the view, and
 // closing it (✕ or Escape) lands back on the message it was opened from, marked
-// as a click from elsewhere is (shared/landed.ts). Its top bar has "Go to page"
-// (fullViewFrom.ts), which closes the view and shows the block on its page.
+// as a click from elsewhere is (shared/landed.ts); going elsewhere closes it and
+// lands on nothing. Its top bar has "Go to page" (fullViewFrom.ts), which closes
+// the view and shows the block on its page.
 //
 // A page of the board lends it the canvas's context (pageCanvas.tsx), as the
 // Files view does, so the view draws no canvas. Which block and from where is
@@ -121,7 +122,12 @@ export function FullViewHost({ board, name, newItems, onSeeItem }: { board: Boar
   useEffect(() => {
     if (request && !open) setRequest(null);
   }, [request, open]);
-  useEffect(() => setRequest(null), [board.id]);
+  // So does going elsewhere, which lands on no message: another address (a tab, a page, a thread, Back), or a block shown
+  // from elsewhere (focus.ts: the words under a message that say where its block is), so the view is not left over the new
+  // place, nor over the canvas that is to show the block. Opening one changes no address and asks for no block.
+  const address = useAddress();
+  useEffect(() => setRequest(null), [board.id, address]);
+  useEffect(() => onShowAsked(() => setRequest(null)), []);
 
   // Closing lands on the message it was opened from, once the view is gone from over it.
   const close = useCallback(() => {

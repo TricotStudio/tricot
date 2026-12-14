@@ -164,6 +164,7 @@ function ReviewCard({ board, relay, name, clock, onLight }: Props) {
       <div
         className={`relay-card is-reviewing${review.noting ? ' is-noting' : ''}`}
         style={toneOf(relay.tone)}
+        data-message={relay.key}
         data-yarn-relay={relay.thread!.id}
         onPointerEnter={() => onLight(relay.thread!.id)}
         onPointerLeave={() => onLight(null)}
@@ -192,7 +193,7 @@ function ReviewBody({ board, relay, review }: { board: Board; relay: Relay; revi
       {made.length > 0 && (
         <div className="relay-made">
           <p className="relay-made-head">What changed</p>
-          <WorkCards board={board} refs={made} onOpen={noop} />
+          <WorkCards board={board} refs={made} onOpen={noop} messageId={relay.key} />
         </div>
       )}
       {readOnly ? (
@@ -383,6 +384,7 @@ function StackReview({ board, relay, name, clock, onLight, onFold }: Props & { o
     <div
       className={`relay-row is-reviewing is-open${review.noting ? ' is-noting' : ''}`}
       style={toneOf(relay.tone)}
+      data-message={relay.key}
       data-yarn-relay={relay.thread!.id}
       onPointerEnter={() => onLight(relay.thread!.id)}
       onPointerLeave={() => onLight(null)}
