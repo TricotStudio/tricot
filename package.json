@@ -1,8 +1,8 @@
 {
   "name": "tricot",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "A shared board of canvases, threads and files where humans and agents work together, over MCP",
-  "releaseNotes": "In Tricot's terminal, a drag selects text and copies it as you let go, and the chat is easier to read: your messages sit on the right and Markdown is drawn. A board made from the terminal takes the folder you ran it in as its project. New thread no longer blanks the page.",
+  "releaseNotes": "Update Node.js first: Tricot now needs 22.24 or a later 22, 24.24 or a later 24, or 26.15 or newer. A project folder can now be a hidden folder like ~/.notes, long text pasted from a doc fits wherever you write, and a coordinator's steer wakes an agent whose session ended.",
   "license": "Apache-2.0",
   "author": "Tricot Studio",
   "homepage": "https://tricotstudio.com",
