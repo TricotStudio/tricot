@@ -487,18 +487,21 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
     api.setThreadLens(target.id, name, lens).catch(report);
   };
 
-  // The bar is the open thread's reply box, the open-ended door's on New
-  // thread and on the list, and else the tab's own door.
-  const through: ThreadDoor | undefined = docked && page === 'thread' ? undefined : docked ? 'threads' : door;
-  const draftKey = through === undefined ? thread!.id : through === 'threads' ? 'new' : 'bar';
-  // Floating over a Sketchbook page, the bar asks about it, of its agent if it has one.
-  const overPage = !docked && door === 'threads' ? shownPage : undefined;
   // Floating over a block's full view, it floats over the view, aimed at the block it shows on a Sketchbook page
   // (canvas/viewAim.ts). While a pairing session is open there, on any canvas, the words go to its agent rather than
   // the coordinator: one of the board's, addressed to it, or a session of its own, in its thread (none until the
   // person's first request starts one, and then the bar goes where it goes over the page).
   const fullView = useFullViewAim();
   const view = docked ? null : fullView;
+  // A view a host shows (canvas/fullView.tsx) may be of a block on a page other than the one under it, or over a tab that
+  // is not a page's: the bar asks about the view's own page then, as over that page's canvas.
+  const viewPage = view?.pageId ? board.pages?.find((p) => p.id === view.pageId) : undefined;
+  // The bar is the open thread's reply box, the open-ended door's on New
+  // thread and on the list, and else the tab's own door.
+  const through: ThreadDoor | undefined = docked && page === 'thread' ? undefined : docked || viewPage ? 'threads' : door;
+  const draftKey = through === undefined ? thread!.id : through === 'threads' ? 'new' : 'bar';
+  // Floating over a Sketchbook page, the bar asks about it, of its agent if it has one.
+  const overPage = !docked ? viewPage ?? (door === 'threads' ? shownPage : undefined) : undefined;
   const pairedThread = view?.paired?.thread ? threads.find((t) => t.id === view.paired!.thread) : undefined;
   const pairedWith = view?.paired && (pairedThread || !view.paired.thread) ? view.paired.agent : undefined;
   // Blocks selected on it go with what's sent, as what the thread it starts is
@@ -512,7 +515,7 @@ export function ThreadDock({ board, name, door, page: shownPage, file: shownFile
   // The board's coordinator a message from the bar goes to, when it @-mentions none (core/roles.ts): the one seen last.
   const lead = coordinatorOf(present);
   // In Files, with a file open, it asks about the file, of the agent last asked about it, if one was.
-  const overFile = !docked && door === 'threads' && !shownPage ? shownFile : undefined;
+  const overFile = !docked && door === 'threads' && !shownPage && !viewPage ? shownFile : undefined;
   const fileAgent = useMemo(() => overFile && agentOnFile(board, overFile.named, boardAgents(board, present.map((a) => a.name))), [board, overFile, present]);
   // Who the bar names, and the thread it starts goes to, by the one rule (core/whoAnswers.ts): the page's agent or the
   // file's while it is on the board, else the coordinator, else the one agent here; none, "agents".
@@ -1157,7 +1160,7 @@ export function MessageRow(props: {
   const rest = (
     <>
       {message.sent && <SentOn board={board} sent={message.sent} onThread={onThread} />}
-      {message.refs?.length ? <WorkCards board={board} refs={message.refs} onOpen={onOpen} /> : null}
+      {message.refs?.length ? <WorkCards board={board} refs={message.refs} onOpen={onOpen} messageId={draft ? undefined : message.id} /> : null}
       {children}
       {way || foot ? (
         <MessageFoot board={board} where={{ thread }} said={message} after={after} onItsWay={way} outgoing={d.outgoing} onEdit={onEdit} onConnect={onOpen}>

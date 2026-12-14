@@ -16,6 +16,8 @@ export { useLinesAsk, type LineMark, type LinesAsk, type LinesHost, type LineSpa
 export { usePairing, type Pairing } from './pairing/session';
 export type { PartAt } from './pairing/pointing';
 export { PageCanvas } from './pageCanvas';
+// A block's full view opened over a conversation that shows it (a message in the dock, on Home), and what asks for it.
+export { FullViewHost, openFullView, type FullViewRequest } from './fullView';
 export { askedPair, focusBlock, openPin } from './focus';
 export { coloursOf, highlightLine, type Token } from './highlight';
 export { Mermaid } from './blocks/diagram/Mermaid';

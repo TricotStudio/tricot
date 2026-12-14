@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react';
 import { blockLabel } from '../../core/canvas';
 import { clip } from '../../core/format';
+import { isFilesPage } from '../../core/scratchPad';
 import { inConversation } from '../../core/threadList';
 import { goneName, threadWork, type ThreadWork } from '../../core/threads';
 import type { Board, FromThread, ThreadRef } from '../../core/types';
@@ -10,7 +11,7 @@ import { Icon } from '../shared/components';
 import { showComments } from '../conversation';
 import { useBoardViews, useViewLink } from '../shared/boardViewsContext';
 import { linkTo, type BoardViewName } from '../shared/pages';
-import { BlockPreview, focusBlock, hasPreview } from '../canvas';
+import { BlockPreview, focusBlock, hasPreview, openFullView } from '../canvas';
 import { openConversation, openThread, threadTab } from './threads';
 
 // What a thread led to, under the reply that made it: a decision with its
@@ -21,22 +22,26 @@ import { openConversation, openThread, threadTab } from './threads';
 // The blocks whose kind draws a picture of them (canvas/blocks/preview.tsx)
 // show as pictures, a few side by side, before the rest (BlockPreviews); a
 // block of a kind with none, or of one this page has not registered, is a
-// line as the rest are. `onOpen` lets the panel close first.
+// line as the rest are. `onOpen` lets the panel close first. A block opens in
+// its full view over the conversation it is shown in (canvas/fullView.tsx), the
+// message it was opened from marked when the view closes; where that can't be
+// (the block is on a card's canvas, its kind has no full view), it opens on its
+// page, as it always did. The words that say where it is link to that page.
 
 type BlockWork = Extract<ThreadWork, { kind: 'block' }>;
 
-export function WorkCards({ board, refs, onOpen }: { board: Board; refs: ThreadRef[]; onOpen: () => void }) {
+export function WorkCards({ board, refs, onOpen, messageId }: { board: Board; refs: ThreadRef[]; onOpen: () => void; messageId?: string }) {
   const works = refs.map((ref) => ({ ref, work: threadWork(board, ref) }));
   const pictured = works.flatMap(({ work }) => (!('card' in work) && work.kind === 'block' && hasPreview(work.block) ? [work] : []));
   const listed = works.filter(({ work }) => !pictured.includes(work as BlockWork));
   return (
     <>
-      {pictured.length > 0 && <BlockPreviews board={board} blocks={pictured} onOpen={onOpen} />}
+      {pictured.length > 0 && <BlockPreviews board={board} blocks={pictured} onOpen={onOpen} messageId={messageId} />}
       {listed.length > 0 && (
         <ul className="work-cards" aria-label="What it led to">
           {listed.map(({ ref, work }) => (
             <li key={`${ref.kind}:${ref.id}`}>
-              <WorkCard board={board} item={ref} work={work} onOpen={onOpen} />
+              <WorkCard board={board} item={ref} work={work} onOpen={onOpen} messageId={messageId} />
             </li>
           ))}
         </ul>
@@ -51,37 +56,74 @@ function useBlockPlace(): (board: Board, work: BlockWork) => { title: string; wh
   const context = useBoardViews().boardContext()?.name ?? 'board';
   return (board, { block, on, page }) => ({
     title: block.title ?? blockLabel(block).replace(/^\w+ "(.*)"$/, '$1'),
-    where: on ? `${on.label}'s canvas` : page ? `Sketchbook page “${page.title}”` : context,
-    href: on ? cards.byId(on.kind.kind, board.id, on.id)?.href : page ? linkTo.page(board.id, page.id) : linkTo.context(board.id),
+    // The Files canvas is no page of the Sketchbook: a file's block is in the Files view.
+    where: on ? `${on.label}'s canvas` : page ? (isFilesPage(page) ? 'Files view' : `Sketchbook page “${page.title}”`) : context,
+    href: on ? cards.byId(on.kind.kind, board.id, on.id)?.href : page ? (isFilesPage(page) ? linkTo.files(board.id) : linkTo.page(board.id, page.id)) : linkTo.context(board.id),
   });
 }
 
-function WorkCard({ board, item, work, onOpen }: { board: Board; item: ThreadRef; work: ThreadWork; onOpen: () => void }) {
+// A click that asks for another place than the plain one: ⌘ or Ctrl, Shift or Alt held (the middle button sends no
+// click): the link's own, a new tab or window.
+const modified = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
+// What a plain click on a block shown under a message does: its full view over the conversation, landing back on the
+// message when it closes, where the block is on a page and its kind has one; else it shows the block on its page
+// (the link, followed after focusBlock). This is the one place that says so.
+function useOpensBlock(onOpen: () => void, messageId: string | undefined): (blockId: string) => (event: MouseEvent<HTMLAnchorElement>) => void {
+  return (blockId) => (event) => {
+    if (modified(event)) return;
+    if (openFullView({ blockId, ...(messageId && { from: { messageId } }) })) {
+      event.preventDefault();
+      return;
+    }
+    focusBlock(blockId);
+    onOpen();
+  };
+}
+
+// The words that say where a block is ("on the Sketchbook page “Mood board”"), a link to that page, and so to the
+// block there: the view does not open from them.
+function PageWords({ href, blockId, onOpen, className, children }: { href: string | undefined; blockId: string; onOpen: () => void; className: string; children: string }) {
+  return (
+    <CardAnchor
+      className={className}
+      href={href}
+      title="Go to the page, where the block is"
+      onClick={(event) => {
+        if (modified(event)) return;
+        focusBlock(blockId);
+        onOpen();
+      }}
+    >
+      {children}
+    </CardAnchor>
+  );
+}
+
+function WorkCard({ board, item, work, onOpen, messageId }: { board: Board; item: ThreadRef; work: ThreadWork; onOpen: () => void; messageId?: string }) {
   const cards = useCardKinds();
   const refs = useRefs();
   const place = useBlockPlace();
+  const opens = useOpensBlock(onOpen, messageId);
   if ('card' in work) return cards.workCard(work.kind, { board, id: work.card.id, onOpen });
   switch (work.kind) {
     case 'block': {
       const { block } = work;
       const { title, where, href } = place(board, work);
       return (
-        <CardAnchor
-          className="work-card is-row"
-          href={href}
-          title={`${title}, on the ${where}`}
-          onClick={() => {
-            focusBlock(block.id);
-            onOpen();
-          }}
-        >
-          <span className="work-meta">
-            <Icon name="canvas" />
-            {block.type.charAt(0).toUpperCase() + block.type.slice(1)}
-          </span>
-          <span className="work-title">{title}</span>
-          <span className="work-where">on the {where}</span>
-        </CardAnchor>
+        <div className="work-card is-row">
+          {/* Its row is the link to the block's view; the words that say where it is are another, over it. */}
+          <CardAnchor className="work-card-open" href={href} title={`${title}, on the ${where}`} onClick={opens(block.id)}>
+            <span className="work-meta">
+              <Icon name="canvas" />
+              {block.type.charAt(0).toUpperCase() + block.type.slice(1)}
+            </span>
+            <span className="work-title">{title}</span>
+          </CardAnchor>
+          <PageWords className="work-where" href={href} blockId={block.id} onOpen={onOpen}>
+            {`on the ${where}`}
+          </PageWords>
+        </div>
       );
     }
     case 'comment': {
@@ -114,15 +156,16 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // ---- the blocks a message made, as pictures -------------------------------------
 // As many side by side as the message has room for, each at least TILE wide
 // and no more than MOST, then "+N more", which shows the rest under them. A
-// picture opens its block on its page, as its line would. Under them, where
-// they are, when it is one place for all of them.
+// picture opens its block's full view, as its line would. Under them, where
+// they are, when it is one place for all of them, a link to that page.
 
 const TILE = 150;
 const GAP = 8;
 const MOST = 3;
 
-function BlockPreviews({ board, blocks, onOpen }: { board: Board; blocks: BlockWork[]; onOpen: () => void }) {
+function BlockPreviews({ board, blocks, onOpen, messageId }: { board: Board; blocks: BlockWork[]; onOpen: () => void; messageId?: string }) {
   const place = useBlockPlace();
+  const opens = useOpensBlock(onOpen, messageId);
   const strip = useRef<HTMLDivElement>(null);
   const across = Math.min(useAcross(strip), blocks.length);
   const [all, setAll] = useState(false);
@@ -139,10 +182,7 @@ function BlockPreviews({ board, blocks, onOpen }: { board: Board; blocks: BlockW
               className="block-tile"
               href={href}
               title={`${title}, on the ${at}`}
-              onClick={() => {
-                focusBlock(work.block.id);
-                onOpen();
-              }}
+              onClick={opens(work.block.id)}
             >
               <BlockPreview block={work.block} />
               <span className="block-tile-name">{title}</span>
@@ -152,7 +192,11 @@ function BlockPreviews({ board, blocks, onOpen }: { board: Board; blocks: BlockW
       </ul>
       {(where || blocks.length > across) && (
         <p className="block-previews-foot">
-          {where && <span className="block-previews-where">on the {where}</span>}
+          {where && (
+            <PageWords className="block-previews-where" href={placed[0].href} blockId={placed[0].work.block.id} onOpen={onOpen}>
+              {`on the ${where}`}
+            </PageWords>
+          )}
           {blocks.length > across && (
             <button type="button" className="block-previews-more" aria-expanded={all} onClick={() => setAll(!all)}>
               {all ? 'Show fewer' : `+${more} more`}

@@ -16,7 +16,9 @@ import type { IconName } from '../shared/components';
 // thread. Until then, the bar goes where it goes over the page.
 //
 // The canvas says which block its full view shows (CanvasView), the pairing
-// in it whom it pairs with; the chat bar (threads/threads.tsx) reads both.
+// in it whom it pairs with; the chat bar (threads/threads.tsx) reads both, and
+// so does Home's bar over a view opened from a message (canvas/fullView.tsx,
+// threads/homeAim.ts), where the page the block is on is `pageId`.
 // The Files view says the same of its file, its code block on the Files
 // canvas, while a session is open there (pairing/linesAsk.tsx): over Files
 // the bar then goes to that session's agent, as over a full view.
@@ -31,6 +33,7 @@ export interface FullViewAim {
   name: string; // the block as people read it, for the bar's chip
   icon?: IconName; // its kind's mark
   noun?: 'file'; // what the bar calls it, when not "block": a file asked about in Files (pairing/linesAsk.tsx)
+  pageId?: string; // the Sketchbook page it is on, when the view is not over that page's canvas (fullView.tsx: opened from a message), so a bar elsewhere (Home's) can start its thread about the block there
   paired?: PairedAim; // while a pairing session is open in it
 }
 
@@ -49,7 +52,7 @@ function changed(): void {
 
 // The block a full view shows, and none once that view closes.
 export function showFullView(next: Shown): void {
-  if (shown?.blockId === next.blockId && shown.name === next.name && shown.icon === next.icon && shown.noun === next.noun) return;
+  if (shown?.blockId === next.blockId && shown.name === next.name && shown.icon === next.icon && shown.noun === next.noun && shown.pageId === next.pageId) return;
   shown = next;
   changed();
 }

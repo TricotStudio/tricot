@@ -144,6 +144,13 @@
   animation: delivery-in 150ms ease-out;
 }
 
+/* A reply that came while its thread was open keeps the class: a click from elsewhere that lands on it (a block's full view
+   closing over it, shared/landed.ts) shows the mark, not the fade that has already run. */
+.comment.is-arriving.is-landed,
+.thread-message.is-arriving.is-landed {
+  animation: landed 3.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 @keyframes delivery-in {
   from {
     opacity: 0;

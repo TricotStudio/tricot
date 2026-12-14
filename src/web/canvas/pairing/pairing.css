@@ -171,6 +171,35 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* "Go to page", beside the chip, in a view opened from a message (fullView.tsx): a quiet chip, the page's link. */
+.pair-goto {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.pair-goto .icon {
+  font-size: 13px;
+}
+.pair-goto:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.pair-goto:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
 .pair-dot {
   flex: none;
   width: 7px;

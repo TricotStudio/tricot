@@ -922,6 +922,46 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A block's row: the whole row is the link to its view, the words that say where it is another, over it. */
+.work-card.is-row {
+  position: relative;
+}
+.work-card-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.work-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.work-card-open:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+a.work-where,
+a.block-previews-where {
+  position: relative; /* over the row's link */
+  text-decoration: none;
+}
+a.work-where:hover,
+a.block-previews-where:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+a.work-where:focus-visible,
+a.block-previews-where:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
 .work-quote {
   color: var(--muted);
   overflow-wrap: anywhere;

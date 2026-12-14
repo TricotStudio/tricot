@@ -1,0 +1,14 @@
+/* The host of a block's full view opened over a conversation (fullView.tsx): the
+   view's frame (pairing/pairing.css .pair-shell) fills it, so it covers the tab
+   it is drawn over, under the thread panel (--z-docked) beside it, and keeps room
+   at its foot for the chat bar floating there (--bar-room, styles/board.css). It is
+   placed in the board layout's first cell but out of the grid's flow, so it takes
+   no cell from the tab (an item placed there would push the tab into another row).
+   Home draws its own, over the whole of its tab (threads/timeline.css). */
+.full-view-host {
+  position: absolute;
+  grid-column: 1 / 2;
+  grid-row: 1 / 2;
+  inset: 0;
+  z-index: var(--z-cover);
+}

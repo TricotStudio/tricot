@@ -38,6 +38,7 @@ import { Cloth } from './cloth';
 import { PendingRequests } from './askAgents';
 import { FOCUS_PIN, showComments } from '../conversation';
 import { useFocusBlock } from './focus';
+import { useHostedViewOpen } from './fullView';
 import type { KeptBlocks } from '../shared/boardViews';
 import { useBoardViews } from '../shared/boardViewsContext';
 import { useReadOnly } from '../shared/hooks';
@@ -244,7 +245,9 @@ export function CanvasView(props: Props) {
 }
 
 function CanvasSurface(props: Props) {
-  const { board, page, name, emptyNote, evidence = NO_EVIDENCE, highlightOption = null, newItems = NOTHING_NEW, onSeeItem = ignore, covered = false, lead } = props;
+  const { board, page, name, emptyNote, evidence = NO_EVIDENCE, highlightOption = null, newItems = NOTHING_NEW, onSeeItem = ignore, lead } = props;
+  const hosted = useHostedViewOpen(); // a view a host shows over it (fullView.tsx) covers it as one given does
+  const covered = props.covered || hosted;
   const ownerKind = props.owner?.kind;
   const ownerCard = props.owner?.card;
   const owner = useMemo(() => (ownerKind && ownerCard ? { kind: ownerKind, card: ownerCard } : undefined), [ownerKind, ownerCard]);

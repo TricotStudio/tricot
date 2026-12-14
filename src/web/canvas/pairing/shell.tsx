@@ -9,7 +9,10 @@
 // (session.ts). A band says how to point at a part, on one line (all of it in
 // its tooltip), until the person dismisses it, once for each kind of piece in
 // this browser; and the session's requests are listed beside the piece once it
-// has one: before, the band says it all, and the piece keeps the room.
+// has one: before, the band says it all, and the piece keeps the room. Opened
+// from a message in a conversation rather than from its canvas (fullView.tsx),
+// the bar has "Go to page" beside the chip, which takes the person to the page
+// the block is on.
 //
 // The piece is the body. It knows how to point at one of its parts, show the
 // pins on its parts and come back after a change (the site reloads in place,
@@ -23,6 +26,7 @@ import type { Pin } from '../../../core/types';
 import { ActorBadge, Icon, timeAgo } from '../../shared/components';
 import { otherPanelOpen, typing, useDismiss } from '../../shared/hooks';
 import { insideOf } from '../../shared/onTop';
+import { useFullViewFrom } from '../fullViewFrom';
 import { PairingList } from './requests';
 import { NEW_SESSION, type AgentChoice, type Pairing } from './session';
 import './pairing.css';
@@ -170,6 +174,7 @@ export function PairingShell(
   const part = pairing?.part;
   const [shut, setShut] = useState(() => (part ? bandShut(part) : false));
   const showBand = asks && !edit?.on && Boolean(pairBand) && !shut;
+  const opened = useFullViewFrom(); // opened from a message, not on its canvas: it can go to the page
   // The block shown stays selected on the canvas underneath, where Delete and
   // Backspace would remove it, so they never reach the canvas while the view
   // is open. Typed in a field (a prompt, a reply, a doc's paragraph), they
@@ -224,6 +229,12 @@ export function PairingShell(
         </div>
         {edit && <ModeSwitch edit={edit} browse={browse} />}
         {pairing && asks && <AskChip pairing={pairing} pairHint={pairHint} />}
+        {opened && (
+          <a className="pair-goto" href={opened.href} onClick={opened.go} title={`Go to the ${opened.where}, where this block is`}>
+            <Icon name="pages" />
+            Go to page
+          </a>
+        )}
         {controls && <div className="pair-controls">{controls}</div>}
         <button className="btn btn-small btn-quiet pair-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
           <Icon name="x" />

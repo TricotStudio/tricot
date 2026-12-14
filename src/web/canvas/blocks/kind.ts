@@ -129,6 +129,9 @@ export interface Overlay<B extends Block = any> {
   Component: ComponentType<OverlayProps<B>>;
   readonly changes?: true; // it edits, so it doesn't open on a read-only board
   readonly refocus?: true; // closing it puts the focus back on the block
+  // Whether this block has one: each of the kind does, when none says (a link has one only for a document its connector can
+  // edit). Asked by what opens one from outside the block's own card, which opens it only where there is one (canvas/fullView.tsx).
+  readonly has?: (block: B) => boolean;
 }
 
 export interface WebBlockKind<B extends Block = any> {

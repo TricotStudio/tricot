@@ -347,7 +347,7 @@ export const link: WebBlockKind<LinkBlock> = {
   ),
   Tools: LinkTools,
   Preview: LinkPreview,
-  overlay: { Component: LinkOverlay, changes: true },
+  overlay: { Component: LinkOverlay, changes: true, has: (block) => Boolean(connectorOfLink(linkSource(block.url))?.editor) },
   // Showing a comment on a part of the document opens the connector's editor there.
   opensOnPin: (block, pin) => Boolean(connectorOfLink(linkSource(block.url))?.editor?.opensPin(pin)),
   menu: {

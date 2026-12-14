@@ -6,7 +6,7 @@ import type { LiveBoard } from '../shared/api';
 import { useAway, useBoard } from '../live';
 import { AgentsProvider, ConnectAgent, StepsProvider, type StepsStore } from '../agents';
 import { RosterProvider } from '../shared/mentions';
-import { openPin } from '../canvas';
+import { FullViewHost, openPin } from '../canvas';
 import { projectFolderOf, useFindFileShortcut } from '../files';
 import { Icon, Popover } from '../shared/components';
 import { forgetBoard } from './deleteBoard';
@@ -219,6 +219,9 @@ export function BoardView({ route: asked, name }: Props) {
 
         <div className={`board-layout${feedOpen ? '' : ' board-layout-full'}${shownView?.layout ? ` board-layout-${shownView.layout}` : ''}`}>
           {shownView?.render(host)}
+
+          {/* A block's full view, opened over the tab from a message in the conversation docked beside it (canvas/fullView.tsx). */}
+          {!shownView?.holdsChat && <FullViewHost board={board} name={name} newItems={away.items} onSeeItem={markSeen} />}
 
           {/* The chat bar floats at the foot of the tab, or the conversation it
               opened is docked beside it, holding the bar (threads.tsx). Its door

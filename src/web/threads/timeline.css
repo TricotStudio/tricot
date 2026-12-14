@@ -757,6 +757,33 @@ a.timeline-tag:focus-visible {
   width: var(--column-width);
   display: flex;
 }
+/* A block's full view opened from a message (canvas/fullView.tsx) covers the whole tab, Work and the yarn
+   with it, and the bar stays over it at the foot, as the floating bar does over a view on a page: the view
+   keeps room for the bar under it (--bar-room, as board.css does for that one), and for the line over it
+   once a thread is open. On a narrow window the bar floats above it already (below). */
+.board-timeline > .full-view-host {
+  position: absolute;
+  inset: 0;
+  z-index: 6; /* over Work (5) */
+}
+@media (min-width: 901px) {
+  .timeline-foot {
+    z-index: 7;
+  }
+  .board-timeline .pair-shell {
+    --bar-room: 88px;
+  }
+  .board-timeline:has(.timeline-replying) .pair-shell {
+    --bar-room: 120px;
+  }
+  /* What the bar stands on over the sheet (the fade under the line, the line's ground) is the view's ground now. */
+  .board-timeline:has(> .full-view-host) .timeline-foot::before {
+    display: none;
+  }
+  .board-timeline:has(> .full-view-host) .timeline-replying {
+    background: none;
+  }
+}
 /* On the sheet its lift is the sheet's own (Float), softer than over a
    canvas. */
 .timeline-foot .chat-bar {

@@ -8,7 +8,7 @@ import { shownTitle } from '../../core/threads';
 import type { Board, Thread, ThreadLens, ThreadMessage } from '../../core/types';
 import { phaseOf, useAgents, useSteps, useWork } from '../agents';
 import { onItsWay, outbox, settledKeys, useMentionable, withOutgoing, type Drawn } from '../conversation';
-import { useUndoDelete } from '../canvas';
+import { FullViewHost, useUndoDelete } from '../canvas';
 import { planProgress } from '../../core/agentWork';
 import { api } from '../shared/api';
 import type { Away } from '../shared/boardHost';
@@ -20,6 +20,7 @@ import { ChatBar, threadsButtonOnScreen } from './chatBar';
 import { replyingTo } from './chatDoor';
 import { lensChoices, messageLensOf } from './lensChoices';
 import { assetIds, picturesOf, putPictures, usePictures } from './pictures';
+import { useViewAim } from './homeAim';
 import { RelayCard, RelayStack, toneOf } from './relayCard';
 import { useRelays, type Relay } from './relays';
 import { ReviewBar, waitingReview } from './review';
@@ -216,6 +217,8 @@ export function TimelineView({ board, name, route, away }: Props) {
         )}
       </div>
       <WorkPanel board={board} name={name} current={thread?.id} lit={lit} onLight={setLit} shown={workShown && !workAway} onShow={showWorkNow} onDismiss={dismissWork} />
+      {/* A block a message shows, opened in its full view over the whole tab, the bar at the foot above it (canvas/fullView.tsx). */}
+      <FullViewHost board={board} name={name} newItems={away.items} onSeeItem={away.markSeen} />
       {toast && <div className="threads-toast">{toast}</div>}
     </section>
   );
@@ -391,11 +394,17 @@ const MainConversation = memo(function MainConversation(props: {
   // pin, which the bar says of one pasted, keeping those waiting, held (chatBar.tsx `noPictures`).
   const picturesHere = `${board.id}:home:bar`;
   const pictures = usePictures(picturesHere);
-  const lenses = useMemo(() => lensChoices(undefined), []);
+  // Over a block's full view (canvas/fullView.tsx) the bar is aimed at the block, and where a session of its own pairs there,
+  // at its thread (homeAim.ts).
+  const coordinator = coordinatorOf(agents);
+  const viewAim = useViewAim(board, agents, coordinator);
+  const viewLens = viewAim?.reply?.lens;
+  const lenses = useMemo(() => lensChoices(viewLens), [viewLens]);
   // Reply on a relay aims the bar at its thread for one message: sending, Esc or the chip's ✕ lets go, and so
   // does its question being answered anywhere else.
   const [aim, setAim] = useState<string | null>(null); // the relay's key
   const aimed = aim ? relays.find((r) => r.key === aim && repliable(r)) : undefined;
+  const relay = viewAim ? undefined : aimed; // a full view open over the tab has the bar until it closes
   useEffect(() => {
     if (aim && !aimed) setAim(null);
   }, [aim, aimed]);
@@ -415,6 +424,26 @@ const MainConversation = memo(function MainConversation(props: {
     const { body: text, lens: asked } = splitLensCommand(draft.trim(), lenses.map((l) => l.name));
     if (!text) return;
     setSendError(null);
+    // Over a block's full view, the words go to the block: to the thread of the session pairing there, or in a thread
+    // about it, addressed to the agent paired with (homeAim.ts), as the floating bar's do over that view.
+    if (viewAim) {
+      const images = assetIds(pictures.list);
+      const own = asked ? messageLensOf(asked, viewAim.reply?.lens) : undefined;
+      if (viewAim.reply) {
+        replyInThread(viewAim.reply, name, text, own, images);
+      } else {
+        const { page, blockIds, to } = viewAim.about ?? {};
+        const sending = startThread({ boardId: board.id, name, names, text: viewAim.said(text), door: 'threads', lens: null, own, page, blockIds, to, images }, (made) => {
+          markSeen(made);
+          setLocals((was) => was.map((t) => (t.id === sending.local.id ? made : t)));
+        });
+        setLocals((was) => [...was, sending.local]);
+      }
+      setDraft('');
+      pictures.change(() => []);
+      atFoot.current = true;
+      return;
+    }
     // A pairing's reply goes where a request while pairing goes: on its pin, addressed to its agent, which reads it as
     // asked of it. A refusal puts it back in the bar, aimed there again.
     const pairing = aimed?.pairing;
@@ -478,7 +507,6 @@ const MainConversation = memo(function MainConversation(props: {
     return () => clearTimeout(done);
   }, []);
 
-  const coordinator = coordinatorOf(agents);
   // Who the bar asks, by the one rule (core/whoAnswers.ts): the coordinator, else the one agent here; none, "agents".
   const asks = useMemo(() => whoAnswers({ agents: agentsOf(board, agents), coordinator }), [board, agents, coordinator]);
   // The rows, made again only when what they show changes: typing in the bar, an agent's step or the page's own
@@ -612,43 +640,48 @@ const MainConversation = memo(function MainConversation(props: {
       </div>
       {!readOnly && (
         <div
-          className={`timeline-foot${aimed ? ' is-aimed' : ''}`}
-          style={aimed ? toneOf(aimed.tone) : undefined}
+          className={`timeline-foot${relay ? ' is-aimed' : ''}`}
+          style={relay ? toneOf(relay.tone) : undefined}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && aimed && !e.defaultPrevented) setAim(null);
+            if (e.key === 'Escape' && relay && !e.defaultPrevented) setAim(null);
           }}
         >
-          {/* The bar asks the coordinator, or, after Reply on a relay, answers in its thread for one message. */}
+          {/* The bar asks the coordinator, or, after Reply on a relay, answers in its thread for one message; over a block's full view, it talks that block through. */}
           <ChatBar
             docked={false}
             value={draft}
             onValue={setDraft}
             onSend={send}
             placeholder={
-              aimed
-                ? `${aimed.kind === 'reply' ? 'Reply to' : 'Answer'} ${ownName(aimed.by ?? 'the agent')}${aimed.pairing ? '' : ' in this thread'}…`
-                : asks
-                  ? `Ask ${ownName(asks)}, or give it work…`
-                  : 'What do you want to work through?'
+              viewAim
+                ? viewAim.words.placeholder
+                : relay
+                  ? `${relay.kind === 'reply' ? 'Reply to' : 'Answer'} ${ownName(relay.by ?? 'the agent')}${relay.pairing ? '' : ' in this thread'}…`
+                  : asks
+                    ? `Ask ${ownName(asks)}, or give it work…`
+                    : 'What do you want to work through?'
             }
-            label={aimed ? `Answer in ${aimed.title}` : "Ask in the board's conversation"}
-            replying={Boolean(aimed)}
-            to={aimed?.pairing?.agent}
-            sendLabel="Send"
+            label={viewAim ? viewAim.words.label : relay ? `Answer in ${relay.title}` : "Ask in the board's conversation"}
+            replying={viewAim ? Boolean(viewAim.reply) : Boolean(relay)}
+            to={viewAim ? viewAim.to : relay?.pairing?.agent}
+            sendLabel={viewAim ? viewAim.sendLabel : 'Send'}
             field={field}
             lenses={lenses}
             context={
-              aimed && {
-                label: aimed.title,
-                title: aimed.pairing ? `Your reply goes to ${ownName(aimed.pairing.agent)} on ${aimed.pairing.part}, as pairing does, for this one message` : `Your answer goes to “${aimed.title}”, for this one message`,
-                icon: 'reply',
-                remove: { label: aimed.pairing ? 'Let go of the pairing' : 'Let go of the thread', title: 'Ask the coordinator instead (Esc)' },
-                onRemove: () => setAim(null),
-              }
+              viewAim
+                ? { ...viewAim.chip, icon: viewAim.view.icon } // closing the view lets go of the block
+                : relay && {
+                    label: relay.title,
+                    title: relay.pairing ? `Your reply goes to ${ownName(relay.pairing.agent)} on ${relay.pairing.part}, as pairing does, for this one message` : `Your answer goes to “${relay.title}”, for this one message`,
+                    icon: 'reply',
+                    remove: { label: relay.pairing ? 'Let go of the pairing' : 'Let go of the thread', title: 'Ask the coordinator instead (Esc)' },
+                    onRemove: () => setAim(null),
+                  }
             }
+            ownEscape={Boolean(viewAim)}
             error={sendError ?? removeError}
             pictures={pictures}
-            noPictures={aimed?.pairing ? 'a reply on a pin' : undefined}
+            noPictures={relay?.pairing ? 'a reply on a pin' : undefined}
           />
         </div>
       )}
