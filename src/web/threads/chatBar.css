@@ -695,6 +695,7 @@
 }
 .dictate-pop p {
   margin: 0;
+  text-wrap: pretty; /* no lone word on a last line */
 }
 .dictate-pop p + p {
   margin-top: 6px;

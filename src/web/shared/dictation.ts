@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-// Dictation into a field, on this computer only. The browser's speech
-// recognition sends the audio to its maker's servers unless it is told to
-// keep it local (Chrome to Google, Edge to Microsoft, Safari to Apple), so
-// nothing here starts recognising until the browser has said it can do it
-// on-device for English: `SpeechRecognition.available()` with
-// `processLocally`, which Chrome 139 and Firefox 160 have. Without that
-// static method (Safari, Edge, Brave) there is no promise to rely on, and
-// the answer is `local`: the browser can't keep it local. Features are
-// detected, never the browser by its name. English only: the one pack a
-// person downloads, whatever the page's language.
+// Dictation into a field. There are two ways the browser may do it, and the
+// page starts neither until it knows which one this is.
+//
+// On this computer only: the browser's speech recognition sends the audio to
+// its maker's servers unless it is told to keep it local (Chrome to Google,
+// Edge to Microsoft), so Tricot starts it only when the browser has said it can
+// do it on-device for English: `SpeechRecognition.available()` with
+// `processLocally`, which Chrome 139 and Firefox 160 have. That is a feature,
+// detected as one.
+//
+// Safari's own, after the person's one OK: Safari has no `available` and no
+// `processLocally`, so it can't make that promise. WebKit's rule is known,
+// though: it recognises on the device when the device can do the language, and
+// otherwise sends the audio to Apple. The person is told so once and says yes
+// (`allow`), and Tricot remembers it (`tricot:dictation-safari-ok`). Only
+// Apple's WebKit gets this (`safariRecognition`); any other browser without
+// `available` (older Chrome, Edge, Brave) has no known rule and still gets the
+// `local` note, and never starts.
+//
+// English only in both: whatever the page's language.
 //
 // It writes into the field through its own `value` and `onValue`: what was
 // there when it began stays, the dictated words follow after a space, words
@@ -27,6 +37,7 @@ export type DictationNote =
   | { kind: 'download' } // the pack isn't here: asks before it downloads
   | { kind: 'downloading' } // it is being downloaded, by us or already
   | { kind: 'local' } // the browser can't keep the audio on the computer
+  | { kind: 'safari' } // Safari's own recognition: asks once, saying where the audio may go
   | { kind: 'error'; text: string };
 
 interface Options {
@@ -48,7 +59,7 @@ interface Recognition {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  processLocally: boolean;
+  processLocally?: boolean; // Safari has none
   onresult: ((event: ResultEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -70,6 +81,43 @@ function localRecognition(): RecognitionClass | undefined {
   return [w.SpeechRecognition, w.webkitSpeechRecognition].find((api) => typeof api?.available === 'function' && 'processLocally' in api.prototype);
 }
 
+// Apple's WebKit, which can't promise what `localRecognition` needs: it has
+// `webkitSpeechRecognition` and no `available`, and no `processLocally`. The
+// vendor is read here, and nowhere else, because the engine decides where the
+// audio goes and only WebKit's rule is known (on the device when the device can
+// do the language, else Apple's servers): another browser with no `available`
+// (older Chrome, Edge, Brave) sends it to its maker with no such rule, and
+// would pass a check for the missing method alone. They say 'Google Inc.' (all
+// of them), '' (Firefox) or their own; WebKit says this on every Apple device.
+const APPLE_VENDOR = 'Apple Computer, Inc.';
+export function safariRecognition(): RecognitionClass | undefined {
+  if (typeof navigator === 'undefined' || navigator.vendor !== APPLE_VENDOR) return undefined;
+  const api = (window as unknown as { webkitSpeechRecognition?: RecognitionClass }).webkitSpeechRecognition;
+  return typeof api === 'function' && typeof api.available !== 'function' ? api : undefined;
+}
+
+// Whether the person has said yes to Safari's recognition, for good where the
+// page can keep it (localStorage) and for the page's life where it can't (a
+// browser that refuses storage).
+const SAFARI_OK_KEY = 'tricot:dictation-safari-ok';
+let safariOkHere = false;
+function safariOk(): boolean {
+  if (safariOkHere) return true;
+  try {
+    return localStorage.getItem(SAFARI_OK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function rememberSafariOk(): void {
+  safariOkHere = true;
+  try {
+    localStorage.setItem(SAFARI_OK_KEY, '1');
+  } catch {
+    // Kept for this page's life, above.
+  }
+}
+
 const OPTIONS: Options = { langs: [DICTATION_LANG], processLocally: true };
 
 async function availability(api: RecognitionClass): Promise<Availability> {
@@ -81,18 +129,30 @@ async function availability(api: RecognitionClass): Promise<Availability> {
   }
 }
 
-// Whether this is a Mac, which has Dictation of its own (Fn twice).
+// Whether this is a Mac, which has Dictation of its own (the 🎤 key, or Edit › Start Dictation).
+// An iPad that asks for desktop sites says it is a Mac too, but has a touch screen.
 export function onAMac(): boolean {
-  return typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+  return typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
 }
 
-const DENIED = "Tricot can't use the microphone. Allow it for this page in your browser's site settings, then try again.";
-const PACK = "The browser couldn't use the English pack on this computer. Try again in a moment.";
+// What the person is told of a failure says what they can do, never how the
+// browser works: the browser's own error code for any other one goes only to
+// the console.
+const DENIED = "Tricot needs your OK to use the microphone. Allow it in your browser's settings for this site, then try again.";
+const DENIED_IN_SAFARI =
+  'Safari needs your OK to use the microphone and speech recognition. Allow them for this site in Safari › Settings › Websites, and in System Settings › Privacy & Security, then try again.';
+const DICTATION_OFF = 'Turn on Dictation in System Settings › Keyboard, then try again.'; // Safari's recognizer is the Mac's
+const NO_MIC = "Tricot can't find a microphone. Connect one and try again.";
+const STOPPED = 'Dictation stopped. Try again.';
+const COULDNT_START = "Dictation couldn't start. Try again in a moment."; // also when the pack isn't usable after all
+const NOT_DOWNLOADED = `${DICTATION_LANGUAGE} didn't finish downloading. Try again in a moment.`;
 
-function say(error: string): string {
-  if (error === 'not-allowed') return DENIED;
-  if (error === 'audio-capture') return 'No microphone was found on this computer.';
-  return `Dictation stopped (the browser said: ${error}). Try again in a moment.`;
+function say(error: string, inSafari: boolean): string {
+  if (error === 'not-allowed') return inSafari ? DENIED_IN_SAFARI : DENIED;
+  if (error === 'service-not-allowed' && inSafari) return DICTATION_OFF;
+  if (error === 'audio-capture') return NO_MIC;
+  console.warn('Dictation stopped, the browser said:', error);
+  return STOPPED;
 }
 
 // The field with `said` after it, a space between.
@@ -116,6 +176,7 @@ export interface Dictation {
   stop: () => void; // stops listening, and takes the last words it has
   halt: () => void; // stops at once and takes no more words: before the field is cleared
   download: () => void; // yes, to the ask; from the press of its button
+  allow: () => void; // yes, to Safari's ask; from the press of its button
   dismiss: () => void; // the note, put away
 }
 
@@ -171,16 +232,20 @@ export function useDictation(value: string, onValue: (value: string) => void): D
     if (state === 'downloadable' && !installed.current) setNote({ kind: 'download' });
     else if (state === 'unavailable') setNote({ kind: 'local' });
     else if (state === 'downloading') setNote({ kind: 'downloading' });
-    else setNote({ kind: 'error', text: PACK });
+    else setNote({ kind: 'error', text: COULDNT_START });
   }, []);
 
+  // Starts listening. `inSafari`: Safari's own recognition, which the person has said yes to and
+  // which has no `processLocally`; anywhere else it is the on-device kind, never without it.
   const begin = useCallback(
-    (api: RecognitionClass) => {
+    (api: RecognitionClass, inSafari = false) => {
       detach();
       const rec = new api();
-      // Always, on every instance: the page's one promise about the audio.
-      rec.processLocally = true;
-      if (rec.processLocally !== true) return setNote({ kind: 'local' });
+      if (!inSafari) {
+        // Always, on every instance: the page's one promise about the audio.
+        rec.processLocally = true;
+        if (rec.processLocally !== true) return setNote({ kind: 'local' });
+      }
       rec.continuous = true;
       rec.interimResults = true;
       rec.lang = DICTATION_LANG;
@@ -201,8 +266,9 @@ export function useDictation(value: string, onValue: (value: string) => void): D
         if (run.current !== r) return;
         const error = event.error;
         if (error === 'no-speech' || error === 'aborted') return; // ends on its own, quietly
-        if (error === 'language-not-supported' || error === 'service-not-allowed') void missing(api, mine);
-        else setNote({ kind: 'error', text: say(error) });
+        // Safari has no `available` to ask: it says what it can do, in a sentence.
+        if (!inSafari && (error === 'language-not-supported' || error === 'service-not-allowed')) void missing(api, mine);
+        else setNote({ kind: 'error', text: say(error, inSafari) });
       };
       rec.onend = () => {
         if (run.current !== r) return;
@@ -213,7 +279,7 @@ export function useDictation(value: string, onValue: (value: string) => void): D
         rec.start();
       } catch {
         run.current = null;
-        return setNote({ kind: 'error', text: "Dictation couldn't start. Try again in a moment." });
+        return setNote({ kind: 'error', text: COULDNT_START });
       }
       setNote(null);
       setListening(true);
@@ -228,7 +294,12 @@ export function useDictation(value: string, onValue: (value: string) => void): D
     const mine = ++turn.current;
     setNote(null);
     const api = localRecognition();
-    if (!api) return setNote({ kind: 'local' });
+    if (!api) {
+      const safari = safariRecognition();
+      if (!safari) return setNote({ kind: 'local' });
+      // Safari: asks once, then starts at the press (it has no pack and nothing to wait for).
+      return safariOk() ? begin(safari, true) : setNote({ kind: 'safari' });
+    }
     setBusy(true);
     void availability(api).then((state) => {
       if (turn.current !== mine) return;
@@ -250,7 +321,7 @@ export function useDictation(value: string, onValue: (value: string) => void): D
     const failed = () => {
       if (turn.current !== mine) return; // put away meanwhile
       setBusy(false);
-      setNote({ kind: 'error', text: "The browser couldn't download English for dictation. Try again in a moment." });
+      setNote({ kind: 'error', text: NOT_DOWNLOADED });
     };
     let done: Promise<boolean>;
     try {
@@ -267,8 +338,17 @@ export function useDictation(value: string, onValue: (value: string) => void): D
       if (turn.current !== mine) return;
       setBusy(false);
       if (state === 'available') begin(api);
-      else setNote({ kind: 'error', text: PACK });
+      else setNote({ kind: 'error', text: COULDNT_START });
     }, failed);
+  }, [begin]);
+
+  // Called from the press of the ask's button: the first start needs that press.
+  const allow = useCallback(() => {
+    const api = safariRecognition();
+    if (!api) return setNote({ kind: 'local' });
+    turn.current++;
+    rememberSafariOk();
+    begin(api, true);
   }, [begin]);
 
   const dismiss = useCallback(() => {
@@ -289,5 +369,5 @@ export function useDictation(value: string, onValue: (value: string) => void): D
 
   useEffect(() => halt, [halt]);
 
-  return { listening, busy, note, toggle, stop, halt, download, dismiss };
+  return { listening, busy, note, toggle, stop, halt, download, allow, dismiss };
 }
