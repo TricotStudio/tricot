@@ -1,8 +1,8 @@
 {
   "name": "tricot",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "A shared board of canvases, threads and files where humans and agents work together, over MCP",
-  "releaseNotes": "Update Node.js first: Tricot now needs 22.24 or a later 22, 24.24 or a later 24, or 26.15 or newer. A project folder can now be a hidden folder like ~/.notes, long text pasted from a doc fits wherever you write, and a coordinator's steer wakes an agent whose session ended.",
+  "releaseNotes": "Talk instead of typing: the chat bar's mic types what you say, in English, on your computer (in Safari after one OK). A block under a message opens its full view over the conversation. The Tricot tab in your terminal shows a browser asking to act for you, answered with y or n.",
   "license": "Apache-2.0",
   "author": "Tricot Studio",
   "homepage": "https://tricotstudio.com",
